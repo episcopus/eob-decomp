@@ -29,3 +29,7 @@ Simulations, Inc. or their successors. The decompiled program (src/, the transla
 and the ports' patches to it), the game's text that appears in it, and the screenshots made from the game
 are derived from that work, and are published for research, interoperability and preservation. Its owners
 keep all their rights in it.
+
+The CoCo 3 port (ports/coco3n/) is linked with the runtime library of CMOC, which is under the GNU General
+Public License, version 3: a built copy of it can be given out only under that licence's terms. The port's
+source files stay under the licence above.
