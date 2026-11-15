@@ -8,6 +8,42 @@
 #include "driver.h"
 
 u8 tc_mem[TC_MEM_SIZE] = {0};
+
+#ifdef TC_PROFILE
+#include <unistd.h>
+/* the counts of TC_PROFILE (tcport.h): reads and writes of each byte, written at exit to the file
+   $TC_PROFILE_OUT.<pid> as four arrays of TC_MEM_SIZE little-endian u32: the game's reads and
+   writes, then those of the files built with TC_PROF_ENGINE */
+static u32 *tc_prof_n[4];
+static void tc_prof_dump(void)
+{
+    const char *prefix = getenv("TC_PROFILE_OUT");
+    char path[1024];
+    FILE *f = NULL;
+    if (prefix) {
+        snprintf(path, sizeof path, "%s.%ld", prefix, (long)getpid());
+        f = fopen(path, "wb");
+    }
+    if (f) {
+        for (int k = 0; k < 4; k++) {
+            fwrite(tc_prof_n[k], sizeof(u32), TC_MEM_SIZE, f);
+        }
+        fclose(f);
+    }
+}
+void tc_prof(u32 a, int write)
+{
+    if (!tc_prof_n[0]) {
+        for (int k = 0; k < 4; k++) {
+            tc_prof_n[k] = calloc(TC_MEM_SIZE, sizeof(u32));
+        }
+        atexit(tc_prof_dump);
+    }
+    if (a < TC_MEM_SIZE && tc_prof_n[write][a] != 0xFFFFFFFFu) {
+        tc_prof_n[write][a]++;
+    }
+}
+#endif
 u16 tc_load_seg;
 u16 tc_ds;
 u16 tc_ss;

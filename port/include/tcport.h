@@ -86,8 +86,21 @@ extern u8 tc_hot_watch;
 void tc_hot_read(u32 a);
 /* marks n bytes from p as written by a handler before one has written them (port/start.c) */
 void tc_hot_range(farptr p, u16 n);
+/* TC_PROFILE (never in the shipped builds): every byte the game loads or stores is counted by address,
+   for the CoCo 3 port's data study (ports/coco3, step C5; port/runtime/arena.c writes the counts) */
+#ifdef TC_PROFILE
+void tc_prof(u32 a, int write);
+#ifdef TC_PROF_ENGINE   /* a file of the machine, the driver or the assembly units: counted apart */
+#define TC_PROF(a, w) tc_prof((a), (w) | 2)
+#else
+#define TC_PROF(a, w) tc_prof((a), (w))
+#endif
+#else
+#define TC_PROF(a, w) ((void)0)
+#endif
 static inline u8 tc_ld_byte(u32 a)
 {
+    TC_PROF(a, 0);
     if (tc_hot[a >> 3] & (1u << (a & 7u))) {
         tc_hot_reads++;
         if (tc_hot_watch) {
@@ -98,6 +111,7 @@ static inline u8 tc_ld_byte(u32 a)
 }
 static inline void tc_st_byte(u32 a, u8 v)
 {
+    TC_PROF(a, 1);
     if (tc_mem[a] != v) {
         tc_state += tc_mix(a, v) - tc_mix(a, tc_mem[a]);
         tc_mem[a] = v;
