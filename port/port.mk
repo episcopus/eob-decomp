@@ -73,7 +73,7 @@ $(shell mkdir -p $(GEN); echo "$(ASM_C)" | cmp -s - $(GEN)/asm.list || echo "$(A
 # one translation writes every generated file (a stamp: make 3.81 has no grouped targets)
 $(GEN)/.stamp: $(TC2C_IN) $(addprefix src/,$(UNITS) $(INTRO_UNITS)) $(GEN)/asm.list tools/port/introsrc.py eob/INTRO.EXE
 	$(PY) tools/port/introsrc.py $(GEN)/intro
-	$(PY) tools/port/tc2c.py --out $(GEN) --image eob/EOB.EXE --layout build/re/eob.json --asm $(ASM_C) --lib $(LIB_C) -- \
+	$(PY) tools/port/tc2c.py $(TC2C_FLAGS) --out $(GEN) --image eob/EOB.EXE --layout build/re/eob.json --asm $(ASM_C) --lib $(LIB_C) -- \
 		$(addprefix src/,$(UNITS)) $(addprefix $(GEN)/intro/,$(INTRO_UNITS))
 	@touch $@
 

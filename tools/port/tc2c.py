@@ -26,6 +26,17 @@ tool walks that AST and writes C99 in which
 What the tool does not handle stops it with the construct and its line, so a new construct grows
 the tool, never a silent guess.
 
+--profile coco (ports/coco3, step C5b) writes the same translation in the C that CMOC, the CoCo 3's
+compiler, reads, with the same arena semantics so that it can be proven on the host first: no
+statement expressions (compound assignments, ++ and --, calls through far pointers and variadic
+calls use temporaries declared at the head of the function, and comma expressions), no cleanup
+attribute (a frame is left at each return), the loops' replay hooks as TC_LOOP and TC_SPIN macros
+(empty on the CoCo), arithmetic of 8- and 16-bit results in 16 bits (TC_ADD16 and the like) instead
+of 32, the constant-address loads and stores of DGROUP as TC_DS_LD_* and TC_DS_ST_* (the CoCo's
+placement decides native or banked), the data's stores in the arena only off the CoCo (#ifndef
+TC_COCO: the CoCo loads DGROUP's image from its disk), and "tcprofile.h" included after tcport.h.
+The default profile's output is unchanged.
+
   tc2c.py --out DIR [--image EXE] [--layout JSON] UNIT.C ...
       write DIR/<unit>.c, DIR/units.c (the init table), DIR/ported.h (one prototype per function)
       DIR/unported.c (a stub for each called function no unit and no runtime defines) and
@@ -74,6 +85,10 @@ DGROUP_PARA = 0x212E
 # 01DA and 0283 (the image's bytes; src/E19BC.C's comment says the same). The hybrid build calls the
 # original's routine there (tools/port/hybrid.py).
 LIBRARY_AT = {"farmalloc": "0000:72DE", "realloc": "0000:743A", "farheapwalk": "0000:76C0"}
+
+
+PROFILE = "pc"        # or "coco" (--profile)
+DS_ADDR = re.compile(r"^TC_MKFP\(tc_ds, (0x[0-9A-F]{4})\)$")
 
 
 class Unsupported(Exception):
@@ -635,6 +650,9 @@ class Unit:
         self.fail("a value of type %r" % (t,))
 
     def load(self, t, addr: str) -> str:
+        m = DS_ADDR.match(addr) if PROFILE == "coco" else None
+        if m and t[0] in ("int", "ptr"):
+            return "TC_DS_LD_%s(%s)" % ("u32" if t[0] == "ptr" else self.cname(t), m.group(1))
         if t[0] == "int":
             return "tc_ld_%s(%s)" % (self.cname(t), addr)
         if t[0] == "ptr":
@@ -644,6 +662,9 @@ class Unit:
         self.fail("load of %r" % (t,))
 
     def store(self, t, addr: str, val: str) -> str:
+        m = DS_ADDR.match(addr) if PROFILE == "coco" else None
+        if m and t[0] in ("int", "ptr"):
+            return "TC_DS_ST_%s(%s, %s)" % ("u32" if t[0] == "ptr" else self.cname(t), m.group(1), val)
         if t[0] == "int":
             return "tc_st_%s(%s, %s)" % (self.cname(t), addr, val)
         if t[0] == "ptr":
@@ -826,6 +847,8 @@ class Unit:
         """a op b in type t, wrapping as the 8086 does: + - * << in u32 (no host overflow), the rest
         on the converted operands."""
         if op in ("+", "-", "*", "<<"):
+            if PROFILE == "coco" and self.size(t) <= 2:
+                return "((%s)TC_%s16(%s, %s))" % (self.cname(t), {"+": "ADD", "-": "SUB", "*": "MUL", "<<": "SHL"}[op], a, b)
             return "((%s)((u32)%s %s (u32)%s))" % (self.cname(t), a, op, b)
         return "((%s)(%s %s %s))" % (self.cname(t), a, op, b)
 
@@ -866,6 +889,8 @@ class Unit:
 
     def ptr_add(self, p: str, pt, i: str, op: str) -> str:
         el = self.size(pt[1])
+        if PROFILE == "coco":
+            return "tc_fp_add(%s, TC_MUL16(%s(u16)%s, %du))" % (p, "" if op == "+" else "0u - ", i, el)
         sign = "" if op == "+" else "0u - "
         return "tc_fp_add(%s, (u16)(%s(u32)%s * %du))" % (p, sign, i, el)
 
@@ -888,6 +913,11 @@ class Unit:
         if lval[0] == "var":
             return "(%s = %s)" % (lval[1], new(lval[1]))
         tmp = self.fresh()
+        if PROFILE == "coco":
+            if DS_ADDR.match(lval[1]):           # a constant address: no temporary
+                return self.store(lt, lval[1], new(self.load(lt, lval[1])))
+            self.blocks.append("farptr %s;" % tmp)
+            return "(%s = %s, %s)" % (tmp, lval[1], self.store(lt, tmp, new(self.load(lt, tmp))))
         return "({ farptr %s = %s; %s; })" % (tmp, lval[1], self.store(lt, tmp, new(self.load(lt, tmp))))
 
     def x_UnaryOperator(self, n):
@@ -896,10 +926,11 @@ class Unit:
         t = ctype(n["type"])
         if op == "!":
             return "((s16)!%s)" % self.rv(c)
+        w = "u16" if PROFILE == "coco" and t[0] == "int" and self.size(t) <= 2 else "u32"
         if op == "~":
-            return "((%s)~(u32)%s)" % (self.cname(t), self.rv(c))
+            return "((%s)~(%s)%s)" % (self.cname(t), w, self.rv(c))
         if op == "-":
-            return "((%s)(0u - (u32)%s))" % (self.cname(t), self.rv(c))
+            return "((%s)(0u - (%s)%s))" % (self.cname(t), w, self.rv(c))
         if op == "+":
             return self.rv(c)
         if op == "*":
@@ -923,7 +954,8 @@ class Unit:
             delta = "(u16)%d" % (sign * self.size(t[1]) & 0xFFFF)
             new = lambda old: "tc_fp_add(%s, %s)" % (old, delta)  # noqa: E731
         elif t[0] == "int":
-            new = lambda old: "(%s)((u32)%s %s 1u)" % (self.cname(t), old, "+" if sign > 0 else "-")  # noqa: E731
+            w = "u16" if PROFILE == "coco" and self.size(t) <= 2 else "u32"
+            new = lambda old: "(%s)((%s)%s %s 1u)" % (self.cname(t), w, old, "+" if sign > 0 else "-")  # noqa: E731
         else:
             self.fail("increment of %r" % (t,))
         c = self.cname(t)
@@ -931,8 +963,22 @@ class Unit:
         if lval[0] == "var":
             if not postfix:
                 return "(%s = %s)" % (lval[1], new(lval[1]))
+            if PROFILE == "coco":
+                self.blocks.append("%s %s;" % (c, old))
+                return "(%s = %s, %s = %s, %s)" % (old, lval[1], lval[1], new(old), old)
             return "({ %s %s = %s; %s = %s; %s; })" % (c, old, lval[1], lval[1], new(old), old)
         a = self.fresh()
+        if PROFILE == "coco":
+            if DS_ADDR.match(lval[1]):
+                a = lval[1]
+                pre = ""
+            else:
+                self.blocks.append("farptr %s;" % a)
+                pre = "%s = %s, " % (a, lval[1])
+            if not postfix:
+                return "(%s%s)" % (pre, self.store(t, a, new(self.load(t, a))))
+            self.blocks.append("%s %s;" % (c, old))
+            return "(%s%s = %s, %s, %s)" % (pre, old, self.load(t, a), self.store(t, a, new(old)), old)
         result = old if postfix else self.fresh()
         return "({ farptr %s = %s; %s %s = %s; %s%s; %s; })" % (
             a, lval[1], c, old, self.load(t, a),
@@ -995,6 +1041,19 @@ class Unit:
             o += w
         far = "tc_code_far(%s, %s, %d, \"%s\")" % (f, "%s_b" % f if o else "0", o, site)
         call = "((%s)%s_c)(%s)" % (proto, f, ", ".join(names))
+        if PROFILE == "coco":
+            self.blocks.append("farptr %s;" % f)
+            self.blocks.append("tc_fn %s_c;" % f)
+            for v, c in zip(names, ps):
+                self.blocks.append("%s %s;" % (c, v))
+            if o:
+                self.blocks.append("u8 %s_b[%d];" % (f, o))
+            sets_c = ", ".join(x.rstrip(";").split(" ", 1)[1] for x in sets)
+            puts_c = ", ".join(x.rstrip(";") for x in puts)
+            head_c = ", ".join(x for x in ("%s = %s" % (f, self.rv(callee)), sets_c, "%s_c = tc_code_find(%s)" % (f, f)) if x)
+            if rc == "void":   # CMOC refuses a comma expression that ends in void: these end in 0
+                return "(%s, %s_c != 0 ? (%s, 0) : (%s%s, 0))" % (head_c, f, call, puts_c + ", " if puts_c else "", far)
+            return "(%s, %s_c != 0 ? (%s)%s : (%s(%s)%s))" % (head_c, f, rc, call, puts_c + ", " if puts_c else "", rc, far)
         head = "farptr %s = %s; %s tc_fn %s_c = tc_code_find(%s);" % (f, self.rv(callee), " ".join(sets), f, f)
         if rc == "void":
             return "({ %s if (%s_c != 0) %s; else { %s%s; } })" % (
@@ -1076,6 +1135,9 @@ class Unit:
         call = "tcl_%s(%s)" % (name, ", ".join(fixed + [va, str(off)]))
         if rt[0] != "void":
             call = "(%s)%s" % (self.cname(rt), call)
+        if PROFILE == "coco":
+            self.blocks.append("u8 %s[%d];" % (va, max(off, 1)))
+            return "(%s)" % ", ".join([x.rstrip(";") for x in puts] + [call])
         return "({ u8 %s[%d]; %s %s; })" % (va, max(off, 1), " ".join(puts), call)
 
     # -- statements
@@ -1095,7 +1157,13 @@ class Unit:
             for d in n["inner"]:
                 self.local(d, depth)
         elif k == "ReturnStmt":
-            self.emit(depth, "return %s;" % self.rv(n["inner"][0]) if n.get("inner") else "return;")
+            if PROFILE == "coco" and self.frame:
+                if n.get("inner"):
+                    self.emit(depth, "{ r_ = %s; tc_frame_leave(&fr_); return r_; }" % self.rv(n["inner"][0]))
+                else:
+                    self.emit(depth, "{ tc_frame_leave(&fr_); return; }")
+            else:
+                self.emit(depth, "return %s;" % self.rv(n["inner"][0]) if n.get("inner") else "return;")
         elif k == "IfStmt":
             inner = n["inner"]
             self.emit(depth, "if (%s)" % self.rv(inner[0]))
@@ -1106,7 +1174,7 @@ class Unit:
         elif k == "WhileStmt":
             c, body = n["inner"]
             lp = self.loop(depth)
-            self.emit(depth, "while ((tc_spin(&%s), %s))" % (lp, self.rv(c)))
+            self.emit(depth, "while ((%s, %s))" % (self.spin(lp), self.rv(c)))
             self.block(body, depth)
             self.emit(depth, "}")
         elif k == "DoStmt":
@@ -1114,12 +1182,12 @@ class Unit:
             lp = self.loop(depth)
             self.emit(depth, "do")
             self.block(body, depth)
-            self.emit(depth, "while ((tc_spin(&%s), %s));" % (lp, self.rv(c)))
+            self.emit(depth, "while ((%s, %s));" % (self.spin(lp), self.rv(c)))
             self.emit(depth, "}")
         elif k == "ForStmt":
             init, _condvar, c, inc, body = n["inner"]
             lp = self.loop(depth)
-            parts = [self.rv(init) if init else "", "(tc_spin(&%s), %s)" % (lp, self.rv(c) if c else "1"),
+            parts = [self.rv(init) if init else "", "(%s, %s)" % (self.spin(lp), self.rv(c) if c else "1"),
                      self.rv(inc) if inc else ""]
             self.emit(depth, "for (%s; %s; %s)" % tuple(parts))
             self.block(body, depth)
@@ -1136,7 +1204,7 @@ class Unit:
             self.stmt(n["inner"][0], depth)
         elif k == "LabelStmt":
             self.emit(0, "%s_:" % n["name"])
-            self.emit(depth, "tc_spin(&lp_%s_);" % n["name"])
+            self.emit(depth, "%s;" % self.spin("lp_%s_" % n["name"]))
             self.stmt(n["inner"][0], depth)
         elif k == "GotoStmt":
             self.emit(depth, "goto %s_;" % self.labels[n["targetLabelDeclId"]])
@@ -1159,8 +1227,11 @@ class Unit:
         caller closes it after the loop."""
         self.loops += 1
         lp = "lp%d_" % self.loops
-        self.emit(depth, "{ tc_loop %s = {0, 0, 0, 0};" % lp)
+        self.emit(depth, "{ TC_LOOP(%s);" % lp if PROFILE == "coco" else "{ tc_loop %s = {0, 0, 0, 0};" % lp)
         return lp
+
+    def spin(self, lp: str) -> str:
+        return "TC_SPIN(%s)" % lp if PROFILE == "coco" else "tc_spin(&%s)" % lp
 
     def block(self, n, depth: int):
         if n["kind"] == "CompoundStmt":
@@ -1343,6 +1414,8 @@ class Unit:
             body.append("    tc_put(TC_MKFP(tc_ds, 0x%04X), %s, %du);" % (at, sym, len(img)))
             for o, e in ptrs:
                 body.append("    tc_st_u32(TC_MKFP(tc_ds, 0x%04X), (u32)%s);" % ((at + o) & 0xFFFF, e))
+        if PROFILE == "coco":
+            return ["#ifndef TC_COCO"] + blobs + ["", "void tc2c_data_%s(void)" % self.name, "{"] + body + ["}", "#endif"]
         return blobs + ["", "void tc2c_data_%s(void)" % self.name, "{"] + body + ["}"]
 
     # -- the whole unit
@@ -1429,25 +1502,45 @@ class Unit:
             self.out.append("/* %s %s:%04X */" % (self.path.name, seg if isinstance(seg, str) else "%04X" % seg, off))
             self.out.append(self.proto(name, t, pnames))
             self.out.append("{")
+            self.ret_c = self.cname(t[1]) if t[1][0] != "void" else None
+            self.blocks = []
+            frame_lines, stores = [], []
             if self.frame:
-                self.out.append("    tc_frame fr_ __attribute__((cleanup(tc_frame_leave))) = tc_frame_enter(%du);"
-                                % self.frame)
+                if PROFILE == "coco":   # no cleanup attribute: the frame is left at each return
+                    frame_lines.append("    tc_frame fr_ = tc_frame_enter(%du);" % self.frame)
+                    if self.ret_c:
+                        self.blocks.append("%s r_;" % self.ret_c)
+                else:
+                    frame_lines.append("    tc_frame fr_ __attribute__((cleanup(tc_frame_leave))) = tc_frame_enter(%du);"
+                                       % self.frame)
                 for p, pn in zip(params, pnames):
                     v = self.vars[p["id"]]
                     if v[0] == "mem":
-                        self.out.append("    %s;" % self.store(v[2], "tc_fp_add(fr_.base, 0x%X)" % v[1], pn))
+                        stores.append("    %s;" % self.store(v[2], "tc_fp_add(fr_.base, 0x%X)" % v[1], pn))
             # a label is where a backward goto loops: its tc_loop lives as long as the function
-            for lab in sorted(set(self.labels.values())):
-                self.out.append("    tc_loop lp_%s_ = {0, 0, 0, 0};" % lab)
+            loops = [("    TC_LOOP(lp_%s_);" if PROFILE == "coco" else "    tc_loop lp_%s_ = {0, 0, 0, 0};") % lab
+                     for lab in sorted(set(self.labels.values()))]
             self.loops = 0
+            prefix = list(self.out)
             n_head = len(self.out)
-            self.blocks = []
             self.stmt(body[0], 2)
             # the body's own braces are the function's
-            self.out = self.out[:n_head] + ["    " + b for b in self.blocks] + self.out[n_head + 1:-1] + ["}"]
+            body_lines = self.out[n_head + 1:-1]
+            seen, decls = set(), []
+            for blk in self.blocks:
+                if blk not in seen:
+                    seen.add(blk)
+                    decls.append("    " + blk)
+            if PROFILE == "coco":       # declarations before statements (C89, as CMOC wants)
+                tail = ["    tc_frame_leave(&fr_);"] if self.frame else []
+                self.out = prefix + frame_lines + decls + loops + stores + body_lines + tail + ["}"]
+            else:
+                self.out = prefix + frame_lines + stores + loops + decls + body_lines + ["}"]
             bodies.append("\n".join(self.out))
         head = ["/* Generated by tools/port/tc2c.py from src/%s: do not edit. */" % self.path.name,
                 '#include "tcport.h"', '#include "tclib.h"', '#include "ported.h"', ""]
+        if PROFILE == "coco":
+            head.insert(2, '#include "tcprofile.h"')
         init = ["void tc2c_init_%s(void)" % self.name, "{"]
         for name in sorted(self.defined):
             a = self.code_addr(name)
@@ -1602,8 +1695,12 @@ def main(argv=None) -> int:
                     help="the files of port/asm to register (default: every one; the build passes its list)")
     ap.add_argument("--lib", type=Path, nargs="*", default=None,
                     help="the runtime's files with library functions on the machine (default: LIB_C)")
+    ap.add_argument("--profile", choices=("pc", "coco"), default="pc",
+                    help="coco: the C that CMOC reads (the module docstring)")
     ap.add_argument("units", nargs="+", type=Path)
     a = ap.parse_args(argv)
+    global PROFILE
+    PROFILE = a.profile
     a.out.mkdir(parents=True, exist_ok=True)
     prog = Program(a.image if a.image.exists() else None, a.layout if a.layout.exists() else None, a.asm,
                    a.lib)
