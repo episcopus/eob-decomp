@@ -101,6 +101,16 @@ def balanced(e: str) -> bool:
     return d == 0
 
 
+SEQUENCED = [0, 0]   # the CoCo profile: operators and calls whose calls tc2c sequenced (hold)
+
+
+def has_call(n) -> bool:
+    """A call anywhere in the clang AST node n."""
+    if n.get("kind") == "CallExpr":
+        return True
+    return any(has_call(c) for c in n.get("inner", ()) if isinstance(c, dict))
+
+
 def unparen(e: str) -> str:
     while e.startswith("(") and e.endswith(")") and balanced(e[1:-1]):
         e = e[1:-1]
@@ -604,6 +614,7 @@ class Unit:
         self.literals: dict[str, int] = {}   # id of a StringLiteral node -> its DGROUP offset
         self.out: list[str] = []
         self.tmp = 0
+        self.held = {}
         self.vars: dict[str, tuple] = {}    # decl id -> ("var", cname, type) | ("mem", offset, type)
         self.frame = 0
         self.labels: dict[str, str] = {}
@@ -852,6 +863,19 @@ class Unit:
         self.tmp += 1
         return "t%d_" % self.tmp
 
+    def hold(self, nodes) -> str:
+        """The CoCo profile: evaluates the nodes into temporaries in the order given and has rv return
+        the temporaries for them; returns the assignments, a comma list. Where C leaves the order of
+        two calls open, CMOC and the host's compiler choose differently, and the game's randomness
+        (RollDice) depends on it: the order is Turbo C's (sequenced)."""
+        sets = []
+        for a in nodes:
+            tmp = self.fresh()
+            self.blocks.append("%s %s;" % (self.cname(ctype(a["type"])), tmp))
+            sets.append("%s = %s" % (tmp, self.rv(a)))
+            self.held[id(a)] = tmp
+        return ", ".join(sets)
+
     def fn_name(self, name: str) -> str:
         name = self.prog.alias.get(name, name)
         return "tcl_" + name if name in self.prog.library else name
@@ -968,6 +992,8 @@ class Unit:
 
     # -- rvalues
     def rv(self, n) -> str:
+        if self.held and id(n) in self.held:   # an operand already evaluated into a temporary (sequenced)
+            return self.held[id(n)]
         k = n["kind"]
         if "loc" in n and "line" in n["loc"]:
             self.line = n["loc"]["line"]
@@ -1093,6 +1119,16 @@ class Unit:
         op = n["opcode"]
         a, b = n["inner"]
         t = ctype(n["type"])
+        if (PROFILE == "coco" and op not in ("=", ",", "&&", "||") and id(a) not in self.held
+                and has_call(a) and has_call(b)):
+            # calls on both sides: Turbo C makes the left one first (0A72:01AE, RollHitPoints' three
+            # RollDice), CMOC the right one
+            SEQUENCED[0] += 1
+            pre = self.hold([a])
+            try:
+                return "(%s, %s)" % (pre, self.x_BinaryOperator(n))
+            finally:
+                del self.held[id(a)]
         if op == "=":
             return self.assign(self.lv(a), self.rv(b))
         if op == ",":
@@ -1265,8 +1301,19 @@ class Unit:
                 if name not in self.prog.library:
                     self.fail("a variadic function of the game (%s)" % name)
                 return self.variadic(name, canon, args, rt)
-            argv = self.call_args(name, args)
+            pre = ""
+            if PROFILE == "coco" and sum(1 for a in args if has_call(a)) >= 2:
+                # calls in two arguments or more: Turbo C makes them right to left, as it pushes them
+                SEQUENCED[1] += 1
+                pre = self.hold([a for a in reversed(args) if has_call(a)])
+            try:
+                argv = self.call_args(name, args)
+            finally:
+                for a in args:
+                    self.held.pop(id(a), None)
             call = "%s(%s)" % (self.fn_name(name), argv)
+            if pre:
+                call = "(%s, %s)" % (pre, call) if rt[0] != "void" else "(%s, %s, 0)" % (pre, call)
             if rt[0] == "void":
                 return call
             if canon[0] == "func" and canon[1][0] == "void":
@@ -2182,6 +2229,8 @@ def main(argv=None) -> int:
     print("tc2c: %d units translated, %d functions; %d assembly routines in C (port/asm); still unported: "
           "%d library, %d assembly, %d C" % (len(done), len(prog.defs), len(handwritten), kinds["library"],
                                                kinds["assembly"], kinds["C"]))
+    if PROFILE == "coco":
+        print("tc2c: Turbo C's order made explicit at %d operators and %d calls (two calls or more)" % tuple(SEQUENCED))
     return 0
 
 
