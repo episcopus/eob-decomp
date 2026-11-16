@@ -107,6 +107,26 @@ def unparen(e: str) -> str:
     return e
 
 
+SS_HEAD = "TC_MKFP(tc_ss, "
+
+
+def ss_off(a: str) -> str | None:
+    """In the CoCo profile, the stack-segment offset of an address written TC_MKFP(tc_ss, X), or None."""
+    if PROFILE != "coco":
+        return None
+    a = unparen(a)
+    if a.startswith(SS_HEAD) and a.endswith(")") and balanced(a[len(SS_HEAD):-1]):
+        return a[len(SS_HEAD):-1]
+    return None
+
+
+def frame_addr(off: int) -> str:
+    """The address of a frame object: in the CoCo profile an offset in the stack segment."""
+    if PROFILE == "coco":
+        return SS_HEAD + "(u16)(TC_FR_OFF(fr_) + 0x%X))" % off
+    return "tc_fp_add(fr_.base, 0x%X)" % off
+
+
 def ds_off(a: str) -> str | None:
     """In the CoCo profile, the DGROUP offset of an address written TC_MKFP(tc_ds, X), or None."""
     a = unparen(a) if PROFILE == "coco" else a
@@ -574,6 +594,7 @@ class Unit:
         self.labels: dict[str, str] = {}
         self.discarded = None           # the call of the expression statement being translated
         self.blocks: list[str] = []
+        self.templates: dict[str, int] = {}   # a local table's VarDecl id -> its template's DGROUP offset
         self.line = 0
 
     def fail(self, what: str):
@@ -736,6 +757,11 @@ class Unit:
         return PROFILE == "coco" and t[0] == "ptr" and repr(t[1]) in self.prog.near
 
     def load(self, t, addr: str) -> str:
+        so = ss_off(addr)
+        if so is not None and (t[0] == "int" or t[0] == "ptr"):
+            if self.near(t):
+                return "TC_SS_NLD(%s)" % so
+            return "TC_SS_LD_%s(%s)" % ("u32" if t[0] == "ptr" else self.cname(t), so)
         o = ds_off(addr)
         if self.near(t):          # a near pointer is stored as the far pointer it is on the PC
             return "TC_DS_NLD(%s)" % o if o is not None else "TC_NLD(%s)" % addr
@@ -753,6 +779,11 @@ class Unit:
         self.fail("load of %r" % (t,))
 
     def store(self, t, addr: str, val: str) -> str:
+        so = ss_off(addr)
+        if so is not None and (t[0] == "int" or t[0] == "ptr"):
+            if self.near(t):
+                return "TC_SS_NST(%s, %s)" % (so, val)
+            return "TC_SS_ST_%s(%s, %s)" % ("u32" if t[0] == "ptr" else self.cname(t), so, val)
         o = ds_off(addr)
         if self.near(t):
             return "TC_DS_NST(%s, %s)" % (o, val) if o is not None else "TC_NST(%s, %s)" % (addr, val)
@@ -812,7 +843,7 @@ class Unit:
             if v is not None:
                 if v[0] == "var":
                     return v
-                return ("mem", "tc_fp_add(fr_.base, 0x%X)" % v[1], v[2])
+                return ("mem", frame_addr(v[1]), v[2])
             if d["kind"] == "VarDecl":
                 return ("mem", self.global_addr(d["name"]), t)
             self.fail("reference to %s %s" % (d["kind"], d.get("name")))
@@ -850,6 +881,9 @@ class Unit:
         """An address plus an offset: in the CoCo profile an address in DGROUP stays written as
         one (TC_MKFP(tc_ds, X)), so that its loads and stores are DGROUP's by offset."""
         o = ds_off(a)
+        so = ss_off(a)
+        if so is not None:
+            return SS_HEAD + "(u16)(%s + %s))" % (so, off)
         if o is None:
             return "tc_fp_add(%s, %s)" % (a, off)
         x, y = num(o), num(off)
@@ -864,7 +898,7 @@ class Unit:
         if self.near(t):
             return DS_HEAD + "%s)" % self.rv(n)
         e = self.rv(n)
-        if ds_off(e) is not None:              # an array of DGROUP's, decayed
+        if ds_off(e) is not None or ss_off(e) is not None:   # an array of DGROUP's or of a frame, decayed
             return e
         return self.ptr(n, e)
 
@@ -1106,10 +1140,11 @@ class Unit:
             if DS_ADDR.match(lval[1]):           # a constant address: no temporary
                 return self.store(lt, lval[1], new(self.load(lt, lval[1])))
             o = ds_off(lval[1])
-            if o is not None:                     # an offset in DGROUP: a 16-bit temporary
+            so = ss_off(lval[1])
+            if o is not None or so is not None:   # an offset in DGROUP or the stack: a 16-bit temporary
                 self.blocks.append("u16 %s;" % tmp)
-                a2 = DS_HEAD + tmp + ")"
-                return "(%s = %s, %s)" % (tmp, o, self.store(lt, a2, new(self.load(lt, a2))))
+                a2 = (DS_HEAD if o is not None else SS_HEAD) + tmp + ")"
+                return "(%s = %s, %s)" % (tmp, o if o is not None else so, self.store(lt, a2, new(self.load(lt, a2))))
             self.blocks.append("farptr %s;" % tmp)
             return "(%s = %s, %s)" % (tmp, lval[1], self.store(lt, tmp, new(self.load(lt, tmp))))
         return "({ farptr %s = %s; %s; })" % (tmp, lval[1], self.store(lt, tmp, new(self.load(lt, tmp))))
@@ -1169,10 +1204,11 @@ class Unit:
             if DS_ADDR.match(lval[1]):
                 a = lval[1]
                 pre = ""
-            elif ds_off(lval[1]) is not None:
+            elif ds_off(lval[1]) is not None or ss_off(lval[1]) is not None:
                 self.blocks.append("u16 %s;" % a)
-                pre = "%s = %s, " % (a, ds_off(lval[1]))
-                a = DS_HEAD + a + ")"
+                isds = ds_off(lval[1]) is not None
+                pre = "%s = %s, " % (a, ds_off(lval[1]) if isds else ss_off(lval[1]))
+                a = (DS_HEAD if isds else SS_HEAD) + a + ")"
             else:
                 self.blocks.append("farptr %s;" % a)
                 pre = "%s = %s, " % (a, lval[1])
@@ -1245,18 +1281,34 @@ class Unit:
         far = "tc_code_far(%s, %s, %d, \"%s\")" % (f, "%s_b" % f if o else "0", o, site)
         call = "((%s)%s_c)(%s)" % (proto, f, ", ".join(names))
         if PROFILE == "coco":
+            callee_e = self.rv(callee)
+            m = re.match(r"^TC_DS_LD_u32\((0x[0-9A-F]{4})\)$", unparen(callee_e))
+            if m and 0x8046 <= int(m.group(1), 16) <= 0x80E2 and (int(m.group(1), 16) - 0x8046) % 4 == 0:
+                # a graphics driver export (whitepaper 2.5): the engine's routine for that slot, with
+                # the arguments as C arguments; the host lays them out as the bytes Turbo C pushes
+                # (TC_DRV's width string) for its driver in C (port/include/driver.h)
+                fmt, vals = "", []
+                for a, pt in zip(args, pts):
+                    w = 4 if self.cname(pt) in ("u32", "s32", "farptr") or pt[0] == "ptr" else 2
+                    v = self.rv(a)
+                    v = "TC_NTOF(%s)" % v if self.near(pt) else v
+                    fmt += str(w)
+                    vals.append("(u%d)%s" % (8 * w, v))
+                drv = "TC_DRV(%s, \"%s\", \"%s\", %s)" % (m.group(1), fmt, site, ", ".join(vals + ["0"]))
+                return drv if rc == "void" else "((%s)%s)" % (rc, drv)
             self.blocks.append("farptr %s;" % f)
             self.blocks.append("tc_fn %s_c;" % f)
             for v, c in zip(names, ps):
                 self.blocks.append("%s %s;" % (c, v))
-            if o:
-                self.blocks.append("u8 %s_b[%d];" % (f, o))
+            if o:   # the block for the fallback (no C at the address): the host's; the CoCo has none
+                self.blocks.append("TC_FARBUF(%s_b, %d);" % (f, o))
             sets_c = ", ".join(x.rstrip(";").split(" ", 1)[1] for x in sets)
             puts_c = ", ".join(x.rstrip(";") for x in puts)
-            head_c = ", ".join(x for x in ("%s = %s" % (f, self.rv(callee)), sets_c, "%s_c = tc_code_find(%s)" % (f, f)) if x)
+            head_c = ", ".join(x for x in ("%s = %s" % (f, callee_e), sets_c, "%s_c = tc_code_find(%s)" % (f, f)) if x)
+            fb = "TC_FAR_FALLBACK((%s%s))" % (puts_c + ", " if puts_c else "", far)
             if rc == "void":   # CMOC refuses a comma expression that ends in void: these end in 0
-                return "(%s, %s_c != 0 ? (%s, 0) : (%s%s, 0))" % (head_c, f, call, puts_c + ", " if puts_c else "", far)
-            return "(%s, %s_c != 0 ? (%s)%s : (%s(%s)%s))" % (head_c, f, rc, call, puts_c + ", " if puts_c else "", rc, far)
+                return "(%s, %s_c != 0 ? (%s, 0) : (%s, 0))" % (head_c, f, call, fb)
+            return "(%s, %s_c != 0 ? (%s)%s : (%s)%s)" % (head_c, f, rc, call, rc, fb)
         head = "farptr %s = %s; %s tc_fn %s_c = tc_code_find(%s);" % (f, self.rv(callee), " ".join(sets), f, f)
         if rc == "void":
             return "({ %s if (%s_c != 0) %s; else { %s%s; } })" % (
@@ -1461,7 +1513,12 @@ class Unit:
             self.emit(depth, "%s %s = %s;" % (self.cname(t), d["name"], self.rv(init) if init else "0"))
             return
         if init is not None:
-            for s in self.initialise("tc_fp_add(fr_.base, 0x%X)" % v[1], t, init):
+            if PROFILE == "coco" and d["id"] in self.templates:
+                # as Turbo C does: the table copied from its template in DGROUP
+                self.emit(depth, "tc_copy(%s, TC_MKFP(tc_ds, 0x%04X), %du);"
+                          % (frame_addr(v[1]), self.templates[d["id"]], self.size(t)))
+                return
+            for s in self.initialise(frame_addr(v[1]), t, init):
                 self.emit(depth, s + ";")
 
     def initialise(self, addr: str, t, init) -> list[str]:
@@ -1472,7 +1529,8 @@ class Unit:
             b = literal_bytes(strip(init)["value"])
             n = self.size(t)
             b = (b + b"\0" * n)[:n]
-            return ["tc_st_u8(tc_fp_add(%s, %d), %d)" % (addr, i, x) for i, x in enumerate(b)]
+            return [self.store(("int", 1, False), self.addr_add(addr, "%d" % i), "%d" % x) for i, x in enumerate(b)] \
+                if PROFILE == "coco" else ["tc_st_u8(tc_fp_add(%s, %d), %d)" % (addr, i, x) for i, x in enumerate(b)]
         if k == "InitListExpr":
             items = init.get("inner", [])
             out = []
@@ -1480,7 +1538,7 @@ class Unit:
                 el, n = t[1], t[2]
                 es = self.size(el)
                 for i in range(n):
-                    a = "tc_fp_add(%s, %d)" % (addr, i * es)
+                    a = self.addr_add(addr, "%d" % (i * es)) if PROFILE == "coco" else "tc_fp_add(%s, %d)" % (addr, i * es)
                     if i < len(items):
                         out += self.initialise(a, el, items[i])
                     else:
@@ -1492,7 +1550,7 @@ class Unit:
                 if self.records[t[1]]["union"]:
                     fields = fields[:1]
                 for i, (fid, _fn, ft) in enumerate(fields):
-                    a = "tc_fp_add(%s, %d)" % (addr, offs[fid][0])
+                    a = self.addr_add(addr, "%d" % offs[fid][0]) if PROFILE == "coco" else "tc_fp_add(%s, %d)" % (addr, offs[fid][0])
                     if i < len(items):
                         out += self.initialise(a, ft, items[i])
                     else:
@@ -1581,6 +1639,7 @@ class Unit:
                             and ctype(d["type"])[0] in ("arr", "struct")):
                         self.line = d.get("loc", {}).get("line", self.line)
                         place(None, ctype(d["type"]), d["inner"][0], "the template of %s" % d["name"])
+                        self.templates[d["id"]] = items[-1][0]
                 return
             for c in n.get("inner", []) or []:
                 templates(c)
@@ -1686,6 +1745,7 @@ class Unit:
 
     def translate(self, ast: dict) -> str:
         bodies = []
+        data_first = self.data_definitions(ast) if PROFILE == "coco" else None
         for d in ast["inner"]:
             if d.get("isImplicit") or d["kind"] != "FunctionDecl":
                 continue
@@ -1725,7 +1785,7 @@ class Unit:
                 for p, pn in zip(params, pnames):
                     v = self.vars[p["id"]]
                     if v[0] == "mem":
-                        stores.append("    %s;" % self.store(v[2], "tc_fp_add(fr_.base, 0x%X)" % v[1], pn))
+                        stores.append("    %s;" % self.store(v[2], frame_addr(v[1]), pn))
             # a label is where a backward goto loops: its tc_loop lives as long as the function
             loops = [("    TC_LOOP(lp_%s_);" if PROFILE == "coco" else "    tc_loop lp_%s_ = {0, 0, 0, 0};") % lab
                      for lab in sorted(set(self.labels.values()))]
@@ -1759,7 +1819,7 @@ class Unit:
             if a is not None:
                 init.append("    tc_code_register(%s, (tc_fn)%s, \"%s\");" % (a, name, name))
         init.append("}")
-        data = self.data_definitions(ast)
+        data = data_first if data_first is not None else self.data_definitions(ast)
         return "\n".join(head) + "\n" + "\n\n".join(bodies) + "\n\n" + "\n".join(init) + "\n\n" + \
             "\n".join(data) + "\n"
 
