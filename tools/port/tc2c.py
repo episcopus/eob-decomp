@@ -89,6 +89,79 @@ LIBRARY_AT = {"farmalloc": "0000:72DE", "realloc": "0000:743A", "farheapwalk": "
 
 PROFILE = "pc"        # or "coco" (--profile)
 DS_ADDR = re.compile(r"^TC_MKFP\(tc_ds, (0x[0-9A-F]{4})\)$")
+DS_HEAD = "TC_MKFP(tc_ds, "
+
+
+def balanced(e: str) -> bool:
+    d = 0
+    for ch in e:
+        d += {"(": 1, ")": -1}.get(ch, 0)
+        if d < 0:
+            return False
+    return d == 0
+
+
+def unparen(e: str) -> str:
+    while e.startswith("(") and e.endswith(")") and balanced(e[1:-1]):
+        e = e[1:-1]
+    return e
+
+
+def ds_off(a: str) -> str | None:
+    """In the CoCo profile, the DGROUP offset of an address written TC_MKFP(tc_ds, X), or None."""
+    a = unparen(a) if PROFILE == "coco" else a
+    if PROFILE == "coco" and a.startswith(DS_HEAD) and a.endswith(")") and balanced(a[len(DS_HEAD):-1]):
+        return a[len(DS_HEAD):-1]
+    return None
+
+
+def fp_add_parts(a: str):
+    """In the CoCo profile, (P, OFF) of an address written tc_fp_add(P, OFF), or None."""
+    h = "tc_fp_add("
+    a = unparen(a) if PROFILE == "coco" else a
+    if PROFILE != "coco" or not a.startswith(h) or not a.endswith(")") or not balanced(a[len(h):-1]):
+        return None
+    inner, d = a[len(h):-1], 0
+    for i in range(len(inner) - 1, -1, -1):          # the last comma at depth 0 splits P from OFF
+        ch = inner[i]
+        d += {")": 1, "(": -1}.get(ch, 0)
+        if ch == "," and d == 0:
+            return inner[:i].strip(), inner[i + 1:].strip()
+    return None
+
+
+COCO_LOAD_SEG = 0x1000       # where the CoCo keeps EOB.EXE's segments: the arena's (port/start.c), so tc_ds is 312Eh
+FP_DS_CONST = re.compile(r"TC_MKFP\(tc_ds, 0x([0-9A-F]{4})\)")
+FP_LS_CONST = re.compile(r"TC_MKFP\(tc_load_seg \+ 0x([0-9A-F]{4}), 0x([0-9A-F]{4})\)")
+
+
+def far_literals(text: str) -> str:
+    """CoCo profile, EOB.EXE's units: a far address with constant parts written twice, the host's
+    expression and the CoCo's literal (CMOC folds no 32-bit constant expression)."""
+    ds = COCO_LOAD_SEG + DGROUP_PARA
+    text = FP_DS_CONST.sub(lambda m: "TC_FPC(0x%s, 0x%04X%sUL)" % (m.group(1), ds, m.group(1)), text)
+    return FP_LS_CONST.sub(lambda m: "TC_FPL(0x%s, 0x%s, 0x%04X%sUL)" % (
+        m.group(1), m.group(2), (COCO_LOAD_SEG + int(m.group(1), 16)) & 0xFFFF, m.group(2)), text)
+
+
+def pow2(n: int) -> int | None:
+    return n.bit_length() - 1 if n > 0 and n & (n - 1) == 0 else None
+
+
+def scaled(i: str, el: int) -> str:
+    """An index times an element size, in 16 bits: a shift for a power of two (CMOC multiplies
+    through a library routine)."""
+    if el == 1:
+        return "(u16)%s" % i
+    k = pow2(el)
+    return "TC_SHL16(%s, %du)" % (i, k) if k is not None else "TC_MUL16(%s, %du)" % (i, el)
+
+
+def num(e: str):
+    try:
+        return int(e.strip("()").replace("(u16)", ""), 0)
+    except ValueError:
+        return None
 
 
 class Unsupported(Exception):
@@ -363,6 +436,8 @@ class Program:
             size = pages * 512 - (512 - last if last else 0) - header
             module = f[header:header + size]
             self.dgroup = module[DGROUP_PARA * 16:DGROUP_PARA * 16 + 0x10000]
+        self.ptypes: dict[str, int] = {}     # the CoCo profile's pointer target types (ptype)
+        self.near: set[str] = set()           # the target types whose pointers are DGROUP offsets (--placement)
         self.stubs: dict[tuple[int, int], tuple[int, int]] = {}  # (overlay, code offset) -> stub entry
         self.segments: list[int] = []
         if layout is not None:
@@ -443,6 +518,13 @@ class Program:
         if isinstance(a[0], str):
             return self.stubs.get((int(a[0][3:]), a[1]))
         return a
+
+    def ptype(self, t) -> int:
+        """The CoCo profile's number for a pointer's target type (TC_PTR, ptypes.json)."""
+        key = repr(t)
+        if key not in self.ptypes:
+            self.ptypes[key] = len(self.ptypes) + 1
+        return self.ptypes[key]
 
     def resolve_aliases(self):
         """A name no unit defines whose address is a defined function's (E0EF3.C's DrawViewRows at
@@ -644,15 +726,24 @@ class Unit:
         if t[0] == "int":
             return ("s%d" if t[2] else "u%d") % (8 * t[1])
         if t[0] == "ptr":
-            return "farptr"
+            return "u16" if self.near(t) else "farptr"
         if t[0] == "void":
             return "void"
         self.fail("a value of type %r" % (t,))
 
+    def near(self, t) -> bool:
+        """A pointer the CoCo profile keeps as a 16-bit DGROUP offset (its target type is placed near)."""
+        return PROFILE == "coco" and t[0] == "ptr" and repr(t[1]) in self.prog.near
+
     def load(self, t, addr: str) -> str:
-        m = DS_ADDR.match(addr) if PROFILE == "coco" else None
-        if m and t[0] in ("int", "ptr"):
-            return "TC_DS_LD_%s(%s)" % ("u32" if t[0] == "ptr" else self.cname(t), m.group(1))
+        o = ds_off(addr)
+        if self.near(t):          # a near pointer is stored as the far pointer it is on the PC
+            return "TC_DS_NLD(%s)" % o if o is not None else "TC_NLD(%s)" % addr
+        if o is not None and t[0] in ("int", "ptr"):
+            return "TC_DS_LD_%s(%s)" % ("u32" if t[0] == "ptr" else self.cname(t), o)
+        po = fp_add_parts(addr)
+        if po is not None and t[0] in ("int", "ptr"):   # base and offset: no far pointer computed first
+            return "TC_LDO_%s(%s, %s)" % ("u32" if t[0] == "ptr" else self.cname(t), po[0], po[1])
         if t[0] == "int":
             return "tc_ld_%s(%s)" % (self.cname(t), addr)
         if t[0] == "ptr":
@@ -662,9 +753,14 @@ class Unit:
         self.fail("load of %r" % (t,))
 
     def store(self, t, addr: str, val: str) -> str:
-        m = DS_ADDR.match(addr) if PROFILE == "coco" else None
-        if m and t[0] in ("int", "ptr"):
-            return "TC_DS_ST_%s(%s, %s)" % ("u32" if t[0] == "ptr" else self.cname(t), m.group(1), val)
+        o = ds_off(addr)
+        if self.near(t):
+            return "TC_DS_NST(%s, %s)" % (o, val) if o is not None else "TC_NST(%s, %s)" % (addr, val)
+        if o is not None and t[0] in ("int", "ptr"):
+            return "TC_DS_ST_%s(%s, %s)" % ("u32" if t[0] == "ptr" else self.cname(t), o, val)
+        po = fp_add_parts(addr)
+        if po is not None and t[0] in ("int", "ptr"):
+            return "TC_STO_%s(%s, %s, %s)" % ("u32" if t[0] == "ptr" else self.cname(t), po[0], po[1], val)
         if t[0] == "int":
             return "tc_st_%s(%s, %s)" % (self.cname(t), addr, val)
         if t[0] == "ptr":
@@ -724,13 +820,13 @@ class Unit:
             off, ft = self.field(n["referencedMemberDecl"])
             base = n["inner"][0]
             if n["isArrow"]:
-                p = self.rv(base)
+                p = self.deref_addr(base)
             else:
                 b = self.lv(base)
                 if b[0] != "mem":
                     self.fail("member of a struct held in a C variable")
                 p = b[1]
-            return ("mem", "tc_fp_add(%s, 0x%X)" % (p, off) if off else p, ft)
+            return ("mem", self.addr_add(p, "0x%X" % off) if off else p, ft)
         if k == "ArraySubscriptExpr":
             base, idx = n["inner"]
             bt = ctype(base["type"])
@@ -738,15 +834,68 @@ class Unit:
                 base, idx = idx, base
                 bt = ctype(base["type"])
             el = self.size(bt[1])
+            if PROFILE == "coco":
+                return ("mem", self.addr_add(self.deref_addr(base), scaled(self.rv(idx), el)), t)
             return ("mem", "tc_fp_add(%s, (u16)((u32)%s * %du))" % (self.rv(base), self.rv(idx), el), t)
         if k == "UnaryOperator" and n["opcode"] == "*":
-            return ("mem", self.rv(n["inner"][0]), t)
+            return ("mem", self.deref_addr(n["inner"][0]) if PROFILE == "coco" else self.ptr(n["inner"][0]), t)
         if k == "StringLiteral":
             return ("mem", "TC_MKFP(tc_ds, 0x%04X)" % self.literals[n["id"]], t)
         if k in ("CStyleCastExpr", "ImplicitCastExpr") and n["castKind"] in ("NoOp", "BitCast", "LValueBitCast"):
             inner = self.lv(n["inner"][0])
             return (inner[0], inner[1], t)
         self.fail("lvalue %s" % k)
+
+    def addr_add(self, a: str, off: str) -> str:
+        """An address plus an offset: in the CoCo profile an address in DGROUP stays written as
+        one (TC_MKFP(tc_ds, X)), so that its loads and stores are DGROUP's by offset."""
+        o = ds_off(a)
+        if o is None:
+            return "tc_fp_add(%s, %s)" % (a, off)
+        x, y = num(o), num(off)
+        if x is not None and y is not None:
+            return "TC_MKFP(tc_ds, 0x%04X)" % ((x + y) & 0xFFFF)
+        return "TC_MKFP(tc_ds, (u16)(%s + %s))" % (o, off)
+
+    def deref_addr(self, n) -> str:
+        """The far address a pointer expression designates, for a load or store through it: a near
+        pointer is a DGROUP offset; a far one is marked with TC_PTR (ptr)."""
+        t = ctype(n["type"])
+        if self.near(t):
+            return DS_HEAD + "%s)" % self.rv(n)
+        e = self.rv(n)
+        if ds_off(e) is not None:              # an array of DGROUP's, decayed
+            return e
+        return self.ptr(n, e)
+
+    def conv(self, e: str, st, t) -> str:
+        """A pointer value of type st as one of type t: near to far and back (CoCo profile)."""
+        if st[0] != "ptr" or t[0] != "ptr":
+            return e
+        sn, tn = self.near(st), self.near(t)
+        if sn and not tn:
+            return "TC_NTOF(%s)" % e
+        if tn and not sn:
+            return self.to_near(e)
+        return e
+
+    def to_near(self, far: str) -> str:
+        o = ds_off(far)
+        if o is not None:
+            return "((u16)(%s))" % o
+        return "TC_FTON(%s)" % far
+
+    def ptr(self, n, e=None) -> str:
+        """A pointer about to be dereferenced: in the CoCo profile marked with its target type,
+        TC_PTR(type, p), so that a host build can record which segments each type points into
+        (step C5c); elsewhere the value itself."""
+        e = self.rv(n) if e is None else e
+        if PROFILE != "coco":
+            return e
+        t = ctype(n["type"])
+        if t[0] == "arr":                    # an array's address (a global, a frame object): no pointer to place
+            return e
+        return "TC_PTR(%d, %s)" % (self.prog.ptype(t[1] if t[0] == "ptr" else t), e)
 
     def rd(self, lval) -> str:
         if lval[0] == "var":
@@ -767,6 +916,31 @@ class Unit:
         if m is None:
             self.fail("expression %s" % k)
         return m(n)
+
+    CMP_OPS = ("==", "!=", "<", ">", "<=", ">=")
+
+    def cond(self, n) -> str:
+        """An expression in a test (if, a loop, ?:, && and ||). In the CoCo profile a comparison or a
+        logical operator is written as the bare test, so that CMOC branches on it instead of making
+        a 0 or 1 first; any other expression is its value, as in the PC profile (a cast there may
+        truncate, so it is never dropped)."""
+        if PROFILE != "coco":
+            return self.rv(n)
+        m = n
+        while m["kind"] == "ParenExpr":
+            m = m["inner"][0]
+        k = m["kind"]
+        if k == "BinaryOperator" and m["opcode"] in ("&&", "||"):
+            a, b = m["inner"]
+            return "(%s %s %s)" % (self.cond(a), m["opcode"], self.cond(b))
+        if k == "UnaryOperator" and m["opcode"] == "!":
+            return "(!%s)" % self.cond(m["inner"][0])
+        if k == "BinaryOperator" and m["opcode"] in self.CMP_OPS:
+            e = self.rv(m)
+            if e.startswith("((s16)(") and e.endswith("))"):
+                return e[6:-1]                 # ((s16)(a OP b)) -> (a OP b)
+            return e
+        return self.rv(n)
 
     def x_ParenExpr(self, n):
         return "(%s)" % self.rv(n["inner"][0])
@@ -804,18 +978,22 @@ class Unit:
             if ck == "IntegralToPointer" and st[0] == "int" and st[1] < 4:
                 # Turbo C: a 16-bit value made a far pointer [H: none seen yet]
                 self.fail("a 16-bit integer converted to a pointer")
+            if ck == "PointerToIntegral" and self.near(st):
+                return "((%s)TC_NTOF(%s))" % (self.cname(t), self.rv(c))
+            if ck == "IntegralToPointer" and self.near(t):
+                return self.to_near("((farptr)%s)" % self.rv(c))
             return "((%s)%s)" % (self.cname(t), self.rv(c))
         if ck == "NullToPointer":
-            return "((farptr)0)"
+            return "((u16)0)" if self.near(t) else "((farptr)0)"
         if ck in ("BitCast", "NoOp"):
-            return self.rv(c)
+            return self.conv(self.rv(c), ctype(c["type"]), t)
         if ck == "ToVoid":
             return "((void)%s)" % self.rv(c)
         if ck == "ArrayToPointerDecay":
             lval = self.lv(c)
             if lval[0] != "mem":
                 self.fail("an array in a C variable")
-            return lval[1]
+            return self.to_near(lval[1]) if self.near(t) else lval[1]
         if ck == "FunctionToPointerDecay":
             name = c["referencedDecl"]["name"]
             a = self.code_addr(name)
@@ -839,7 +1017,7 @@ class Unit:
 
     def x_ConditionalOperator(self, n):
         c, a, b = n["inner"]
-        return "(%s ? %s : %s)" % (self.rv(c), self.rv(a), self.rv(b))
+        return "(%s ? %s : %s)" % (self.cond(c), self.rv(a), self.rv(b))
 
     ARITH = {"+", "-", "*", "&", "|", "^", "<<"}
 
@@ -862,7 +1040,7 @@ class Unit:
             return "(%s, %s)" % (self.rv(a), self.rv(b))
         at, bt = ctype(a["type"]), ctype(b["type"])
         if op in ("&&", "||"):
-            return "((s16)(%s %s %s))" % (self.rv(a), op, self.rv(b))
+            return "((s16)(%s %s %s))" % (self.cond(a), op, self.cond(b))
         if at[0] == "ptr" or bt[0] == "ptr":
             return self.pointer_op(op, a, b, at, bt, t)
         if op in ("==", "!=", "<", ">", "<=", ">="):
@@ -871,12 +1049,20 @@ class Unit:
             return self.arith(op, t, self.rv(a), self.rv(b))
         self.fail("operator %s" % op)
 
+    def offv(self, n) -> str:
+        """A pointer's offset: a near pointer is its offset."""
+        return self.rv(n) if self.near(ctype(n["type"])) else "TC_OFF(%s)" % self.rv(n)
+
     def pointer_op(self, op, a, b, at, bt, t):
         if op in ("==", "!="):
+            if self.near(at) != self.near(bt):     # one near, one far: compare as far
+                ea = "TC_NTOF(%s)" % self.rv(a) if self.near(at) else self.rv(a)
+                eb = "TC_NTOF(%s)" % self.rv(b) if self.near(bt) else self.rv(b)
+                return "((s16)(%s %s %s))" % (ea, op, eb)
             return "((s16)(%s %s %s))" % (self.rv(a), op, self.rv(b))
         if op in ("<", ">", "<=", ">="):
             # Turbo C compares far pointers by their offsets only [H: compile and check]
-            return "((s16)(TC_OFF(%s) %s TC_OFF(%s)))" % (self.rv(a), op, self.rv(b))
+            return "((s16)(%s %s %s))" % (self.offv(a), op, self.offv(b))
         if op in ("+", "-") and at[0] == "ptr" and bt[0] == "int":
             return self.ptr_add(self.rv(a), at, self.rv(b), op)
         if op == "+" and bt[0] == "ptr" and at[0] == "int":
@@ -884,13 +1070,16 @@ class Unit:
         if op == "-" and at[0] == "ptr" and bt[0] == "ptr":
             # the offsets' difference over the element size, in int [H: compile and check]
             el = self.size(at[1])
-            return "((s16)((s16)(TC_OFF(%s) - TC_OFF(%s)) / %d))" % (self.rv(a), self.rv(b), el)
+            return "((s16)((s16)(%s - %s) / %d))" % (self.offv(a), self.offv(b), el)
         self.fail("pointer operator %s" % op)
 
     def ptr_add(self, p: str, pt, i: str, op: str) -> str:
         el = self.size(pt[1])
         if PROFILE == "coco":
-            return "tc_fp_add(%s, TC_MUL16(%s(u16)%s, %du))" % (p, "" if op == "+" else "0u - ", i, el)
+            d = scaled("(%s(u16)%s)" % ("" if op == "+" else "0u - ", i), el)
+            if self.near(pt):
+                return "((u16)TC_ADD16(%s, %s))" % (p, d)
+            return self.addr_add(p, d)
         sign = "" if op == "+" else "0u - "
         return "tc_fp_add(%s, (u16)(%s(u32)%s * %du))" % (p, sign, i, el)
 
@@ -916,6 +1105,11 @@ class Unit:
         if PROFILE == "coco":
             if DS_ADDR.match(lval[1]):           # a constant address: no temporary
                 return self.store(lt, lval[1], new(self.load(lt, lval[1])))
+            o = ds_off(lval[1])
+            if o is not None:                     # an offset in DGROUP: a 16-bit temporary
+                self.blocks.append("u16 %s;" % tmp)
+                a2 = DS_HEAD + tmp + ")"
+                return "(%s = %s, %s)" % (tmp, o, self.store(lt, a2, new(self.load(lt, a2))))
             self.blocks.append("farptr %s;" % tmp)
             return "(%s = %s, %s)" % (tmp, lval[1], self.store(lt, tmp, new(self.load(lt, tmp))))
         return "({ farptr %s = %s; %s; })" % (tmp, lval[1], self.store(lt, tmp, new(self.load(lt, tmp))))
@@ -942,7 +1136,7 @@ class Unit:
             lval = self.lv(c)
             if lval[0] != "mem":
                 self.fail("address of a C variable (tc2c's frame scan missed it)")
-            return lval[1]
+            return self.to_near(lval[1]) if self.near(t) else lval[1]
         if op in ("++", "--"):
             return self.step(self.lv(c), 1 if op == "++" else -1, n.get("isPostfix", False))
         self.fail("unary %s" % op)
@@ -952,7 +1146,10 @@ class Unit:
         t = lval[2]
         if t[0] == "ptr":
             delta = "(u16)%d" % (sign * self.size(t[1]) & 0xFFFF)
-            new = lambda old: "tc_fp_add(%s, %s)" % (old, delta)  # noqa: E731
+            if self.near(t):
+                new = lambda old: "((u16)TC_ADD16(%s, %s))" % (old, delta)  # noqa: E731
+            else:
+                new = lambda old: "tc_fp_add(%s, %s)" % (old, delta)  # noqa: E731
         elif t[0] == "int":
             w = "u16" if PROFILE == "coco" and self.size(t) <= 2 else "u32"
             new = lambda old: "(%s)((%s)%s %s 1u)" % (self.cname(t), w, old, "+" if sign > 0 else "-")  # noqa: E731
@@ -972,6 +1169,10 @@ class Unit:
             if DS_ADDR.match(lval[1]):
                 a = lval[1]
                 pre = ""
+            elif ds_off(lval[1]) is not None:
+                self.blocks.append("u16 %s;" % a)
+                pre = "%s = %s, " % (a, ds_off(lval[1]))
+                a = DS_HEAD + a + ")"
             else:
                 self.blocks.append("farptr %s;" % a)
                 pre = "%s = %s, " % (a, lval[1])
@@ -1032,12 +1233,14 @@ class Unit:
         # port and, in the hybrid build, runs the original's code (tools/port/hybrid.py); the
         # arguments as Turbo C pushes them
         f, names, sets, puts, o = self.fresh(), [], [], [], 0
-        for a, c in zip(args, ps):
+        pts = [p for p in fn[2]] if fn[3] is not None else [ctype(a["type"]) for a in args]
+        for a, c, pt in zip(args, ps, pts):
             v = self.fresh()
             names.append(v)
             sets.append("%s %s = %s;" % (c, v, self.rv(a)))
-            w = 4 if c in ("u32", "s32", "farptr") else 2
-            puts.append("tc_va%d(%s_b + %d, (u%d)%s);" % (8 * w, f, o, 8 * w, v))
+            w = 4 if c in ("u32", "s32", "farptr") or pt[0] == "ptr" else 2
+            vv = "TC_NTOF(%s)" % v if self.near(pt) else v
+            puts.append("tc_va%d(%s_b + %d, (u%d)%s);" % (8 * w, f, o, 8 * w, vv))
             o += w
         far = "tc_code_far(%s, %s, %d, \"%s\")" % (f, "%s_b" % f if o else "0", o, site)
         call = "((%s)%s_c)(%s)" % (proto, f, ", ".join(names))
@@ -1089,17 +1292,22 @@ class Unit:
         puts, off = [], 0
         for a, at in zip(args, mine):
             w = slot(at)
-            puts.append("tc_va%d(%s + %d, (u%d)%s)" % (8 * w, blk, off, 8 * w, self.rv(a)))
+            v = "TC_NTOF(%s)" % self.rv(a) if self.near(at) else self.rv(a)
+            puts.append("tc_va%d(%s + %d, (u%d)%s)" % (8 * w, blk, off, 8 * w, v))
             off += w
         reads, off = [], 0
         for pt in theirs:
             w = slot(pt)
-            reads.append("(%s)tc_vr%d(%s + %d)" % (self.cname(pt), 8 * w, blk, off))
+            r = "tc_vr%d(%s + %d)" % (8 * w, blk, off)
+            reads.append(self.to_near("((farptr)%s)" % r) if self.near(pt) else "(%s)%s" % (self.cname(pt), r))
             off += w
         self.blocks.append("u8 %s[%d];" % (blk, total))
         return "(%s, %s)" % (", ".join(puts), reads[0]) + "".join(", " + r for r in reads[1:])
 
     def fp_macro(self, name, args):
+        if name in ("FP_SEG", "FP_OFF") and self.near(ctype(args[0]["type"])):
+            v = self.rv(args[0])
+            return "TC_SEG(TC_NTOF(%s))" % v if name == "FP_SEG" else "((u16)%s)" % v
         if name == "FP_SEG":
             return "TC_SEG(%s)" % self.rv(args[0])
         if name == "FP_OFF":
@@ -1130,7 +1338,8 @@ class Unit:
             w = self.size(at)
             if at[0] not in ("int", "ptr") or w not in (2, 4):
                 self.fail("variadic argument of type %r" % (at,))
-            puts.append("tc_va%d(%s + %d, (u%d)%s);" % (8 * w, va, off, 8 * w, self.rv(a)))
+            v = "TC_NTOF(%s)" % self.rv(a) if self.near(at) else self.rv(a)
+            puts.append("tc_va%d(%s + %d, (u%d)%s);" % (8 * w, va, off, 8 * w, v))
             off += w
         call = "tcl_%s(%s)" % (name, ", ".join(fixed + [va, str(off)]))
         if rt[0] != "void":
@@ -1166,7 +1375,7 @@ class Unit:
                 self.emit(depth, "return %s;" % self.rv(n["inner"][0]) if n.get("inner") else "return;")
         elif k == "IfStmt":
             inner = n["inner"]
-            self.emit(depth, "if (%s)" % self.rv(inner[0]))
+            self.emit(depth, "if (%s)" % self.cond(inner[0]))
             self.block(inner[1], depth)
             if n.get("hasElse"):
                 self.emit(depth, "else")
@@ -1174,7 +1383,7 @@ class Unit:
         elif k == "WhileStmt":
             c, body = n["inner"]
             lp = self.loop(depth)
-            self.emit(depth, "while ((%s, %s))" % (self.spin(lp), self.rv(c)))
+            self.emit(depth, "while ((%s, %s))" % (self.spin(lp), self.cond(c)))
             self.block(body, depth)
             self.emit(depth, "}")
         elif k == "DoStmt":
@@ -1182,12 +1391,12 @@ class Unit:
             lp = self.loop(depth)
             self.emit(depth, "do")
             self.block(body, depth)
-            self.emit(depth, "while ((%s, %s));" % (self.spin(lp), self.rv(c)))
+            self.emit(depth, "while ((%s, %s));" % (self.spin(lp), self.cond(c)))
             self.emit(depth, "}")
         elif k == "ForStmt":
             init, _condvar, c, inc, body = n["inner"]
             lp = self.loop(depth)
-            parts = [self.rv(init) if init else "", "(%s, %s)" % (self.spin(lp), self.rv(c) if c else "1"),
+            parts = [self.rv(init) if init else "", "(%s, %s)" % (self.spin(lp), self.cond(c) if c else "1"),
                      self.rv(inc) if inc else ""]
             self.emit(depth, "for (%s; %s; %s)" % tuple(parts))
             self.block(body, depth)
@@ -1536,7 +1745,10 @@ class Unit:
                 self.out = prefix + frame_lines + decls + loops + stores + body_lines + tail + ["}"]
             else:
                 self.out = prefix + frame_lines + stores + loops + decls + body_lines + ["}"]
-            bodies.append("\n".join(self.out))
+            body_text = "\n".join(self.out)
+            if PROFILE == "coco" and not self.name.upper().startswith("I"):
+                body_text = far_literals(body_text)
+            bodies.append(body_text)
         head = ["/* Generated by tools/port/tc2c.py from src/%s: do not edit. */" % self.path.name,
                 '#include "tcport.h"', '#include "tclib.h"', '#include "ported.h"', ""]
         if PROFILE == "coco":
@@ -1697,6 +1909,8 @@ def main(argv=None) -> int:
                     help="the runtime's files with library functions on the machine (default: LIB_C)")
     ap.add_argument("--profile", choices=("pc", "coco"), default="pc",
                     help="coco: the C that CMOC reads (the module docstring)")
+    ap.add_argument("--placement", type=Path, default=None,
+                    help="coco: a JSON file whose \"near\" lists the target types kept as DGROUP offsets")
     ap.add_argument("units", nargs="+", type=Path)
     a = ap.parse_args(argv)
     global PROFILE
@@ -1704,6 +1918,8 @@ def main(argv=None) -> int:
     a.out.mkdir(parents=True, exist_ok=True)
     prog = Program(a.image if a.image.exists() else None, a.layout if a.layout.exists() else None, a.asm,
                    a.lib)
+    if a.placement is not None and PROFILE == "coco":
+        prog.near = set(json.loads(a.placement.read_text())["near"])
     done = []
     try:
         units = []
@@ -1818,6 +2034,8 @@ def main(argv=None) -> int:
     hdr += ["", "void tc2c_init(void);", "void tc2c_data(void);", "extern const char *const tc2c_units[];",
             "extern const unsigned tc2c_unit_count;", "", "#endif"]
     write_if_changed(a.out / "ported.h", "\n".join(hdr) + "\n")
+    if PROFILE == "coco":
+        write_if_changed(a.out / "ptypes.json", json.dumps({str(v): k for k, v in sorted(prog.ptypes.items(), key=lambda kv: kv[1])}, indent=1) + "\n")
     stubs = ["/* Generated by tools/port/tc2c.py: functions the translated units call that no translated",
              "   unit and no runtime defines yet: the assembly units (port/asm, M3) and the library",
              "   functions the runtime does not have yet. Each reports itself and stops (tc_unported); in",

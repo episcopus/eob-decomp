@@ -9,6 +9,49 @@
 
 u8 tc_mem[TC_MEM_SIZE] = {0};
 
+#ifdef TC_PTR_PROFILE
+#include <unistd.h>
+/* the CoCo port's pointer study (ports/coco3, step C5c; never in the shipped builds): for each
+   target type the profile numbers (TC_PTR), how many dereferences went into DGROUP, the program's
+   image below it, the far heap above it and anywhere else; written at exit to
+   $TC_PTRPROF_OUT.<pid> as lines "type dgroup image heap other" */
+static u32 tc_ptr_n[1024][4];
+static void tc_ptr_dump(void)
+{
+    const char *prefix = getenv("TC_PTRPROF_OUT");
+    char path[1024];
+    FILE *f;
+    if (!prefix) {
+        return;
+    }
+    snprintf(path, sizeof path, "%s.%ld", prefix, (long)getpid());
+    f = fopen(path, "w");
+    if (!f) {
+        return;
+    }
+    for (int i = 0; i < 1024; i++) {
+        if (tc_ptr_n[i][0] | tc_ptr_n[i][1] | tc_ptr_n[i][2] | tc_ptr_n[i][3]) {
+            fprintf(f, "%d %u %u %u %u\n", i, tc_ptr_n[i][0], tc_ptr_n[i][1], tc_ptr_n[i][2], tc_ptr_n[i][3]);
+        }
+    }
+    fclose(f);
+}
+farptr tc_ptr_note(u16 type, farptr p)
+{
+    static int once;
+    u16 seg = TC_SEG(p);
+    int k = seg == tc_ds ? 0 : (seg >= tc_load_seg && seg < tc_ds) ? 1 : (seg > tc_ds && seg < 0xA000u) ? 2 : 3;
+    if (!once) {
+        once = 1;
+        atexit(tc_ptr_dump);
+    }
+    if (type < 1024 && tc_ptr_n[type][k] != 0xFFFFFFFFu) {
+        tc_ptr_n[type][k]++;
+    }
+    return p;
+}
+#endif
+
 #ifdef TC_PROFILE
 #include <unistd.h>
 /* the counts of TC_PROFILE (tcport.h): reads and writes of each byte, written at exit to the file
