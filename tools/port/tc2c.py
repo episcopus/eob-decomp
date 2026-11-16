@@ -33,7 +33,8 @@ calls use temporaries declared at the head of the function, and comma expression
 attribute (a frame is left at each return), the loops' replay hooks as TC_LOOP and TC_SPIN macros
 (empty on the CoCo), arithmetic of 8- and 16-bit results in 16 bits (TC_ADD16 and the like) instead
 of 32, the constant-address loads and stores of DGROUP as TC_DS_LD_* and TC_DS_ST_* (the CoCo's
-placement decides native or banked), the data's stores in the arena only off the CoCo (#ifndef
+routines), or TC_DSN_* where all their bytes are in the native range --dsn names (ordinary loads and
+stores on the CoCo, step C5e), the data's stores in the arena only off the CoCo (#ifndef
 TC_COCO: the CoCo loads DGROUP's image from its disk), and "tcprofile.h" included after tcport.h.
 The default profile's output is unchanged.
 
@@ -88,6 +89,14 @@ LIBRARY_AT = {"farmalloc": "0000:72DE", "realloc": "0000:743A", "farheapwalk": "
 
 
 PROFILE = "pc"        # or "coco" (--profile)
+DSN = None            # coco: (LO, END), DGROUP's native range (--dsn)
+DS_LITERAL = re.compile(r"0x([0-9A-Fa-f]{1,4})u?")
+
+
+def dsn(o: str, n: int) -> bool:
+    """CoCo profile: the DGROUP offset o is a constant whose n bytes are all in the native range."""
+    m = DS_LITERAL.fullmatch(o) if DSN is not None and o is not None else None
+    return m is not None and DSN[0] <= int(m.group(1), 16) and int(m.group(1), 16) + n <= DSN[1]
 DS_ADDR = re.compile(r"^TC_MKFP\(tc_ds, (0x[0-9A-F]{4})\)$")
 DS_HEAD = "TC_MKFP(tc_ds, "
 
@@ -790,7 +799,11 @@ class Unit:
             return "TC_SS_LD_%s(%s)" % ("u32" if t[0] == "ptr" else self.cname(t), so)
         o = ds_off(addr)
         if self.near(t):          # a near pointer is stored as the far pointer it is on the PC
+            if dsn(o, 2):         # (its offset, the low word, is what the CoCo reads)
+                return "TC_DSN_NLD(%s)" % o
             return "TC_DS_NLD(%s)" % o if o is not None else "TC_NLD(%s)" % addr
+        if o is not None and t[0] == "int" and t[1] <= 2 and dsn(o, t[1]):
+            return "TC_DSN_LD_%s(%s)" % (self.cname(t), o)
         if o is not None and t[0] in ("int", "ptr"):
             return "TC_DS_LD_%s(%s)" % ("u32" if t[0] == "ptr" else self.cname(t), o)
         po = fp_add_parts(addr)
@@ -818,6 +831,8 @@ class Unit:
         o = ds_off(addr)
         if self.near(t):
             return "TC_DS_NST(%s, %s)" % (o, val) if o is not None else "TC_NST(%s, %s)" % (addr, val)
+        if o is not None and t[0] == "int" and t[1] <= 2 and dsn(o, t[1]):
+            return "TC_DSN_ST_%s(%s, %s)" % (self.cname(t), o, val)
         if o is not None and t[0] in ("int", "ptr"):
             return "TC_DS_ST_%s(%s, %s)" % ("u32" if t[0] == "ptr" else self.cname(t), o, val)
         po = fp_add_parts(addr)
@@ -2043,10 +2058,15 @@ def main(argv=None) -> int:
                     help="coco: the C that CMOC reads (the module docstring)")
     ap.add_argument("--placement", type=Path, default=None,
                     help="coco: a JSON file whose \"near\" lists the target types kept as DGROUP offsets")
+    ap.add_argument("--dsn", default=None, metavar="LO:END",
+                    help="coco: DGROUP's native range, hex offsets (ports/coco3/data/placement.json \"native\")")
     ap.add_argument("units", nargs="+", type=Path)
     a = ap.parse_args(argv)
-    global PROFILE
+    global PROFILE, DSN
     PROFILE = a.profile
+    if a.dsn and PROFILE == "coco":
+        lo, end = (int(x, 16) for x in a.dsn.split(":")[:2])
+        DSN = (lo, end) if end > lo else None
     a.out.mkdir(parents=True, exist_ok=True)
     prog = Program(a.image if a.image.exists() else None, a.layout if a.layout.exists() else None, a.asm,
                    a.lib)
