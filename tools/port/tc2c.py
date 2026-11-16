@@ -177,6 +177,21 @@ def scaled(i: str, el: int) -> str:
     return "TC_SHL16(%s, %du)" % (i, k) if k is not None else "TC_MUL16(%s, %du)" % (i, el)
 
 
+VAR_RE = re.compile(r"^[A-Za-z_]\w*$")
+
+
+def far_var(p: str) -> str | None:
+    """The C variable a far base pointer is, through TC_PTR and parentheses, or None: an access
+    through it passes the variable's address on the CoCo instead of its four bytes."""
+    p = unparen(p)
+    m = re.match(r"^TC_PTR\(\d+, (.*)\)$", p)
+    if m and balanced(m.group(1)):
+        p = unparen(m.group(1))
+    if VAR_RE.match(p) and not p.lower().startswith("tc_"):
+        return p
+    return None
+
+
 def num(e: str):
     try:
         return int(e.strip("()").replace("(u16)", ""), 0)
@@ -768,7 +783,12 @@ class Unit:
         if o is not None and t[0] in ("int", "ptr"):
             return "TC_DS_LD_%s(%s)" % ("u32" if t[0] == "ptr" else self.cname(t), o)
         po = fp_add_parts(addr)
+        if po is None and PROFILE == "coco" and far_var(addr) is not None:
+            po = (addr, "0")
         if po is not None and t[0] in ("int", "ptr"):   # base and offset: no far pointer computed first
+            v = far_var(po[0])
+            if v is not None:
+                return "TC_LDOV_%s(%s, %s)" % ("u32" if t[0] == "ptr" else self.cname(t), v, po[1])
             return "TC_LDO_%s(%s, %s)" % ("u32" if t[0] == "ptr" else self.cname(t), po[0], po[1])
         if t[0] == "int":
             return "tc_ld_%s(%s)" % (self.cname(t), addr)
@@ -790,7 +810,12 @@ class Unit:
         if o is not None and t[0] in ("int", "ptr"):
             return "TC_DS_ST_%s(%s, %s)" % ("u32" if t[0] == "ptr" else self.cname(t), o, val)
         po = fp_add_parts(addr)
+        if po is None and PROFILE == "coco" and far_var(addr) is not None:
+            po = (addr, "0")
         if po is not None and t[0] in ("int", "ptr"):
+            v = far_var(po[0])
+            if v is not None:
+                return "TC_STOV_%s(%s, %s, %s)" % ("u32" if t[0] == "ptr" else self.cname(t), v, po[1], val)
             return "TC_STO_%s(%s, %s, %s)" % ("u32" if t[0] == "ptr" else self.cname(t), po[0], po[1], val)
         if t[0] == "int":
             return "tc_st_%s(%s, %s)" % (self.cname(t), addr, val)
