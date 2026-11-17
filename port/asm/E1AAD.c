@@ -649,7 +649,7 @@ static u16 queue_mouse_event(u16 es, u16 ax)
     }
 out:                                                        /* f0718_0917 */
     WR8(K_MODIFIER_OUT, ah);
-    ax = (u16)((ah << 8) | al);
+    ax = (u16)(((u16)ah << 8) | al);
     if (!(dx & 1u) && cl != 0) {
         goto ack;                                           /* a repeat of a key already down */
     }
@@ -783,7 +783,7 @@ chain:                                                      /* f0718_09BD */
         if (bl == 0) {
             ah |= 8u;                                       /* a release */
         }
-        ax = queue_mouse_event(es, (u16)((ah << 8) | 0x41u));
+        ax = queue_mouse_event(es, (u16)(((u16)ah << 8) | 0x41u));
         if (ax == 0) {
             /* QUIRK 1AAD:0B5C: with the ring full, a change of button 2 at the same time is lost */
             WR8(K_MOUSE_BUTTONS, dl);
@@ -800,7 +800,7 @@ chain:                                                      /* f0718_09BD */
         if (bl == 0) {
             ah |= 8u;
         }
-        ax = queue_mouse_event(es, (u16)((ah << 8) | 0x42u));
+        ax = queue_mouse_event(es, (u16)(((u16)ah << 8) | 0x42u));
     }
     WR8(K_MOUSE_BUTTONS, dl);                               /* f0B0E_0B8E */
     return ax;

@@ -95,7 +95,7 @@ static u16 save_rect_size(u16 ds, u16 width, u16 height)
     ST16(ds, gPointerShapeOff, si);
     ST16(ds, gPointerShapeSeg, es);
     ax = tc_ld_u8(TC_MKFP(es, (u16)(si + SHAPE_HEIGHT_BYTE)));
-    dx = (u16)(tc_ld_u8(TC_MKFP(es, (u16)(si + SHAPE_WIDTH_BYTE))) + 1u);
+    dx = (u16)((u16)tc_ld_u8(TC_MKFP(es, (u16)(si + SHAPE_WIDTH_BYTE))) + 1u);
     if (LD16(ds, gPointerBackSeg) != 0) {
         if (ax == LD16(ds, gPointerHeight) && dx == LD16(ds, gPointerWidth8)) {
             goto ready;
