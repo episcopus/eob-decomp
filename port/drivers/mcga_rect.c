@@ -566,7 +566,8 @@ static int ClipToRight(line_regs *g)
 
 /* MCGA.OVL 0883: gClipByOutcode, the edge each outcode moves an end to (above and left: the left edge;
    below and left: the bottom; above and right: the top; below and right: the right edge) */
-static int (*const gClipByOutcode[16])(line_regs *) = {
+typedef int (*clip_fn)(line_regs *);
+static const clip_fn gClipByOutcode[16] = {
     ClipKeep, ClipToTop, ClipToBottom, ClipKeep,
     ClipToLeft, ClipToLeft, ClipToBottom, ClipKeep,
     ClipToRight, ClipToTop, ClipToRight, ClipKeep,

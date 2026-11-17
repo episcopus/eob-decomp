@@ -86,7 +86,7 @@ static u32 GetSpriteCellRle(const u8 *arg, tc_regs *r)
     set_cs16(G_CELL_BYTES, 0);
     do {                                                /* L_0CA8: count */
         set_cs16(G_CELL_ROW_START, si);
-        bp = (u16)(8u * dl + si);
+        bp = (u16)(8u * (u16)dl + si);
         do {                                            /* L_0CB5 */
             al = x86_lodsb(ds, &si);
             if (al == 0) {
@@ -119,7 +119,7 @@ static u32 GetSpriteCellRle(const u8 *arg, tc_regs *r)
     CellSource(arg, &ds, &si);
     do {                                                /* L_0D42: write */
         set_cs16(G_CELL_ROW_START, si);
-        bp = (u16)(8u * dl + si);
+        bp = (u16)(8u * (u16)dl + si);
         do {                                            /* L_0D4F */
             al = x86_lodsb(ds, &si);
             if (al == 0) {

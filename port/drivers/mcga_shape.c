@@ -524,13 +524,13 @@ static u32 DrawShapeFlipped(const u8 *arg, tc_regs *r)
                 if (cx == 0) {
                     return 0;                               /* jcxz L_19F7: the draw ends */
                 }
-                b = cs8((u16)(G_NIBBLE_SWAP + tc_ld_u8(TC_MKFP(seg, si))));
+                b = cs8((u16)(G_NIBBLE_SWAP + (u16)tc_ld_u8(TC_MKFP(seg, si))));
                 si = (u16)(si - 1u);
                 put_nibble(seg, table, es, &di, (u8)(b & 0x0Fu));
                 cx--;
             }
             while (cx != 0) {                               /* L_19FC */
-                b = cs8((u16)(G_NIBBLE_SWAP + tc_ld_u8(TC_MKFP(seg, si))));
+                b = cs8((u16)(G_NIBBLE_SWAP + (u16)tc_ld_u8(TC_MKFP(seg, si))));
                 si = (u16)(si - 1u);
                 put_nibble(seg, table, es, &di, (u8)(b >> 4));
                 put_nibble(seg, table, es, &di, (u8)(b & 0x0Fu));
@@ -538,7 +538,7 @@ static u32 DrawShapeFlipped(const u8 *arg, tc_regs *r)
             }
             if (cs16(G_SKIP_RIGHT) != 0 && cs16(G_ODD_X) != 0) {    /* L_1A3A: a last pixel */
                 u8 c;
-                b = cs8((u16)(G_NIBBLE_SWAP + tc_ld_u8(TC_MKFP(seg, si))));
+                b = cs8((u16)(G_NIBBLE_SWAP + (u16)tc_ld_u8(TC_MKFP(seg, si))));
                 si = (u16)(si - 1u);
                 c = tc_ld_u8(TC_MKFP(seg, (u16)(table + (u8)(b >> 4))));
                 if (c != 0) {
