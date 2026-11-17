@@ -833,7 +833,7 @@ static void row_cga(u16 ds, u16 *si, u16 es, u16 *di, u16 bp, int mask)
         ax = (u16)(ax / 3u);
     }
     x86_stosb(es, &di, (u8)ax);                 /* L1214 */
-    ax = (u16)((u8)ax * cl);                    /* mul cl */
+    ax = (u16)((u16)(u8)ax * cl);               /* mul cl */
     ax = (u16)(ax << 1);
     ax = (u16)(ax + di);
     ax++;

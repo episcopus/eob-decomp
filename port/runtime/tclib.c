@@ -155,7 +155,7 @@ s32 tcl_atol(farptr s)
         i++;
     }
     while (rd(s, i) >= '0' && rd(s, i) <= '9') {
-        v = v * 10u + (u32)(rd(s, i) - '0');
+        v = v * 10u + (u32)(u8)(rd(s, i) - '0');
         i++;
     }
     return (s32)(neg ? 0u - v : v);
@@ -270,7 +270,7 @@ s16 tcl_sprintf(farptr buf, farptr fmt, const u8 *va, u16 va_size)
             c = rd(fmt, ++fi);
         } else {
             while (c >= '0' && c <= '9') {
-                width = width * 10 + (c - '0');
+                width = width * 10 + (u8)(c - '0');
                 c = rd(fmt, ++fi);
             }
         }
@@ -282,7 +282,7 @@ s16 tcl_sprintf(farptr buf, farptr fmt, const u8 *va, u16 va_size)
                 c = rd(fmt, ++fi);
             } else {
                 while (c >= '0' && c <= '9') {
-                    prec = prec * 10 + (c - '0');
+                    prec = prec * 10 + (u8)(c - '0');
                     c = rd(fmt, ++fi);
                 }
             }

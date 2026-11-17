@@ -265,9 +265,9 @@ static u16 read_code2(u16 *si)
         ax = (u16)((ax & 0xFF00u) | tc_ld_u8(TC_MKFP(ds, *si)));
         cf = cl & 1u;                           /* shr cl,1 / rcr ax,1, twice */
         cl >>= 1;
-        ax = (u16)((ax >> 1) | (cf << 15));
+        ax = (u16)((ax >> 1) | ((u16)cf << 15));
         cf = cl & 1u;
-        ax = (u16)((ax >> 1) | (cf << 15));
+        ax = (u16)((ax >> 1) | ((u16)cf << 15));
         return (u16)(ax >> 2);
     default:
         tc_fail(70, "Unpack2: reader state %04X is none of the four", RD(0x2C9));
