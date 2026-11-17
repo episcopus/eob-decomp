@@ -354,7 +354,7 @@ static void text_mode(const char *fn)
         access |= (u16)(tc_ld_u16(LIB(FMODE)) & (F_TEXT | F_BINARY));
     }
     if (access & F_CREAT) {
-        u16 mode = va_size >= 2 ? (u16)(va[0] | (va[1] << 8)) : 0;
+        u16 mode = va_size >= 2 ? (u16)(va[0] | ((u16)va[1] << 8)) : 0;
         memset(&r, 0, sizeof r);
         r.ax = 0x4300u;                        /* _chmod(path, 0) */
         err = dos_ptr(&r, path);
@@ -541,7 +541,7 @@ static void text_mode(const char *fn)
             memset(&r, 0, sizeof r);
             r.ax = 0x4000u;
             r.bx = (u16)fd;
-            r.cx = (u16)(n > 128u ? 128u : n);
+            r.cx = (u16)(n > 128u ? (u32)128u : n);
             err = dos_ptr(&r, f.base);
             if (err != 0) {
                 tc_frame_leave(&f);

@@ -1523,13 +1523,13 @@ class Unit:
             c, body = n["inner"]
             lp = self.loop(depth)
             self.emit(depth, "while ((%s, %s))" % (self.spin(lp), self.cond(c)))
-            self.block(body, depth)
+            self.loop_body(body, depth, lp)
             self.emit(depth, "}")
         elif k == "DoStmt":
             body, c = n["inner"]
             lp = self.loop(depth)
             self.emit(depth, "do")
-            self.block(body, depth)
+            self.loop_body(body, depth, lp)
             self.emit(depth, "while ((%s, %s));" % (self.spin(lp), self.cond(c)))
             self.emit(depth, "}")
         elif k == "ForStmt":
@@ -1538,12 +1538,14 @@ class Unit:
             parts = [self.rv(init) if init else "", "(%s, %s)" % (self.spin(lp), self.cond(c) if c else "1"),
                      self.rv(inc) if inc else ""]
             self.emit(depth, "for (%s; %s; %s)" % tuple(parts))
-            self.block(body, depth)
+            self.loop_body(body, depth, lp)
             self.emit(depth, "}")
         elif k == "SwitchStmt":
             c, body = n["inner"][-2:]
             self.emit(depth, "switch (%s)" % self.rv(c))
+            self.ctx.append(None)
             self.block(body, depth)
+            self.ctx.pop()
         elif k == "CaseStmt":
             self.emit(depth - 1, "case %d:" % self.const(n["inner"][0]))
             self.stmt(n["inner"][-1], depth)
@@ -1561,7 +1563,14 @@ class Unit:
         elif k == "BreakStmt":
             self.emit(depth, "break;")
         elif k == "ContinueStmt":
-            self.emit(depth, "continue;")
+            # CMOC 0.1.100 drops a continue inside a switch (docs/PHASE-C6a.md): the coco profile goes to
+            # the end of the loop's body instead, which is where a continue goes
+            inner = next((i for i in range(len(self.ctx) - 1, -1, -1) if self.ctx[i] is not None), None)
+            if PROFILE == "coco" and inner is not None and inner < len(self.ctx) - 1:
+                self.ctx[inner]["used"] = True
+                self.emit(depth, "goto %sc_;" % self.ctx[inner]["lp"])
+            else:
+                self.emit(depth, "continue;")
         elif k.endswith("Operator") or k.endswith("Expr"):
             top = strip(n)
             self.discarded = top if top.get("kind") == "CallExpr" else None
@@ -1580,6 +1589,16 @@ class Unit:
 
     def spin(self, lp: str) -> str:
         return "TC_SPIN(%s)" % lp if PROFILE == "coco" else "tc_spin(&%s)" % lp
+
+    def loop_body(self, body, depth: int, lp: str):
+        """A loop's body; with a label at its end when a continue in a switch goes there (coco)."""
+        self.ctx.append({"lp": lp, "used": False})
+        self.block(body, depth)
+        c = self.ctx.pop()
+        if c["used"]:
+            close = self.out.pop()
+            self.emit(depth + 1, "%sc_: ;" % lp)
+            self.out.append(close)
 
     def block(self, n, depth: int):
         if n["kind"] == "CompoundStmt":
@@ -1847,6 +1866,7 @@ class Unit:
                 self.fail("static function %s" % name)
             t = ctype(d["type"])
             self.labels = {}
+            self.ctx = []         # the loops and switches around a statement (ContinueStmt)
             self.scan_frame(d)
             params = [p for p in d.get("inner", []) if p["kind"] == "ParmVarDecl"]
             pnames = []

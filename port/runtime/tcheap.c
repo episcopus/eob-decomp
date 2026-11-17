@@ -233,7 +233,7 @@ static u16 take(u16 need)
         return 0;
     }
     b = take(need);
-    return b ? TC_MKFP(b, 4) : 0;
+    return b ? TC_MKFP(b, 4) : (farptr)0;
 }
 
 static void free_block(u16 b)

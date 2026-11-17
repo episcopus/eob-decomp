@@ -211,17 +211,36 @@ s16 tcl_toupper(s16 c)
    precision (numbers or *), the sizes h l F N, and d i u o x X c s p %. In the large model %s and %p
    take a far pointer, %Ns and %Np a near one (an offset in DGROUP). A floating point conversion stops
    the program: no format of the game has one. */
+/* the next variable argument, 0 past the end (functions, not expressions: CMOC takes them) */
+static u16 arg16(const u8 *va, u16 va_size, u16 *ai)
+{
+    if (*ai + 2u > va_size) {
+        return 0;
+    }
+    *ai = (u16)(*ai + 2u);
+    return tc_vr16((u8 *)va + *ai - 2);
+}
+
+static u32 arg32(const u8 *va, u16 va_size, u16 *ai)
+{
+    if (*ai + 4u > va_size) {
+        return 0;
+    }
+    *ai = (u16)(*ai + 4u);
+    return tc_vr32((u8 *)va + *ai - 4);
+}
+
 s16 tcl_sprintf(farptr buf, farptr fmt, const u8 *va, u16 va_size)
 {
     u16 fi = 0, out = 0, ai = 0;
     u8 c;
 
-#define ARG16() (ai + 2u <= va_size ? (ai += 2, tc_vr16(va + ai - 2)) : (u16)0)
-#define ARG32() (ai + 4u <= va_size ? (ai += 4, tc_vr32(va + ai - 4)) : (u32)0)
+#define ARG16() arg16(va, va_size, &ai)
+#define ARG32() arg32(va, va_size, &ai)
 #define PUT(ch) (wr(buf, out, (u8)(ch)), out++)
 
     while ((c = rd(fmt, fi++)) != 0) {
-        int left = 0, plus = 0, space = 0, alt = 0, zero = 0, width = 0, prec = -1, size = 0;
+        int left = 0, plus = 0, space = 0, alt = 0, zero = 0, width = 0, prec = -1, size = 0, done = 0;
         char digits[40];
         const char *prefix = "";
         int nd = 0, i, pad;
@@ -276,7 +295,8 @@ s16 tcl_sprintf(farptr buf, farptr fmt, const u8 *va, u16 va_size)
         switch (c) {
         case '%':
             PUT('%');
-            continue;
+            done = 1;                       /* not continue: CMOC 0.1.100 drops a continue in a switch */
+            break;
         case 'c':
             digits[0] = (char)ARG16();
             nd = 1;
@@ -284,8 +304,13 @@ s16 tcl_sprintf(farptr buf, farptr fmt, const u8 *va, u16 va_size)
             zero = 0;
             break;
         case 's': {
-            farptr s = size == 'N' ? TC_MKFP(tc_ds, ARG16()) : ARG32();
+            farptr s;
             u16 n = 0;
+            if (size == 'N') {              /* not ?: : CMOC gets a far one there wrong */
+                s = TC_MKFP(tc_ds, ARG16());
+            } else {
+                s = ARG32();
+            }
             while (rd(s, n) != 0 && (prec < 0 || n < (u16)prec)) {
                 n++;
             }
@@ -293,11 +318,17 @@ s16 tcl_sprintf(farptr buf, farptr fmt, const u8 *va, u16 va_size)
             if (!left) for (i = 0; i < pad; i++) PUT(' ');
             for (i = 0; i < n; i++) PUT(rd(s, (u16)i));
             if (left) for (i = 0; i < pad; i++) PUT(' ');
-            continue;
+            done = 1;
+            break;
         }
         case 'p': {
-            u32 p = size == 'N' ? ARG16() : ARG32();
+            u32 p;
             const char *hex = "0123456789ABCDEF";
+            if (size == 'N') {
+                p = ARG16();
+            } else {
+                p = ARG32();
+            }
             if (size == 'N') {
                 for (i = 3; i >= 0; i--) digits[nd++] = hex[(p >> (4 * i)) & 15];
             } else {
@@ -361,6 +392,9 @@ s16 tcl_sprintf(farptr buf, farptr fmt, const u8 *va, u16 va_size)
         }
         default:
             tc_fail(70, "sprintf conversion %%%c is not in the port's runtime", c);
+        }
+        if (done) {
+            continue;
         }
         {
             int np = 0;
