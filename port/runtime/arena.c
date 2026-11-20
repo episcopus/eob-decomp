@@ -3,6 +3,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef TC_DRVSTAT
+#include <unistd.h>
+#endif
 
 #include "tcport.h"
 #include "driver.h"
@@ -253,6 +256,25 @@ int tc_code_call_args(farptr addr, const u8 *args, u16 n, tc_regs *r, u32 *ret)
         memcpy(b, args, n);
     }
     memset(r, 0, sizeof *r);
+#ifdef TC_DRVSTAT
+    /* the CoCo port's driver study (ports/coco3, step C7; never in the shipped builds): one line a
+       driver call to $TC_DRVSTAT.<pid>: the offset, gDrawPage (ds:8115) and 20 argument bytes */
+    {
+        static FILE *drvstat;
+        if (!drvstat && getenv("TC_DRVSTAT")) {
+            char pth[1024];
+            snprintf(pth, sizeof pth, "%s.%ld", getenv("TC_DRVSTAT"), (long)getpid());
+            drvstat = fopen(pth, "w");
+        }
+        if (drvstat) {
+            fprintf(drvstat, "%04X dp=%u", TC_OFF(addr), (unsigned)tc_mem[(u32)tc_ds * 16u + 0x8115u]);
+            for (int i = 0; i < 20; i++) {
+                fprintf(drvstat, " %02X", b[i]);
+            }
+            fprintf(drvstat, "\n");
+        }
+    }
+#endif
     *ret = fn(b, r);
     return 1;
 }
