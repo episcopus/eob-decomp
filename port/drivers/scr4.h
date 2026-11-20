@@ -33,6 +33,12 @@ static inline int scr4_hit(u16 seg, u16 off) { return seg == SCR4_SEG && off < S
 void scr4_st(u16 off, u8 v);            /* colour index v at offset y * 320 + x, as a nibble */
 u8 scr4_ld(u16 off);                    /* the index of the palette entry nearest the nibble's register */
 
+/* runs, for the string instructions (asm/x86.h): n pixels from offset off (off + n within the page), the colour indices
+   alternating v0, v1 (v1 = v0 for a rep stosb; a rep stosw of AX gives AL, AH), or taken from the arena at seg:soff on
+   (a rep movs; the source is not the screen). The same as n stores of scr4_st; on the CoCo a run goes by blocks (display.c) */
+void scr4_stos(u16 off, u16 n, u8 v0, u8 v1);
+void scr4_movs(u16 off, u16 n, u16 seg, u16 soff);
+
 /* a palette set (2,336 bytes, tools/palset.py) and the DAC's colours for the inverse of the registers */
 void scr4_use_set(const u8 *set, const u8 *dac);
 /* the set of the palette the DAC holds, from PALSETS.BIN (the card's file on the CoCo, $TC_PALSETS on the

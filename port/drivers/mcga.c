@@ -138,10 +138,15 @@ static u32 mcga_CopyPage(const u8 *arg, tc_regs *r)
 /* MCGA.OVL 0693 (export 4, gClearPage): fills the draw page with colour 0 */
 static u32 mcga_ClearPage(const u8 *arg, tc_regs *r)
 {
-    u16 es = mcga_DrawPageSeg(), di = 0, cx;
+    u16 es = mcga_DrawPageSeg(), di = 0, cx = PAGE_WORDS;
     (void)arg;
     (void)r;
-    for (cx = PAGE_WORDS; cx != 0; cx--) {
+#ifdef X86_RUNS
+    if (x86_run_stos(es, 0, (u16)(PAGE_WORDS * 2u), 0, 0)) {      /* the page at once: blocks, or the screen's run */
+        return 0;
+    }
+#endif
+    for (; cx != 0; cx--) {
         x86_stosw(es, &di, 0);
     }
     return 0;

@@ -220,6 +220,23 @@ void scr4_st(u16 off, u8 v)
     scr4_put(i, b);
 }
 
+/* the runs (scr4.h): the model is the stores one by one */
+void scr4_stos(u16 off, u16 n, u8 v0, u8 v1)
+{
+    u16 i;
+    for (i = 0; i < n; i++) {
+        scr4_st((u16)(off + i), (i & 1u) ? v1 : v0);
+    }
+}
+
+void scr4_movs(u16 off, u16 n, u16 seg, u16 soff)
+{
+    u16 i;
+    for (i = 0; i < n; i++) {
+        scr4_st((u16)(off + i), tc_ld_u8(TC_MKFP(seg, (u16)(soff + i))));
+    }
+}
+
 u8 scr4_ld(u16 off)
 {
     u16 y = (u16)(off / 320u), x = (u16)(off % 320u);

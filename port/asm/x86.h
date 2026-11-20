@@ -99,9 +99,28 @@ static inline void x86_stosw(u16 es, u16 *di, u16 v)
     *di = (u16)(*di + 2u);
 }
 
+/* The string instructions on long runs (port/drivers/x86runs.c, one copy: the units that include this are many and
+   the CoCo's banks are full): a run to the nibble screen goes through its tables (scr4.h) and, with TC_FASTMEM (the
+   CoCo, whose runtime moves blocks between the arena and the engine's memory), a run between pages goes by blocks,
+   not a byte at a time through the accessors. Each returns 1 when it made the whole run, 0 when it left it to the
+   caller's loop (short runs, a run from the screen, a run that ends beyond it). */
+#if !defined(X86_NO_RUNS) && (defined(TC_FASTMEM) || (defined(TC_SCREEN4) && !defined(TC_SCREEN4_VERIFY)))
+#define X86_RUNS
+int x86_run_movs(u16 ds, u16 si, u16 es, u16 di, u16 n);
+int x86_run_stos(u16 es, u16 di, u16 n, u8 v0, u8 v1);
+#endif
+
 /* rep movsb, rep movsw, rep stosb: CX ends at 0 */
 static inline void x86_rep_movsb(u16 ds, u16 *si, u16 es, u16 *di, u16 *cx)
 {
+#ifdef X86_RUNS
+    if (x86_run_movs(ds, *si, es, *di, *cx)) {
+        *si = (u16)(*si + *cx);
+        *di = (u16)(*di + *cx);
+        *cx = 0;
+        return;
+    }
+#endif
     for (; *cx != 0; (*cx)--) {
         x86_stosb(es, di, x86_lodsb(ds, si));
     }
@@ -109,6 +128,14 @@ static inline void x86_rep_movsb(u16 ds, u16 *si, u16 es, u16 *di, u16 *cx)
 
 static inline void x86_rep_movsw(u16 ds, u16 *si, u16 es, u16 *di, u16 *cx)
 {
+#ifdef X86_RUNS
+    if (*cx < 0x8000u && x86_run_movs(ds, *si, es, *di, (u16)(*cx * 2u))) {
+        *si = (u16)(*si + *cx * 2u);
+        *di = (u16)(*di + *cx * 2u);
+        *cx = 0;
+        return;
+    }
+#endif
     for (; *cx != 0; (*cx)--) {
         x86_stosw(es, di, x86_lodsw(ds, si));
     }
@@ -116,6 +143,13 @@ static inline void x86_rep_movsw(u16 ds, u16 *si, u16 es, u16 *di, u16 *cx)
 
 static inline void x86_rep_stosb(u16 es, u16 *di, u16 *cx, u8 al)
 {
+#ifdef X86_RUNS
+    if (x86_run_stos(es, *di, *cx, al, al)) {
+        *di = (u16)(*di + *cx);
+        *cx = 0;
+        return;
+    }
+#endif
     for (; *cx != 0; (*cx)--) {
         x86_stosb(es, di, al);
     }

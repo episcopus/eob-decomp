@@ -112,6 +112,13 @@ farptr tcl_strlwr(farptr s)
 farptr tcl_memset(farptr s, s16 c, u16 n)
 {
     u16 i;
+#ifdef X86_RUNS
+    u16 di = TC_OFF(s), cx = n;
+    x86_rep_stosb(TC_SEG(s), &di, &cx, (u8)c);     /* the long runs by blocks; short ones fall through */
+    if (cx == 0) {
+        return s;
+    }
+#endif
     for (i = 0; i < n; i++) {
         wr(s, i, (u8)c);
     }
@@ -128,6 +135,13 @@ farptr tcl_memmove(farptr dst, farptr src, u16 n)
             wr(dst, (u16)(i - 1), rd(src, (u16)(i - 1)));
         }
     } else {
+#ifdef X86_RUNS                                     /* forwards: a block at a time when it is long (x86runs.c) */
+        u16 si = TC_OFF(src), di = TC_OFF(dst), cx = n;
+        x86_rep_movsb(TC_SEG(src), &si, TC_SEG(dst), &di, &cx);
+        if (cx == 0) {
+            return dst;
+        }
+#endif
         for (i = 0; i < n; i++) {
             wr(dst, i, rd(src, i));
         }
