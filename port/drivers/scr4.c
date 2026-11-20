@@ -34,7 +34,7 @@ u8 scr4_get(u16 i)
 #else
     u8 v;
     tc_scr4_raw = 1;
-    v = tc_ld_byte(0xA0000u + i);
+    v = tc_ld_byte(0xA0000u + SCR4_BASE + i);
     tc_scr4_raw = 0;
     return v;
 #endif
@@ -46,7 +46,7 @@ void scr4_put(u16 i, u8 b)
     s_nib[i] = b;
 #else
     tc_scr4_raw = 1;
-    tc_st_byte(0xA0000u + i, b);
+    tc_st_byte(0xA0000u + SCR4_BASE + i, b);
     tc_scr4_raw = 0;
 #endif
 }

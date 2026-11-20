@@ -22,6 +22,10 @@
 #define SCR4_SEG 0xA000u
 #define SCR4_PIXELS 64000u              /* 320 by 200 */
 #define SCR4_BYTES 32000u
+/* the nibble screen's 32,000 bytes start at A000:12E0, not at A000:0000: the arena holds a linear address L at
+   T = L + 0D20h, so this is the start of an 8 KB block (arena block 51h), and the CoCo's screen is four whole
+   blocks (ports/coco3/data/arena-map.json); from 5 it would be five. The driver's offsets stay y * 320 + x. */
+#define SCR4_BASE 0x12E0u
 
 /* a store or load of the page: segment and offset in page 0 */
 static inline int scr4_hit(u16 seg, u16 off) { return seg == SCR4_SEG && off < SCR4_PIXELS; }

@@ -102,6 +102,16 @@ static u32 mcga_LinkDriver(const u8 *arg, tc_regs *r)
             dx = tc_ld_u16(TC_MKFP(es, di));
             di = (u16)(di + 4u);
             if (dx == 0) {
+#ifdef TC_BANKED                                /* the harness reads where the walk stopped (scripts/c7run.sh) */
+                *(volatile u8 *)0x0160 = (u8)(di >> 8);
+                *(volatile u8 *)0x0161 = (u8)di;
+                *(volatile u8 *)0x0162 = (u8)(cx >> 8);
+                *(volatile u8 *)0x0163 = (u8)cx;
+                *(volatile u8 *)0x0164 = (u8)(si >> 8);
+                *(volatile u8 *)0x0165 = (u8)si;
+                *(volatile u8 *)0x0166 = (u8)(es >> 8);
+                *(volatile u8 *)0x0167 = (u8)es;
+#endif
                 r->flags = TC_FLAG_CF;          /* an export the driver does not have */
                 return 0;
             }
