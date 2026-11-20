@@ -27,28 +27,74 @@ static inline void x86_chain(farptr vector)
 /* a word or byte of the routine's code segment (its `cs:` variables), in the arena */
 #define CS_VAR(seg, off) TC_MKFP(tc_load_seg + (seg), (off))
 
+#ifdef TC_SCREEN4
+#include "../drivers/scr4.h"
+/* page 0 is the GIME's screen (drivers/scr4.h): a byte stored at A000:off is the nibble the palette set
+   gives for it; a byte loaded is the index nearest the nibble's register. In the host check the 8-bit page
+   is written and read as well. */
+static inline void x86_st8(u16 seg, u16 off, u8 v)
+{
+    if (scr4_hit(seg, off)) {
+        scr4_st(off, v);
+#ifdef TC_SCREEN4_VERIFY
+        tc_st_u8(TC_MKFP(seg, off), v);
+#endif
+        return;
+    }
+    tc_st_u8(TC_MKFP(seg, off), v);
+}
+static inline u8 x86_ld8(u16 seg, u16 off)
+{
+#ifndef TC_SCREEN4_VERIFY
+    if (scr4_hit(seg, off)) {
+        return scr4_ld(off);
+    }
+#endif
+    return tc_ld_u8(TC_MKFP(seg, off));
+}
+#else
+#define x86_st8(seg, off, v) tc_st_u8(TC_MKFP((seg), (u16)(off)), (u8)(v))
+#define x86_ld8(seg, off) tc_ld_u8(TC_MKFP((seg), (u16)(off)))
+#endif
+
 static inline u8 x86_lodsb(u16 ds, u16 *si)
 {
-    u8 v = tc_ld_u8(TC_MKFP(ds, *si));
+    u8 v = x86_ld8(ds, *si);
     *si = (u16)(*si + 1u);
     return v;
 }
 
 static inline u16 x86_lodsw(u16 ds, u16 *si)
 {
-    u16 v = tc_ld_u16(TC_MKFP(ds, *si));
+    u16 v;
+#ifdef TC_SCREEN4
+    if (scr4_hit(ds, *si) || scr4_hit(ds, (u16)(*si + 1u))) {
+        v = (u16)(x86_ld8(ds, *si) | ((u16)x86_ld8(ds, (u16)(*si + 1u)) << 8));
+        *si = (u16)(*si + 2u);
+        return v;
+    }
+#endif
+    v = tc_ld_u16(TC_MKFP(ds, *si));
     *si = (u16)(*si + 2u);
     return v;
 }
 
 static inline void x86_stosb(u16 es, u16 *di, u8 v)
 {
-    tc_st_u8(TC_MKFP(es, *di), v);
+    x86_st8(es, *di, v);
     *di = (u16)(*di + 1u);
 }
 
 static inline void x86_stosw(u16 es, u16 *di, u16 v)
 {
+#ifdef TC_SCREEN4
+    if (scr4_hit(es, *di) || scr4_hit(es, (u16)(*di + 1u))) {
+        x86_st8(es, *di, (u8)v);
+        x86_st8(es, (u16)(*di + 1u), (u8)(v >> 8));
+        *di = (u16)(*di + 2u);
+        return;
+    }
+#endif
     tc_st_u16(TC_MKFP(es, *di), v);
     *di = (u16)(*di + 2u);
 }

@@ -146,7 +146,7 @@ static u32 mcga_GetPixel(const u8 *arg, tc_regs *r)
     if (y < 0 || y >= (s16)SCREEN_HEIGHT || x < 0 || x >= (s16)SCREEN_WIDTH) {
         return 0;
     }
-    return tc_ld_u8(TC_MKFP(mcga_DrawPageSeg(), (u16)(row_offset((u16)y) + (u16)x)));
+    return x86_ld8(mcga_DrawPageSeg(), (u16)(row_offset((u16)y) + (u16)x));
 }
 
 /* MCGA.OVL 15DA (export 22, gPutPixel): PutPixel(x, y, colour) sets a pixel of the draw page; off the
@@ -158,7 +158,7 @@ static u32 mcga_PutPixel(const u8 *arg, tc_regs *r)
     if (y < 0 || y >= (s16)SCREEN_HEIGHT || x < 0 || x >= (s16)SCREEN_WIDTH) {
         return 0;
     }
-    tc_st_u8(TC_MKFP(mcga_DrawPageSeg(), (u16)(row_offset((u16)y) + (u16)x)), (u8)arg_word(arg, 10));
+    x86_st8(mcga_DrawPageSeg(), (u16)(row_offset((u16)y) + (u16)x), (u8)arg_word(arg, 10));
     return 0;
 }
 
@@ -250,6 +250,17 @@ static u32 mcga_SetPalette(const u8 *arg, tc_regs *r)
     v.es = TC_SEG(arg_far(arg, 6));
     v.ds = tc_ds;
     x86_int(0x10, &v);
+#ifdef TC_SCREEN4
+    {
+        u8 dac[768];
+        u16 i;
+        farptr t = arg_far(arg, 6);
+        for (i = 0; i < 768u; i++) {
+            dac[i] = (u8)(tc_ld_u8(tc_fp_add(t, i)) & 0x3Fu);
+        }
+        scr4_palette(dac);                      /* the set of this palette (drivers/scr4.h) */
+    }
+#endif
     return 0;
 }
 
@@ -271,7 +282,11 @@ static u32 mcga_SaveRectSize(const u8 *arg, tc_regs *r)
     if (rows > (s16)SCREEN_HEIGHT) {
         rows = SCREEN_HEIGHT;
     }
+#if defined(TC_SCREEN4) && !defined(TC_SCREEN4_VERIFY)
+    return (u16)((u16)((u16)cols * (u16)rows) << 2);        /* nibbles: half the bytes (scr4.h) */
+#else
     return (u16)((u16)((u16)cols * (u16)rows) << 3);
+#endif
 }
 
 /* MCGA.OVL 277B (export 35, gSetRemapTable): SetRemapTable(void far *colours) copies 16 colours into

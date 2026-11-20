@@ -28,9 +28,9 @@
 #define G_FONT_SEG 0x2044u          /* the font's segment */
 #define G_BIT_MASK_TABLE 0x2046u    /* 24 words: for width w, the set of eight mask pointers */
 
-#define LD8(seg, off) tc_ld_u8(TC_MKFP((seg), (u16)(off)))
+#define LD8(seg, off) x86_ld8((seg), (u16)(off))
 #define LD16(seg, off) tc_ld_u16(TC_MKFP((seg), (u16)(off)))
-#define ST8(seg, off, v) tc_st_u8(TC_MKFP((seg), (u16)(off)), (u8)(v))
+#define ST8(seg, off, v) x86_st8((seg), (u16)(off), (u8)(v))
 
 /* ---- the sprite cutters' helpers ------------------------------------------------------------------ */
 

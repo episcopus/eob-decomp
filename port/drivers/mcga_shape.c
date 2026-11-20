@@ -280,7 +280,7 @@ static u32 DrawShape(const u8 *arg, tc_regs *r)
                 u8 b = x86_lodsb(seg, &si);
                 u8 c = tc_ld_u8(TC_MKFP(seg, (u16)(table + (u8)(b >> 4))));
                 if (c != 0) {
-                    tc_st_u8(TC_MKFP(es, di), c);
+                    x86_st8(es, di, c);
                 }
                 di = (u16)(di + 1u);
             }
@@ -399,7 +399,7 @@ static u32 DrawShapeFlipped(const u8 *arg, tc_regs *r)
                     for (;;) {
                         u8 al = x86_lodsb(seg, &si);
                         if (al != 0) {
-                            tc_st_u8(TC_MKFP(es, di), al);
+                            x86_st8(es, di, al);
                             di = (u16)(di - 1u);
                             if (--cx == 0) {
                                 break;
@@ -542,7 +542,7 @@ static u32 DrawShapeFlipped(const u8 *arg, tc_regs *r)
                 si = (u16)(si - 1u);
                 c = tc_ld_u8(TC_MKFP(seg, (u16)(table + (u8)(b >> 4))));
                 if (c != 0) {
-                    tc_st_u8(TC_MKFP(es, di), c);
+                    x86_st8(es, di, c);
                 }
                 di = (u16)(di + 1u);
             }

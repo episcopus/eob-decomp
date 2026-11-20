@@ -7,8 +7,23 @@
 #include "tcport.h"
 #include "tclib.h"
 
+#ifdef TC_SCREEN4
+#include "../asm/x86.h"
+/* the screen page is the GIME's (drivers/scr4.h): the library's byte moves reach it as the driver does */
+static u8 rd(farptr p, u16 i)
+{
+    farptr q = tc_fp_add(p, i);
+    return x86_ld8(TC_SEG(q), TC_OFF(q));
+}
+static void wr(farptr p, u16 i, u8 v)
+{
+    farptr q = tc_fp_add(p, i);
+    x86_st8(TC_SEG(q), TC_OFF(q), v);
+}
+#else
 static u8 rd(farptr p, u16 i) { return tc_ld_u8(tc_fp_add(p, i)); }
 static void wr(farptr p, u16 i, u8 v) { tc_st_u8(tc_fp_add(p, i), v); }
+#endif
 
 /* ---- STRING.H ---------------------------------------------------------------------------------- */
 

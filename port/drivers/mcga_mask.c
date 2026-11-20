@@ -16,8 +16,8 @@
    its only effect. */
 #include "mcga.h"
 
-#define LD8(seg, off) tc_ld_u8(TC_MKFP((seg), (u16)(off)))
-#define ST8(seg, off, v) tc_st_u8(TC_MKFP((seg), (u16)(off)), (u8)(v))
+#define LD8(seg, off) x86_ld8((seg), (u16)(off))
+#define ST8(seg, off, v) x86_st8((seg), (u16)(off), (u8)(v))
 
 /* `add a, b` then `jg` (the true sum above 0; `jle` is its negation) */
 static int add_gt0(u16 a, u16 b) { return (long)(s16)a + (long)(s16)b > 0; }

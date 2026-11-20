@@ -11,6 +11,9 @@
 #include "driver.h"
 
 u8 tc_mem[TC_MEM_SIZE] = {0};
+#ifdef TC_SCREEN4
+u8 tc_scr4_raw;
+#endif
 
 #ifdef TC_PTR_PROFILE
 #include <unistd.h>
@@ -353,6 +356,9 @@ static void ps_event(const u8 *b)
 }
 #endif
 
+#ifdef TC_SCREEN4_VERIFY
+void scr4_verify(const char *where);
+#endif
 int tc_code_call_args(farptr addr, const u8 *args, u16 n, tc_regs *r, u32 *ret)
 {
     u8 b[TC_ARG_MAX];
@@ -368,6 +374,15 @@ int tc_code_call_args(farptr addr, const u8 *args, u16 n, tc_regs *r, u32 *ret)
         memcpy(b, args, n);
     }
     memset(r, 0, sizeof *r);
+#ifdef TC_SCREEN4_VERIFY
+    {
+        static u16 last_off;
+        char where[48];
+        snprintf(where, sizeof where, "the driver call at %04X", last_off);
+        scr4_verify(where);
+        last_off = TC_OFF(addr);
+    }
+#endif
 #ifdef TC_PALSTAT
     ps_tick();
     if (TC_OFF(addr) == 0x1BE3u) {

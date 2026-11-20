@@ -98,8 +98,24 @@ void tc_prof(u32 a, int write);
 #else
 #define TC_PROF(a, w) ((void)0)
 #endif
+#ifdef TC_SCREEN4
+void tc_fail(int code, const char *fmt, ...) __attribute__((noreturn, format(printf, 2, 3)));
+#ifndef TC_SCREEN4_VERIFY
+/* the nibble screen (drivers/scr4.c) is the only code that touches A000:0000 to A000:7CFF as bytes: any
+   other access stops the run (code 78) */
+extern u8 tc_scr4_raw;
+#define TC_SCR4_GUARD(a) do { if ((u32)((a) - 0xA0000u) < 64000u && !tc_scr4_raw) \
+    tc_fail(78, "an 8-bit access to the nibble screen at %05X", (unsigned)(a)); } while (0)
+#else
+#define TC_SCR4_GUARD(a) ((void)0)
+extern u8 tc_scr4_raw;
+#endif
+#else
+#define TC_SCR4_GUARD(a) ((void)0)
+#endif
 static inline u8 tc_ld_byte(u32 a)
 {
+    TC_SCR4_GUARD(a);
     TC_PROF(a, 0);
     if (tc_hot[a >> 3] & (1u << (a & 7u))) {
         tc_hot_reads++;
@@ -119,6 +135,7 @@ extern u8 tc_palcarry[64000];
 #endif
 static inline void tc_st_byte(u32 a, u8 v)
 {
+    TC_SCR4_GUARD(a);
     TC_PROF(a, 1);
     TC_PALSTAT_ST(a);
     if (tc_mem[a] != v) {
