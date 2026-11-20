@@ -3,7 +3,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#ifdef TC_DRVSTAT
+#if defined(TC_DRVSTAT) || defined(TC_PALSTAT)
 #include <unistd.h>
 #endif
 
@@ -241,6 +241,118 @@ tc_argfn tc_code_find_args(farptr addr)
     return 0;
 }
 
+#ifdef TC_PALSTAT
+/* Step C7a1a: at each SetPalette (MCGA.OVL 1BE3) the pixels of the screen page the game has not drawn
+   again since: per palette change, how many pixels were carried over, and how many of those change
+   colour (the DAC's entry for their index differs, old to new), at the next change, 200 and 1000 driver
+   calls later. Written at exit to $TC_PALSTAT.<pid>. */
+u8 tc_palcarry[64000];
+#define PS_MAX 64
+#define PS_H0 200u
+#define PS_H1 1000u
+static struct {
+    u32 call, hash;
+    u16 dac_changed;
+    u8 idx[64000];
+    u8 changed[256];
+    u32 carried[3], stale[3], nonblack[3];
+    u8 done[3];
+} *ps_ev[PS_MAX];
+static int ps_n;
+static u8 ps_dac[768];
+static u32 ps_calls;
+static void ps_measure(int e, int h)
+{
+    u32 c = 0, st = 0, nb = 0;
+    for (u32 i = 0; i < 64000u; i++) {
+        if (tc_palcarry[i]) {
+            c++;
+            if (ps_ev[e]->changed[ps_ev[e]->idx[i]]) {
+                st++;
+            }
+            if (ps_ev[e]->idx[i]) {
+                nb++;
+            }
+        }
+    }
+    ps_ev[e]->carried[h] = c;
+    ps_ev[e]->stale[h] = st;
+    ps_ev[e]->nonblack[h] = nb;
+    ps_ev[e]->done[h] = 1;
+}
+static void ps_dump(void)
+{
+    char pth[1024];
+    FILE *f;
+    if (!getenv("TC_PALSTAT")) {
+        return;
+    }
+    if (ps_n && !ps_ev[ps_n - 1]->done[2]) {
+        ps_measure(ps_n - 1, 2);
+    }
+    snprintf(pth, sizeof pth, "%s.%ld", getenv("TC_PALSTAT"), (long)getpid());
+    f = fopen(pth, "w");
+    if (!f) {
+        return;
+    }
+    for (int e = 0; e < ps_n; e++) {
+        fprintf(f, "%d %u %08X %u", e, ps_ev[e]->call, ps_ev[e]->hash, ps_ev[e]->dac_changed);
+        for (int h = 0; h < 3; h++) {
+            fprintf(f, " %d %u %u %u", ps_ev[e]->done[h], ps_ev[e]->carried[h], ps_ev[e]->stale[h], ps_ev[e]->nonblack[h]);
+        }
+        fprintf(f, "\n");
+    }
+    fclose(f);
+}
+static void ps_tick(void)
+{
+    static int once;
+    if (!once) {
+        once = 1;
+        atexit(ps_dump);
+    }
+    ps_calls++;
+    if (ps_n) {
+        int e = ps_n - 1;
+        if (!ps_ev[e]->done[0] && ps_calls - ps_ev[e]->call >= PS_H0) {
+            ps_measure(e, 0);
+        }
+        if (!ps_ev[e]->done[1] && ps_calls - ps_ev[e]->call >= PS_H1) {
+            ps_measure(e, 1);
+        }
+    }
+}
+static void ps_event(const u8 *b)
+{
+    u32 a = TC_LINEAR(TC_MKFP((u16)(b[2] | (b[3] << 8)), (u16)(b[0] | (b[1] << 8))));
+    u8 nd[768];
+    u32 h = 2166136261u;
+    if (ps_n && !ps_ev[ps_n - 1]->done[2]) {
+        ps_measure(ps_n - 1, 2);
+    }
+    if (ps_n >= PS_MAX) {
+        return;
+    }
+    for (int i = 0; i < 768; i++) {
+        nd[i] = (u8)(tc_mem[(a + (u32)i) & 0xFFFFFu] & 0x3F);
+        h = (h ^ nd[i]) * 16777619u;
+    }
+    ps_ev[ps_n] = calloc(1, sizeof *ps_ev[ps_n]);
+    ps_ev[ps_n]->call = ps_calls;
+    ps_ev[ps_n]->hash = h;
+    for (int i = 0; i < 256; i++) {
+        ps_ev[ps_n]->changed[i] = (u8)(memcmp(ps_dac + 3 * i, nd + 3 * i, 3) != 0);
+        ps_ev[ps_n]->dac_changed += ps_ev[ps_n]->changed[i];
+    }
+    for (u32 i = 0; i < 64000u; i++) {
+        ps_ev[ps_n]->idx[i] = tc_mem[0xA0000u + i];
+        tc_palcarry[i] = 1;
+    }
+    memcpy(ps_dac, nd, 768);
+    ps_n++;
+}
+#endif
+
 int tc_code_call_args(farptr addr, const u8 *args, u16 n, tc_regs *r, u32 *ret)
 {
     u8 b[TC_ARG_MAX];
@@ -256,6 +368,12 @@ int tc_code_call_args(farptr addr, const u8 *args, u16 n, tc_regs *r, u32 *ret)
         memcpy(b, args, n);
     }
     memset(r, 0, sizeof *r);
+#ifdef TC_PALSTAT
+    ps_tick();
+    if (TC_OFF(addr) == 0x1BE3u) {
+        ps_event(b);
+    }
+#endif
 #ifdef TC_DRVSTAT
     /* the CoCo port's driver study (ports/coco3, step C7; never in the shipped builds): one line a
        driver call to $TC_DRVSTAT.<pid>: the offset, gDrawPage (ds:8115) and 20 argument bytes */

@@ -109,9 +109,18 @@ static inline u8 tc_ld_byte(u32 a)
     }
     return tc_mem[a];
 }
+#ifdef TC_PALSTAT
+/* the CoCo port's palette study (ports/coco3, step C7a1a; never in the shipped builds): a store to
+   the screen page clears the pixel's "carried" mark (arena.c) */
+extern u8 tc_palcarry[64000];
+#define TC_PALSTAT_ST(a) do { if ((u32)((a) - 0xA0000u) < 64000u) tc_palcarry[(a) - 0xA0000u] = 0; } while (0)
+#else
+#define TC_PALSTAT_ST(a) ((void)0)
+#endif
 static inline void tc_st_byte(u32 a, u8 v)
 {
     TC_PROF(a, 1);
+    TC_PALSTAT_ST(a);
     if (tc_mem[a] != v) {
         tc_state += tc_mix(a, v) - tc_mix(a, tc_mem[a]);
         tc_mem[a] = v;
