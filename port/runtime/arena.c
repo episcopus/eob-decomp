@@ -146,6 +146,14 @@ void tc_put(farptr dst, const u8 *src, u16 n)
     }
 }
 
+void tc_get(u8 *dst, farptr src, u16 n)
+{
+    u16 i;
+    for (i = 0; i < n; i++) {
+        dst[i] = tc_ld_u8(tc_fp_add(src, i));
+    }
+}
+
 void tc_zero(farptr dst, u16 n)
 {
     u16 i;

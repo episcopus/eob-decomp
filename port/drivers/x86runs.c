@@ -2,7 +2,7 @@
    uses them: to the nibble screen through its tables (scr4.h) and, on the CoCo (TC_FASTMEM), between pages by blocks
    through a buffer on the stack with the runtime's block moves, not a byte at a time through the accessors. */
 #include "tcport.h"
-#include "x86.h"
+#include "../asm/x86.h"
 
 #ifdef X86_RUNS
 #ifdef TC_FASTMEM
