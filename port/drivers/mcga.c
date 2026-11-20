@@ -251,6 +251,9 @@ static u32 mcga_SetPalette(const u8 *arg, tc_regs *r)
     v.ds = tc_ds;
     x86_int(0x10, &v);
 #ifdef TC_SCREEN4
+#ifdef TC_COCO
+    scr4_palette(0);                            /* the set of the DAC the video BIOS holds (engine/palib.c): no 768 bytes on S */
+#else
     {
         u8 dac[768];
         u16 i;
@@ -260,6 +263,7 @@ static u32 mcga_SetPalette(const u8 *arg, tc_regs *r)
         }
         scr4_palette(dac);                      /* the set of this palette (drivers/scr4.h) */
     }
+#endif
 #endif
     return 0;
 }
@@ -322,6 +326,7 @@ const tc_driver_routine mcga_core_routines[] = {
 };
 const unsigned mcga_core_count = sizeof mcga_core_routines / sizeof mcga_core_routines[0];
 
+#ifndef TC_BANKED
 static const struct {
     const tc_driver_routine *t;
     const unsigned *n;
@@ -355,3 +360,23 @@ void mcga_register(u16 seg)
         tc_code_register_args(TC_MKFP(seg, d->off), d->fn, d->name);
     }
 }
+#else
+/* the banked game (step C7a): each file of the driver registers its own table */
+void mcga_rect_register(u16 seg);
+void mcga_cell_register(u16 seg);
+void mcga_shape_register(u16 seg);
+void mcga_mask_register(u16 seg);
+
+void mcga_register(u16 seg)
+{
+    unsigned i;
+    mcga_cs = seg;
+    for (i = 0; i < mcga_core_count; i++) {
+        tc_code_register_args(TC_MKFP(seg, mcga_core_routines[i].off), mcga_core_routines[i].fn, mcga_core_routines[i].name);
+    }
+    mcga_rect_register(seg);
+    mcga_cell_register(seg);
+    mcga_shape_register(seg);
+    mcga_mask_register(seg);
+}
+#endif

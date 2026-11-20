@@ -453,3 +453,14 @@ const tc_driver_routine mcga_cell_routines[] = {
     {0x2543, "DrawText", DrawText, 11, 0, 0},
 };
 const unsigned mcga_cell_count = sizeof mcga_cell_routines / sizeof mcga_cell_routines[0];
+#ifdef TC_BANKED
+/* the routines of this file, registered from mcga_register (mcga.c): the table is in bss, filled by this bank's
+   initgl with the routines' resident stubs, and the bank's constants are not mapped from another bank */
+void mcga_cell_register(u16 seg)
+{
+    unsigned i;
+    for (i = 0; i < mcga_cell_count; i++) {
+        tc_code_register_args(TC_MKFP(seg, mcga_cell_routines[i].off), mcga_cell_routines[i].fn, mcga_cell_routines[i].name);
+    }
+}
+#endif

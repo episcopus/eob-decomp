@@ -755,6 +755,7 @@ static void row_default(u16 ds, u16 *si, u16 es, u16 *di)
     }
 }
 
+#ifndef TC_BANKED              /* the CoCo has the MCGA path only (step C7a): the CGA sprite is a stub */
 /* 17A6:128B _BlitSpriteRowCga and 17A6:12EC _BlitSpriteRowCga2 (mask 1: the pad bits set): a row
    of the CGA sprite, skipped once DI reaches BP; groups of three source bytes to two through the
    table at CS:10CD */
@@ -881,7 +882,11 @@ static void row_cga(u16 ds, u16 *si, u16 es, u16 *di, u16 bp, int mask)
         }
     }
 }
+#else
+/*@ 17A6:11CD */ void BlitSpriteCga(farptr src, farptr dst) { (void)src; (void)dst; }
+#endif
 
+#ifndef TC_BANKED              /* the CoCo has the MCGA path only (step C7a): the EGA sprite is a stub */
 /* 17A6:179E _BlitSpriteRowEga: one row of the EGA sprite. The source words (a pixel byte, then
    the plane in the low nibble of the flags, bit 7 the next column, bits 7 and 6 the row's end) are
    sorted into one 40-byte record per plane in the code segment (CS:1375, pointers at CS:15F5),
@@ -1077,6 +1082,9 @@ static void row_ega(u16 ds, u16 *si, u16 es, u16 *di)
     }
     ST8(es, di - 1u, LD8(es, di - 1u) | 0x20u);     /* L1790 */
 }
+#else
+/*@ 17A6:1715 */ void BlitSpriteEga(farptr src, farptr dst) { (void)src; (void)dst; }
+#endif
 
 /* 17A6:18EA: the CGA mask of the 0CB20h-byte image at `p`, in place: each pair of bytes
    translated through one of two tables of the driver (ds:80D0:80CE + 190h, + 290h, alternating

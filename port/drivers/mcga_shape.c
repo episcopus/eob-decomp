@@ -564,3 +564,14 @@ const tc_driver_routine mcga_shape_routines[] = {
     {0x1CAB, "DrawShape", DrawShape, 10, 0, 0},
 };
 const unsigned mcga_shape_count = sizeof mcga_shape_routines / sizeof mcga_shape_routines[0];
+#ifdef TC_BANKED
+/* the routines of this file, registered from mcga_register (mcga.c): the table is in bss, filled by this bank's
+   initgl with the routines' resident stubs, and the bank's constants are not mapped from another bank */
+void mcga_shape_register(u16 seg)
+{
+    unsigned i;
+    for (i = 0; i < mcga_shape_count; i++) {
+        tc_code_register_args(TC_MKFP(seg, mcga_shape_routines[i].off), mcga_shape_routines[i].fn, mcga_shape_routines[i].name);
+    }
+}
+#endif

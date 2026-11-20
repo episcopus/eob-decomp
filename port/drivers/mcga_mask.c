@@ -680,3 +680,14 @@ const tc_driver_routine mcga_mask_routines[] = {
     {0x298A, "DrawShapeFlippedRemapped", DrawShapeFlippedRemapped, 10, 0, 0},
 };
 const unsigned mcga_mask_count = sizeof mcga_mask_routines / sizeof mcga_mask_routines[0];
+#ifdef TC_BANKED
+/* the routines of this file, registered from mcga_register (mcga.c): the table is in bss, filled by this bank's
+   initgl with the routines' resident stubs, and the bank's constants are not mapped from another bank */
+void mcga_mask_register(u16 seg)
+{
+    unsigned i;
+    for (i = 0; i < mcga_mask_count; i++) {
+        tc_code_register_args(TC_MKFP(seg, mcga_mask_routines[i].off), mcga_mask_routines[i].fn, mcga_mask_routines[i].name);
+    }
+}
+#endif
