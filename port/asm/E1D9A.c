@@ -23,9 +23,21 @@
    the scratch words below in the arena, which nothing else reads */
 void lcw_unpack(farptr src, farptr dst, u16 len);
 
+#ifdef TC_BAKED
+u8 files_baked(farptr src, farptr dst, u16 len);   /* ports/coco3/src/engine/files.c: the card's unpacked copy */
+#endif
+
 /*@ 1D9A:0013 */ void Unpack4(farptr src, farptr dst, s16 len)
 {
+#if defined(TC_BAKED) && !defined(TC_BAKE_CHECK)
+    if (files_baked(src, dst, (u16)len)) {
+        return;
+    }
+#endif
     lcw_unpack(src, dst, (u16)len);
+#ifdef TC_BAKE_CHECK
+    files_baked(src, dst, (u16)len);
+#endif
 }
 #else
 /*@ 1D9A:0013 */ void Unpack4(farptr src, farptr dst, s16 len)
