@@ -18,6 +18,16 @@
 
 /* 1D9A:0013: an LCW stream to len bytes; the bytes written are left in AX (the callers' prototype
    returns nothing). */
+#ifdef TC_LCW_ASM
+/* the CoCo's build: the token loop in 6809 between the arena's blocks (ports/coco3/src/engine/lcw.c); it leaves none of
+   the scratch words below in the arena, which nothing else reads */
+void lcw_unpack(farptr src, farptr dst, u16 len);
+
+/*@ 1D9A:0013 */ void Unpack4(farptr src, farptr dst, s16 len)
+{
+    lcw_unpack(src, dst, (u16)len);
+}
+#else
 /*@ 1D9A:0013 */ void Unpack4(farptr src, farptr dst, s16 len)
 {
     farptr p;
@@ -96,6 +106,7 @@
         x86_rep_movsb(ds, &si, es, &di, &cx);
     }
 }
+#endif
 
 /* 1D9A:0162 _NormDest: the count about to be emitted off the 32-bit remainder BX:DX, ES:DI
    renormalized */
