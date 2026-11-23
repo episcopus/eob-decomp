@@ -1393,6 +1393,22 @@ class Unit:
             puts_c = ", ".join(x.rstrip(";") for x in puts)
             head_c = ", ".join(x for x in ("%s = %s" % (f, callee_e), sets_c, "%s_c = tc_code_find(%s)" % (f, f)) if x)
             fb = "TC_FAR_FALLBACK((%s%s))" % (puts_c + ", " if puts_c else "", far)
+            # a far pointer passed last, the only 4-byte argument: the routine found may take a word there (a pointer the
+            # placement makes near in its definition, step C12). The 8086 gives it the offset, the word pushed last; CMOC
+            # would give it the segment, so a routine of that shape (TC_CODE_SHAPE, banks.py codetab) is called with the
+            # offset. Any other routine is called as the pointer's type says (one taking fewer arguments reads the first
+            # ones, as on the 8086)
+            k = len(ps) - 1
+            mask = sum(1 << i for i, c in enumerate(ps) if c in ("u32", "s32", "farptr"))
+            if ps and ps[k] == "farptr" and mask == 1 << k and k < 4 and len(ps) <= 7:
+                word = 0x80 | len(ps)
+                alt = "((%s (*)(%s))%s_c)(%s)" % (rc, ", ".join(ps[:k] + ["u16"]), f,
+                                                 ", ".join(names[:k] + ["TC_FTON(%s)" % names[k]]))
+                if rc == "void":
+                    call = "(TC_CODE_SHAPE == 0x%02X ? (%s, 0) : (%s, 0))" % (word, alt, call)
+                    return "(%s, %s_c != 0 ? %s : (%s, 0))" % (head_c, f, call, fb)
+                call = "(TC_CODE_SHAPE == 0x%02X ? (%s)%s : (%s)%s)" % (word, rc, alt, rc, call)
+                return "(%s, %s_c != 0 ? %s : (%s)%s)" % (head_c, f, call, rc, fb)
             if rc == "void":   # CMOC refuses a comma expression that ends in void: these end in 0
                 return "(%s, %s_c != 0 ? (%s, 0) : (%s, 0))" % (head_c, f, call, fb)
             return "(%s, %s_c != 0 ? (%s)%s : (%s)%s)" % (head_c, f, rc, call, rc, fb)
