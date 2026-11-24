@@ -237,7 +237,7 @@ two monster kinds.
 
 The redraw averages 114 ms in MAME (83 to 183), a level change 2.1 s. Memory and the program's room are now the
 limits to plan around: the rules (N5) need code banks and state, which do not fit beside a level's view as it
-is; section 3.4's budget is revisited before N4.
+is; section 3.4's budget is replaced by `docs/MEMORY.md` (the memory plan, with four decisions for the host).
 
 Not done in N1, in order of the plan: decorations, doors' leaves, items, monsters, the compass, the pointer; the other
 eleven levels; only changed blocks redrawn; the copy by stack moves (about half the cycles).

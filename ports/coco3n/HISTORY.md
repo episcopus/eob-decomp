@@ -206,3 +206,16 @@ All 4,096 views of every level equal the model with its monsters where the level
 harness also plays the four host scenes on the CoCo: 139 screens, all the baker's. The redraw is 114 ms on average.
 
 ![The host port's scenes above, the CoCo's below](docs/img/n3-monsters.png)
+
+## The memory plan (2026-11-24)
+
+With the view complete, the fullest level's pack takes 48 of the CoCo's 64 pages; with the two screens and the
+program, six pages are left for the interface, the rules, the state and sound, which need about eighteen.
+`docs/MEMORY.md` measures where it goes and what can be freed: decorations drawn as sprites instead of pre-composed
+blocks (half their size), monsters mirrored while drawn instead of stored twice, one window for the piece runs
+and the lists. Together they take a level from 48 pages to 34 at most. The rules' code that runs every turn
+(60 to 80 KB, estimated from the decomp's 76.5 KB of resident x86) goes in 8 KB banks that share the four
+slots the renderer uses only while it draws; the code used rarely (character creation, camp, saves) comes
+from the card into a 16 KB area, as the PC game's own overlays did; the other levels' changes live on the card,
+as the PC's `LEVELS.TMP`. The plan fits 512 KB with two pages to spare on the worst level and uses 2 MB, where a
+CoCo has it, as a cache.

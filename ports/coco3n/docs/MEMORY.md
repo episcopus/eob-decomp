@@ -1,0 +1,134 @@
+# The native CoCo 3 port: the memory plan
+
+2026-11-24, after N3. The 3D view is complete, and the CoCo's memory is close to full with it. This plan
+measures where memory goes now, what the remaining steps (N4 interface, N5 rules, N6 scripts, N7 saves,
+N8 sound and the intro) need, what can be freed and at what cost, and proposes the map that carries the
+port to the end. It asks the host four questions (section 6). The unit everywhere is the GIME's 8 KB page; the
+CoCo 3 with 512 KB has 64 of them.
+
+## 1. Today
+
+### Physical memory (64 pages)
+
+| Pages | What | Notes |
+|---|---|---|
+| $00 to $1F, $2A to $2F, $39 to $3E (44) | the level's wall blocks, decoration overlay blocks, sprites (doors, items, monsters) | filled from `LEVELS.PAK` on a level change |
+| $20, $21 | the level's tables (maze, wall types, palettes, the view's tables, monster records) | 15.0 KB of 16 |
+| $22 to $25 | the walls' piece runs | 13 to 19 KB |
+| $26 to $29 | the overlay lists and the items' and monsters' tables | 14 to 20 KB |
+| $30 to $37 | the two screens (double buffered) | 32 KB each |
+| $38 | the CPU's $0000 to $1FFF: direct page, stack, the frame's draw list, the view's map, the program's variables | |
+| $3F | the CPU's $E000 to $FDFF: the program (6.1 KB of 7.5), the constant page, the vectors | |
+
+Per level, measured (`nbake.py`; KB):
+
+| Level | walls | decorations (blocks) | monsters (of it mirrored copies) | doors and items | block pages | pack pages |
+|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 78 | 66 | 47 (20) | 15 | 28 | 36 |
+| 2 | 78 | 72 | 81 (35) | 24 | 35 | 43 |
+| 3 | 78 | 71 | 98 (42) | 30 | 38 | 46 |
+| 4 | 93 | 96 | 62 (26) | 22 | 38 | 46 |
+| 5 | 93 | 48 | 87 (38) | 21 | 34 | 41 |
+| 6 | 93 | 92 | 82 (35) | 20 | 39 | 47 |
+| 7 | 73 | 52 | 77 (33) | 23 | 32 | 40 |
+| 8 | 73 | 55 | 109 (47) | 23 | 40 | 48 |
+| 9 | 73 | 55 | 114 (51) | 23 | 38 | 46 |
+| 10 | 94 | 57 | 87 (37) | 23 | 36 | 43 |
+| 11 | 94 | 54 | 95 (40) | 29 | 38 | 45 |
+| 12 | 73 | 53 | 116 (50) | 13 | 37 | 43 |
+
+So on the fullest level (8): 48 pages for the level, 8 for the screens, 2 for the program: 58 of 64. Six pages
+are left for everything still to come. That is the problem this plan solves.
+
+## 2. What is still to come
+
+| Need | Size | Evidence and reasoning |
+|---|---|---|
+| The rules' code that runs every turn: movement, monsters, combat, spells, items, the level scripts | 60 to 80 KB (8 to 10 pages) | the decomp's resident C is 76.5 KB of x86 (`re/units.toml`: 123.8 KB of C units, less the six C overlays' 47.3 KB), of which the drawing, file and driver code is replaced by the engine; the rules proper are 40 to 50 KB of x86, and CMOC's 6809 code runs about 1.5 times x86's size for code written for the 6809 (the translated port's 2.1 was the arena's accessors) [I] |
+| The rules' code used rarely: character creation, camp and its menus, the level change, load and save, the event panels | about 60 KB on the card; a 16 KB area in memory (2 pages) | the PC game's own overlays 0, 1, 3, 5, 6 (39 KB of x86, `re/units.toml`); the PC held them in an 11.4 KB pool and read each from disk when needed (whitepaper, the overlay manager) |
+| Game state: six characters (1.5 KB), 500 items (7 KB), the monsters, flags, the level-state buffer | 16 KB (2 pages) | whitepaper 5.11.1 |
+| The other levels' changes (the PC's `LEVELS.TMP`) | 0 in memory | 2 KB a level, written to the card at a level change as the PC writes the file |
+| The interface's art for the whole game: the font, the text (`TEXT.DAT` 16 KB, item names 3.4 KB), the inventory and sheet backgrounds below the split | 24 KB (3 pages) | the game's files |
+| The interface's art in the level's colours (above the split): 88 item icons, six portraits, the inventory's top | 16 KB (2 pages), in the pack | `ITEMICN` 88 icons of 16 by 16, portraits 32 by 32 (whitepaper 5.13.9) |
+| Sound: the driver and its data | 8 KB (1 page) | `../coco3/docs/SOUND-STUDY.md` |
+| The intro and the ending | 0 resident | cold: they run when no level is shown, in the level's pages, read from the card |
+
+About 18 pages in all, against the 6 that are left: the level's view has to shrink by about 12 pages.
+
+## 3. What can be freed, measured
+
+| Change | Saves (pages, on the fullest level) | Costs | Measured |
+|---|---|---|---|
+| A. **Decorations as sprites**: each decoration shape stored once (by mirror and line parity) and drawn by `spr` with the slot's span, instead of pre-composed 8 by 8 overlay blocks at every place | 3 to 6 | none worth counting: a decoration is drawn with the same masked byte loop either way; the lists shrink too (a draw command instead of a block per 8 by 8) | decorations take 24 to 50 KB as sprites, against 48 to 96 KB as blocks |
+| B. **Monsters mirrored as they are drawn**: `spr` writes a line right to left through a 256-byte nibble-swap table, instead of storing a mirrored copy | 3 to 6 | about 6 cycles more a byte for mirrored monsters only | the mirrored copies are 20 to 51 KB a level |
+| C. **One window for the piece runs and the lists** (8 pages allocated now for at most 39 KB) | 2 to 3 | none | pieces 13 to 19 KB, lists 14 to 20 KB |
+| D. **The interface's level art shared**: icons and portraits above the split drawn from the five shared colours plus the level's, converted per level on the card and read with the level | 0 (it is in the 2 pages above) | none | |
+
+With A, B and C a level takes at most 34 pages (level 3: walls 78 KB, decorations 46, monsters 56, doors and items 30,
+then tables 2 pages and windows 5): 14 pages fewer on the fullest level than now.
+
+Not proposed: the walls' blocks (10 to 12 pages) could lose their mirrored and composed copies and be mirrored
+and composed while drawn, but they are the redraw's whole speed (a block copy is 255 cycles); and dropping
+the double buffer would save 4 pages and bring back the tearing the translated port has.
+
+## 4. The proposed map
+
+### Physical (64 pages, 512 KB)
+
+| Pages | What |
+|---:|---|
+| 8 | the two screens |
+| 2 | the CPU's fixed pages: $0000 to $1FFF (direct page, stacks, the draw list, the C runtime's globals) and $E000 to $FDFF (the engine's resident part, the bank switch) |
+| up to 34 | the level: its blocks and sprites, its tables (2), its windows (up to 5), its interface art in its colours (2) |
+| 10 | the rules' hot code, 8 KB banks |
+| 2 | the overlay area: the cold code, read from the card when it runs |
+| 2 | the game state |
+| 3 | the interface's art and text for the whole game |
+| 1 | sound |
+| 2 | spare |
+
+The worst level leaves 2 pages spare; most levels leave 6 to 14. A level change also rewrites the overlay area's
+contents if needed; the intro and the ending use the level's pages.
+
+### The CPU's 64 KB: two modes
+
+The view's drawing needs four 8 KB slots of windows ($6000 to $DFFF) only while it draws. The rules run
+the rest of the time, so the same four slots serve them:
+
+| CPU | While the view is drawn | While the rules run |
+|---|---|---|
+| $0000 to $1FFF | direct page, stack, draw list, map | the same, and the C globals |
+| $2000 to $5FFF | the level's tables | the level's tables (the maze and the monsters are the rules' data too) |
+| $6000 to $9FFF | the block window, the piece runs and lists, then the hidden screen | two 8 KB code banks |
+| $A000 to $DFFF | the hidden screen | the game state and a data window |
+| $E000 to $FDFF | the engine | the engine, the bank switch, the C runtime's core |
+
+The renderer is called from the rules; it saves slots 3 to 6, draws, and puts them back (a few dozen cycles).
+A call into another bank is a short trampoline in the resident part, as in the translated port but without
+the arena or the pager.
+
+## 5. The 2 MB CoCo
+
+A CoCo 3 with 2 MB (an upgrade many owners have; XRoar emulates it) has 256 pages: everything above fits
+with room for several levels to stay in memory, so going back to a level just visited takes no read, and the
+cold code can stay resident. The proposal is to build for 512 KB, which every CoCo 3 upgraded to 512 KB can run,
+and to use the extra memory as a cache when the machine has it (detected at boot).
+
+## 6. Decisions for the host
+
+- **M1.** Is 512 KB the target, with 2 MB used as a cache when present (proposed)? Or is 2 MB required? This
+  depends on which CoCo 3 the game is for: how much memory does your machine have?
+- **M2.** A, B and C of section 3 (decorations as sprites, monsters mirrored while drawn, one window): proposed
+  as the next step, with the same proofs as before (every view of every level against the model, MAME).
+- **M3.** The rules' cold code read from the card into a 16 KB overlay area when it runs (character creation,
+  camp, load and save, level change), as the PC game does: proposed. Each read is under 0.1 s.
+- **M4.** The other levels' changes kept on the card, written at each level change, as the PC keeps
+  `LEVELS.TMP`: proposed.
+
+## 7. Risks
+
+- The rules' code size is an estimate until N5 writes them; if it is much larger, more of it becomes cold
+  code on the card, or the 2 MB cache becomes more than a cache.
+- The level's tables are 15 of 16 KB; the scripts (N6) need the level's bytecode (2 to 6 KB). They go in the
+  level's windows' pages, read while the rules run, or the tables move to three pages.
+- The program has 1.4 KB left at $E000; the compass's 1.9 KB and the level loader move to a bank first.
