@@ -382,9 +382,20 @@ static u16 queue_mouse_event(u16 es, u16 ax)
     return (s16)ax;
 }
 
+#ifdef TC_COCO
+void pc_deliver(void);
+#endif
+
 /*@ 1AAD:0471 */ s16 IsKeyPending(void)
 {
-    u16 ax = (u16)(RD(K_KEY_BUF_READ) ^ RD(K_KEY_BUF_WRITE));
+    u16 ax;
+#ifdef TC_COCO
+    /* the CoCo's engine (ports/coco3, src/engine/pc.c): the inputs that came since its last look, as interrupts, before
+       the ring is looked at. A PC's interrupts come at any time; the CoCo delivers them where the game looks (its loops'
+       polls, its waits, its services) and a loop that reads the inputs once a pass can be slow (step C12) */
+    pc_deliver();
+#endif
+    ax = (u16)(RD(K_KEY_BUF_READ) ^ RD(K_KEY_BUF_WRITE));
     return (s16)inject_recorded_key(tc_ds, ax);
 }
 
