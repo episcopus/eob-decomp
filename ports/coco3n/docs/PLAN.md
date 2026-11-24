@@ -171,7 +171,7 @@ The project's rule holds here: evidence or it did not happen, and tools write th
 | Step | What | Done when |
 |---|---|---|
 | N1 | the 3D view's walls, natively; walking level 1; the two palettes and the split (section 4.1) | done |
-| N2 | the whole view: decorations, doors and their animation, items on the floor, the compass; all twelve levels baked (five wall sets); the level pack read from the card on a level change; stairs | every view of every level equals the model; the model equals the host's shots (decorations, doors, items included) |
+| N2 | the whole view: decorations, doors and their animation, items on the floor, the compass; all twelve levels baked (five wall sets); the level pack read from the card on a level change; stairs | every view of every level equals the model; the model equals the host's shots (decorations, doors, items included). Done so far (N2a): the walls of all twelve levels (4,096 views each against the model), `LEVELS.PAK` and the engine's loader, a level change in 0.85 s in MAME; stairs wait for the scripts (N6), N and P stand in |
 | N3 | monsters in the view: pictures pre-scaled and pre-mirrored, masked blits; their records and movement | views with monsters against the host's |
 | N4 | the interface: portraits, panels, text and fonts, the pointer (save-under on two screens), the mouse and joystick, the inventory and character screens | the playtests' menus and screens on the CoCo against the host's |
 | N5 | the rules: characters, items, combat, spells, monsters' turns, in native C, with the host build beside the decomp's port | level D passes on the goldens and playtests |

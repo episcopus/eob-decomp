@@ -27,7 +27,16 @@ TOP = 22
 
 
 def expect_move(lv, cell, d, key):
-    """the party after a key (src/kern/n1.asm's act, which is the PC's MoveForward and the others over StepIfOpen)"""
+    """the party after a key (src/kern/n1.asm's act, which is the PC's MoveForward and the others over StepIfOpen):
+    the level, the cell, the facing"""
+    if key in ("N", "P"):
+        n = lv.n % 12 + 1 if key == "N" else (lv.n + 10) % 12 + 1
+        c, dd = nb.start_cell(nb.Level(n))
+        return n, c, dd
+    return (lv.n,) + _move(lv, cell, d, key)
+
+
+def _move(lv, cell, d, key):
     if key == "F1":
         return cell, (d + 3) & 3
     if key == "F2":
@@ -39,31 +48,43 @@ def expect_move(lv, cell, d, key):
     return cell, d
 
 
+class Baked:
+    """a level as the baker makes it: its palettes, native blocks, tables and the play screen"""
+
+    def __init__(self, n, play):
+        self.lv = lv = nb.Level(n)
+        self.top, self.bottom, view = nb.choose_bands(lv, play)
+        self.nat = nb.Native(view)
+        self.bg, self.pieces = nb.bake_tables(lv, self.nat)
+        self.screen = npal.convert_play(play, lv.cols, self.top, self.bottom, view)
+
+
 def main(argv) -> int:
     shots = Path(argv[1])
-    lv = nb.Level(1)
     play = nb.playfield_page()
-    top, bottom, view = nb.choose_bands(lv, play)
-    nat = nb.Native(view)
-    bg, pieces = nb.bake_tables(lv, nat)
-    screen = npal.convert_play(play, lv.cols, top, bottom, view)
+    levels = {}
     bad = moves = 0
     rows = [ln.split() for ln in (shots / "shots.txt").read_text().splitlines() if ln.strip()]
     if not rows:
         print("n1check: no snapshots")
         return 1
     prev = None
-    for name, cell, d in rows:
-        cell, d = int(cell), int(d)
+    for name, cell, d, n in rows:
+        cell, d, n = int(cell), int(d), int(n)
+        if n not in levels:
+            levels[n] = Baked(n, play)
+        b = levels[n]
+        lv, top, bottom = b.lv, b.top, b.bottom
         if prev is not None and not name.endswith("POKE.png"):
             key = name[3:-4]
-            want = expect_move(lv, prev[0], prev[1], key)
-            if want != (cell, d):
+            want = expect_move(levels[prev[0]].lv, prev[1], prev[2], key)
+            if want != (n, cell, d):
                 moves += 1
-                print("n1check: %s: the party is at %d facing %d, the rule says %d facing %d" % (name, cell, d, *want))
-        prev = (cell, d)
-        g = bytearray(screen)
-        v = nb.native_view_gime(nat, nb.native_map(lv, bg, pieces, cell, d))
+                print("n1check: %s: the party is on level %d at %d facing %d, the rule says %d, %d, %d"
+                      % (name, n, cell, d, *want))
+        prev = (n, cell, d)
+        g = bytearray(b.screen)
+        v = nb.native_view_gime(b.nat, nb.native_map(lv, b.bg, b.pieces, cell, d))
         for y in range(120):
             g[y * 160:y * 160 + 88] = v[y * 88:(y + 1) * 88]
         px = Image.open(shots / name).convert("RGB").load()
@@ -75,8 +96,8 @@ def main(argv) -> int:
                 if px[2 * x, TOP + y] != want:
                     diff += 1
         bad += diff != 0
-        print("n1check: %-14s cell %4d (x %2d, y %2d) facing %d: %s" % (
-            name, cell, cell & 31, cell >> 5, d, "the same" if diff == 0 else "%d pixels differ" % diff))
+        print("n1check: %-14s level %2d cell %4d (x %2d, y %2d) facing %d: %s" % (
+            name, n, cell, cell & 31, cell >> 5, d, "the same" if diff == 0 else "%d pixels differ" % diff))
     print("n1check: %d snapshots, %d differ from the baker's screen, %d moves off the rule" % (len(rows), bad, moves))
     return 1 if bad or moves else 0
 

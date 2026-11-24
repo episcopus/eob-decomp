@@ -5,6 +5,7 @@ time is worked out here, once, from the game's own files in eob/ and the decomp'
   nbake.py level N OUT_DIR [--png]     bake level N's dungeon view: the native blocks, the piece tables,
                                        the maze, the palette, the play screen (and pictures to look at)
   nbake.py check N                     the proofs that need no emulator (below)
+  nbake.py levels OUT                  every level's pack, LEVELS.PAK for the card (the engine's loadlvl)
 
 The 3D view (whitepaper 5.12) is a 22 by 15 map of 8 by 8 blocks. `BuildViewBlockMap` (src/EOV4.C,
 ovl4:044B) fills it with block words from the level's .VMP through 25 placements, nearest last, and
@@ -503,6 +504,7 @@ def level_image(lv: Level, bg, pieces, start_cell: int, start_dir: int, top: lis
         at += len(data)
 
     put("L_MAZE", bytes(lv.maze), 256)
+    put("L_INFO", struct.pack(">BHB", lv.n, start_cell, start_dir))   # the level, where the party starts
     put("L_VMPSET", bytes(lv.vmp_set))
     put("L_FLAGS", bytes(lv.flags))
     put("L_VIEWOFF", bytes(v & 0xFF for v in VIEW_CELL_OFFSETS))
@@ -528,10 +530,7 @@ def level_image(lv: Level, bg, pieces, start_cell: int, start_dir: int, top: lis
                 o = sym["L_PIECES%d" % p] - LEVEL_BASE + 2 * (op * 8 + vs)
                 struct.pack_into(">H", img, o, lists[key])
     sym["L_END"] = LEVEL_BASE + at
-    sym["START_CELL"] = start_cell
-    sym["START_DIR"] = start_dir
     sym["NOPS"] = NOPS
-    sym["LEVELN"] = lv.n
     sym["PHYS_PIECES"] = PHYS_PIECES
     sym["PHYS_LEVEL"] = PHYS_LEVEL
     sym["PHYS_SCRA"], sym["PHYS_SCRB"] = PHYS_SCR
@@ -543,9 +542,18 @@ def level_image(lv: Level, bg, pieces, start_cell: int, start_dir: int, top: lis
     return bytes(img), bytes(pimg).ljust(PIECE_SIZE, b"\0"), sym, len(lists)
 
 
-def start_image(blocks: list[bytes], level: bytes, pieces: bytes, screen: bytes) -> bytes:
-    """START.IMG for boot1 (src/boot/boot1.asm): a header sector (the count, each block's physical
-    block), then 16 sectors a block"""
+def start_cell(lv: Level):
+    """where the party starts on the level: level 1 where a new game starts; the others (until the stairs'
+    scripts, N6) a cell in the middle of the level's floor, facing north"""
+    if lv.n == 1:
+        return 490, 0          # ResetMapScreen: a new game starts at cell 0x1EA facing north (whitepaper 5.3.4)
+    cells = sample_cells(lv, 48)
+    return cells[len(cells) // 2], 0
+
+
+def pack_blocks(blocks: list[bytes], level: bytes, pieces: bytes):
+    """a level's pack as 8 KB blocks and the physical block each goes to: the native blocks, the
+    tables, the piece runs"""
     out, phys = [], []
     data = b"".join(blocks)
     for k in range(0, len(data), PAGE):
@@ -559,13 +567,55 @@ def start_image(blocks: list[bytes], level: bytes, pieces: bytes, screen: bytes)
     for k in range(3):
         out.append(pieces[k * PAGE:(k + 1) * PAGE])
         phys.append(PHYS_PIECES + k)
+    return out, phys
+
+
+def image(out, phys) -> bytes:
+    """boot1's format (src/boot/boot1.asm), and the engine's for a level pack (src/kern/n1.asm,
+    loadlvl): a header sector (the count, each block's physical block), then 16 sectors a block"""
+    hdr = bytes([len(phys)] + phys).ljust(512, b"\0")
+    return hdr + b"".join(out)
+
+
+def start_image(blocks: list[bytes], level: bytes, pieces: bytes, screen: bytes) -> bytes:
+    """START.IMG for boot1: level 1's pack and the play screen in both screens"""
+    out, phys = pack_blocks(blocks, level, pieces)
     scr = screen.ljust(4 * PAGE, b"\0")
     for base in PHYS_SCR:
         for k in range(4):
             out.append(scr[k * PAGE:(k + 1) * PAGE])
             phys.append(base + k)
-    hdr = bytes([len(phys)] + phys).ljust(512, b"\0")
-    return hdr + b"".join(out)
+    return image(out, phys)
+
+
+def bake_level(n: int):
+    """level n's pack (image()) and its symbols"""
+    lv = Level(n)
+    top, bottom, view = choose_bands(lv, playfield_page())
+    nat = Native(view)
+    bg, pieces = bake_tables(lv, nat)
+    cell, d = start_cell(lv)
+    level, pimg, sym, _ = level_image(lv, bg, pieces, cell, d, top, bottom)
+    return image(*pack_blocks(nat.data, level, pimg)), sym
+
+
+def cmd_levels(a) -> int:
+    """LEVELS.PAK: an index sector (for level n, at byte 2n, the sector its pack starts at, big-endian,
+    from the file's first), then the twelve packs; every level's symbols must be level 1's (the engine
+    is assembled with one level.inc)"""
+    from multiprocessing import Pool
+    with Pool() as pool:
+        res = pool.map(bake_level, range(1, 13))
+    index, body = bytearray(512), bytearray()
+    for n, (pack, sym) in enumerate(res, 1):
+        if sym != res[0][1]:
+            raise SystemExit("nbake: level %d's tables are not where level 1's are" % n)
+        struct.pack_into(">H", index, 2 * n, 1 + len(body) // 512)
+        body += pack
+    Path(a.out).write_bytes(bytes(index) + bytes(body))
+    print("nbake: LEVELS.PAK, 12 levels, %d KB (%s)" % ((512 + len(body)) // 1024,
+          ", ".join("%d: %d KB" % (n, len(p) // 1024) for n, (p, _) in enumerate(res, 1))))
+    return 0
 
 
 def cmd_level(a) -> int:
@@ -576,7 +626,7 @@ def cmd_level(a) -> int:
     top, bottom, view = choose_bands(lv, play)
     nat = Native(view)
     bg, pieces = bake_tables(lv, nat)
-    cell, d = 490, 0          # ResetMapScreen: a new game starts at cell 0x1EA facing north (whitepaper 5.3.4)
+    cell, d = start_cell(lv)
     level, pimg, sym, nlists = level_image(lv, bg, pieces, cell, d, top, bottom)
     screen = npal.convert_play(play, lv.cols, top, bottom, view)
     if npal.check_guard(screen):
@@ -632,8 +682,10 @@ def main(argv) -> int:
     s.add_argument("--png", action="store_true")
     s = sub.add_parser("check")
     s.add_argument("n", type=int)
+    s = sub.add_parser("levels")
+    s.add_argument("out")
     a = p.parse_args(argv[1:])
-    return {"level": cmd_level, "check": cmd_check}[a.cmd](a)
+    return {"level": cmd_level, "check": cmd_check, "levels": cmd_levels}[a.cmd](a)
 
 
 if __name__ == "__main__":

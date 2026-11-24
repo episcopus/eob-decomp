@@ -1,0 +1,3 @@
+section code load 1000
+section bss,bss
+entry start

@@ -77,3 +77,22 @@ of the walk and the 40 places equal the baker's, pixel for pixel, each line thro
 redraw is unchanged at 81 ms on average.
 
 ![The split screen in MAME](docs/img/n1-split-mame.png)
+
+## N2a: all twelve levels, and a level in under a second (2026-11-24)
+
+The baker now does every level. All five wall sets go through the same tables: on each of the twelve levels all
+4,096 views (every cell, every facing) drawn from the baked runs equal the decomp's model, with no change to the
+method. A level's walls take 75 to 97 KB of finished blocks and 14 to 20 KB of runs; with its tables a level's pack is
+120 KB (brick, drow, Xanatha) or 136 KB (blue, green). The twelve packs are one file on the card, `LEVELS.PAK`,
+1.5 MB.
+
+The engine reads a pack with the IDE driver straight into the physical blocks the first level came in, through the
+same 8 KB window the blitter reads blocks through, and then shows the new level's first view and its colours on the
+same frame (the interrupt now reads the palettes from copies, so the level loading underneath the screen does not
+change what is on it). Until the level scripts exist (N6) the stairs are two keys, N and P. In MAME a level change
+takes 0.85 s from the key to the new level on screen (0.79 to 0.92 over 16 changes); the translated port takes
+minutes. The check walks the first level, then steps and turns on each of the other eleven and back: 107 screens,
+each the baker's to the pixel, on the level the program says it is on.
+
+Levels sharing a wall set get the same eleven colours for now, since their samples are walls alone; they will differ
+once decorations and monsters are in the samples.

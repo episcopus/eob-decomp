@@ -4,7 +4,8 @@
 #   scripts/n1.sh check     build, then boot it in headless MAME as a user would (Disk BASIC, LOADM"BOOT":EXEC), walk
 #                           (lua/n1.lua), time every redraw, and compare every screen with the baker's (tools/n1check.py)
 #   scripts/n1.sh play      build, then an XRoar window (UP forward, DOWN back, LEFT and RIGHT sideways, F1 and F2 turn)
-# KEYS="UP F2 ..." for check: the keys pressed, one redraw each (default: a walk of level 1's first corridors);
+# KEYS="UP F2 ..." for check: the keys pressed, one redraw each (default: a walk of level 1's first corridors,
+# then N through the other eleven levels and P back to level 1, a step and a turn on each);
 # then POKES (default 40) places over the level where the harness sets the party and redraws.
 source "$(dirname "$0")/lib.sh"
 cd "$ROOT"
@@ -14,15 +15,19 @@ what=${1:-build}
 build() {
   mkdir -p $O
   "$PY" tools/nbake.py level 1 $O --png > $O/bake.log
+  if [ ! -f $O/LEVELS.PAK ] || [ tools/nbake.py -nt $O/LEVELS.PAK ] || [ tools/npal.py -nt $O/LEVELS.PAK ]; then
+    "$PY" tools/nbake.py levels $O/LEVELS.PAK
+  fi
   docker_run sh -c "set -e
-    lwasm --6809 --format=decb -I$O -o $O/GAME.BIN --list=$O/n1.lst --symbols src/kern/n1.asm
-    lwasm --6809 -fobj -Isrc/kern -o $O/boot1.o src/boot/boot1.asm
     lwasm --6809 -fobj -Isrc/kern -o $O/ide.o src/kern/ide.asm
+    lwasm --6809 -fobj -I$O -Isrc/kern -o $O/n1.o --list=$O/n1.lst --symbols src/kern/n1.asm
+    lwlink --format=decb --script=src/kern/n1.link --map=$O/n1.map -o $O/GAME.BIN $O/n1.o $O/ide.o
+    lwasm --6809 -fobj -Isrc/kern -o $O/boot1.o src/boot/boot1.asm
     lwlink --format=decb --script=src/boot/boot1.link --map=$O/boot1.map -o $O/BOOT1.BIN $O/boot1.o $O/ide.o
     rm -f $O/BOOT.DSK
     decb dskini $O/BOOT.DSK
     decb copy -2 -b $O/BOOT1.BIN $O/BOOT.DSK,BOOT.BIN"
-  "$PY" tools/card.py image $O/CARD.IMG --file GAME.BIN=$O/GAME.BIN --file START.IMG=$O/START.IMG --chs $O/chs.txt
+  "$PY" tools/card.py image $O/CARD.IMG --file GAME.BIN=$O/GAME.BIN --file START.IMG=$O/START.IMG --file LEVELS.PAK=$O/LEVELS.PAK --chs $O/chs.txt
   echo "n1: $(cat $O/bake.log)"
   echo "n1: GAME.BIN $(wc -c < $O/GAME.BIN) bytes, START.IMG $(wc -c < $O/START.IMG) bytes"
 }

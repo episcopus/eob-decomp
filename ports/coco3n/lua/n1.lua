@@ -8,8 +8,10 @@ pcall(function() m.ioport.ports[":screen_config"].fields["Monitor Type"].user_va
 local sp = m.devices[":maincpu"].spaces["program"]
 local out = os.getenv("N1_OUT")
 local keys = os.getenv("N1_KEYS") or
-  "UP UP F2 UP UP UP F1 F1 UP UP DOWN LEFT RIGHT F2 F2 UP UP UP F1 UP UP UP UP F2 UP UP"
-local fields = {UP = {3, 0x08}, DOWN = {3, 0x10}, LEFT = {3, 0x20}, RIGHT = {3, 0x40}, F1 = {6, 0x20}, F2 = {6, 0x40}}
+  "UP UP F2 UP UP UP F1 F1 UP UP DOWN LEFT RIGHT F2 F2 UP UP UP F1 UP UP UP UP F2 UP UP" ..
+  string.rep(" N UP F2", 11) .. " N P P UP N N UP"
+local fields = {UP = {3, 0x08}, DOWN = {3, 0x10}, LEFT = {3, 0x20}, RIGHT = {3, 0x40}, F1 = {6, 0x20}, F2 = {6, 0x40},
+  N = {1, 0x40}, P = {2, 0x01}}
 local function field(row, mask)
   for name, f in pairs(m.ioport.ports[":row" .. row].fields) do
     if f.mask == mask and name ~= "Keyboard" then return f end
@@ -17,6 +19,7 @@ local function field(row, mask)
   error("no field " .. mask .. " in row " .. row)
 end
 local log = assert(io.open(out .. "/shots.txt", "w"))
+local lchange = {}
 local tstart, times = nil, {}
 local tap1 = sp:install_write_tap(0xF0, 0xF0, "n1start", function(o, d, mk) tstart = m.time:as_double() end)
 local tap2 = sp:install_write_tap(0xF1, 0xF1, "n1drawn", function(o, d, mk)
@@ -47,7 +50,7 @@ end
 local tap3 = sp:install_write_tap(0xFFB5, 0xFFB5, "n1top", splittap("irq top"))
 local tap4 = sp:install_write_tap(0xFFBF, 0xFFBF, "n1bot", splittap("firq bottom"))
 local function state()
-  return (sp:read_u8(0xF2) << 8) | sp:read_u8(0xF3), sp:read_u8(0xF4)
+  return (sp:read_u8(0xF2) << 8) | sp:read_u8(0xF3), sp:read_u8(0xF4), sp:read_u8(0x91)
 end
 emu.wait(4)
 m.natkeyboard:post('LOADM"BOOT":EXEC\r')
@@ -62,9 +65,9 @@ splitlog = assert(io.open(out .. "/n1-split.txt", "w"))
 print(string.format("n1: the screen is %d by %d", scr.width, scr.height))
 emu.wait(0.2)
 local n = 0
-local c, d = state()
+local c, d, lv = state()
 m.screens[":screen"]:snapshot(string.format("%s/%02d-start.png", out, n))
-log:write(string.format("%02d-start.png %d %d\n", n, c, d))
+log:write(string.format("%02d-start.png %d %d %d\n", n, c, d, lv))
 for k in string.gmatch(keys, "%S+") do
   n = n + 1
   local drawn = sp:read_u8(0xF1)
@@ -73,12 +76,13 @@ for k in string.gmatch(keys, "%S+") do
   emu.wait(0.05)
   f:clear_value()
   local w0 = m.time:as_double()
-  while sp:read_u8(0xF1) == drawn and m.time:as_double() - w0 < 2 do emu.wait(0.01) end
+  while sp:read_u8(0xF1) == drawn and m.time:as_double() - w0 < 5 do emu.wait(0.01) end
+  if k == "N" or k == "P" then lchange[#lchange + 1] = m.time:as_double() - w0 + 0.05 end
   emu.wait(0.1)
-  c, d = state()
+  c, d, lv = state()
   local name = string.format("%02d-%s.png", n, k)
   m.screens[":screen"]:snapshot(out .. "/" .. name)
-  log:write(string.format("%s %d %d\n", name, c, d))
+  log:write(string.format("%s %d %d %d\n", name, c, d, lv))
 end
 -- N1_POKES "cell:dir ...": the harness sets the party there (cell at $80, the facing at $82, one more
 -- than wanted) and presses F1, which turns it left and draws: views the walk cannot reach
@@ -94,12 +98,12 @@ for c0, d0 in string.gmatch(os.getenv("N1_POKES") or "", "(%d+):(%d+)") do
   emu.wait(0.05)
   f:clear_value()
   local w0 = m.time:as_double()
-  while sp:read_u8(0xF1) == drawn and m.time:as_double() - w0 < 2 do emu.wait(0.01) end
+  while sp:read_u8(0xF1) == drawn and m.time:as_double() - w0 < 5 do emu.wait(0.01) end
   emu.wait(0.1)
-  c, d = state()
+  c, d, lv = state()
   local name = string.format("%02d-POKE.png", n)
   m.screens[":screen"]:snapshot(out .. "/" .. name)
-  log:write(string.format("%s %d %d\n", name, c, d))
+  log:write(string.format("%s %d %d %d\n", name, c, d, lv))
 end
 log:close()
 if splitlog then splitlog:close() end
@@ -107,5 +111,11 @@ local sum, lo, hi = 0, 1e9, 0
 for _, t in ipairs(times) do sum = sum + t; lo = math.min(lo, t); hi = math.max(hi, t) end
 print(string.format("n1: %d redraws, from the key's draw start to the flip: mean %.1f ms, min %.1f, max %.1f",
   #times, 1000 * sum / #times, 1000 * lo, 1000 * hi))
+if #lchange > 0 then
+  local sl, ll, hl = 0, 1e9, 0
+  for _, t in ipairs(lchange) do sl = sl + t; ll = math.min(ll, t); hl = math.max(hl, t) end
+  print(string.format("n1: %d level changes, from the key to the new level's view (to 10 ms): mean %.2f s, min %.2f, max %.2f",
+    #lchange, sl / #lchange, ll, hl))
+end
 tap1, tap2 = nil, nil
 m:exit()

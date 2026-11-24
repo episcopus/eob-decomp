@@ -22,13 +22,23 @@
 * level's eleven own registers above the split and starts the GIME's timer, counting lines; its
 * interrupt (firq) sets the interface's eleven below the split, during lines 120 to 123, which use only
 * the five registers both palettes share. irq also shows a screen draw asked for, and counts frames.
+* The level is a pack on the card (LEVELS.PAK, tools/nbake.py levels): loadlvl reads one into the
+* physical blocks START.IMG filled for level 1, its native blocks, tables and piece runs. irq reads the
+* palettes from copies in the direct page (palt, palb), so a level loading under the screen on view
+* does not change its colours; the new level's are copied when its first view is shown.
 * Keys: UP forward, DOWN back, LEFT and RIGHT step sideways, F1 and F2 turn (as the PC's arrows and
-* the port's turn keys).
-* Assemble: lwasm --6809 --format=decb -Ibuild/n1 -o GAME.BIN src/kern/n1.asm
+* the port's turn keys); N and P the next and the previous level (until the stairs' scripts, N6).
+* Built by scripts/n1.sh: lwasm -fobj, linked with ide.asm by lwlink (src/kern/n1.link) at $1000.
 
-        INCLUDE level.inc               the baker's symbols (L_MAZE, L_PIECES0, START_CELL, ...)
+        INCLUDE rt.inc                  ide_mode, ide_lba (ide.asm)
+        INCLUDE level.inc               the baker's symbols (L_MAZE, L_PIECES0, L_INFO, ...)
+
+        SECTION code
+        EXPORT  start
+        IMPORT  ide_read
 
 MAP             EQU     $0C00
+BUF             EQU     $0400           a sector: the card's directory, LEVELS.PAK's index, a pack's header
 BWIN            EQU     $6000
 BWINREG         EQU     $FFA3
 SWIN            EQU     $8000
@@ -46,7 +56,7 @@ rowc            EQU     $8A
 colc            EQU     $8B
 tmp             EQU     $8C
 shown           EQU     $8D             the screen on view: 0 A, 1 B
-keys            EQU     $8E             the keys down: bit 0 UP, 1 DOWN, 2 LEFT, 3 RIGHT, 4 F1, 5 F2
+keys            EQU     $8E             the keys down: bit 0 UP, 1 DOWN, 2 LEFT, 3 RIGHT, 4 F1, 5 F2, 6 N, 7 P
 prev            EQU     $8F
 hold            EQU     $90
 level           EQU     $91
@@ -54,6 +64,13 @@ k1              EQU     $92
 k2              EQU     $93
 flipto          EQU     $94             word: the screen draw asks irq to show (its $FF9D value), 0 none
 vcell           EQU     $A0             18 words: the maze address of each view cell (to $C3)
+palt            EQU     $C4             16: the registers above the split (irq), from L_PALTOP
+palb            EQU     $D4             16: below it (firq), from L_PALBOT
+newpal          EQU     $E4             irq copies the level's palette when it shows the next screen
+pakbase         EQU     $E5             3 bytes: LEVELS.PAK's first sector
+want            EQU     $E8             the level loadlvl reads
+lcount          EQU     $E9
+lptr            EQU     $EA             word
 * the harness's words (lua/n1.lua): written for it, read by nothing here
 H_STARTED       EQU     $F0             a draw starts: the count
 H_DRAWN         EQU     $F1             a draw is on screen: the count
@@ -62,7 +79,6 @@ H_DIR           EQU     $F4
 H_FRAMES        EQU     $F6             word: vertical syncs seen
 H_MAGIC         EQU     $FE             "N1" once the first view is shown
 
-        ORG     $1000
 start   orcc    #$50
         lds     #$0C00
         clra
@@ -84,7 +100,13 @@ start   orcc    #$50
         clr     $FF9A                   border black
         clr     $FF9C
         clr     $FF9F
-        ldx     #L_PALTOP               the level's 16 colours
+        ldx     #L_PALTOP               the palettes' copies, and the level's 16 colours
+        ldu     #palt
+@c      lda     ,x+
+        sta     ,u+
+        cmpu    #palb+16
+        bne     @c
+        ldx     #palt
         ldu     #$FFB0
 @p      lda     ,x+
         sta     ,u+
@@ -111,12 +133,7 @@ start   orcc    #$50
         ldd     #PHYS_SCRA*$400         screen A on view
         std     $FF9D
         clr     <shown
-        ldd     #START_CELL
-        std     <cell
-        lda     #START_DIR
-        sta     <dir
-        lda     #LEVELN
-        sta     <level
+        lbsr    arrive
         lbsr    draw
         ldd     #$4E31                  "N1"
         std     <H_MAGIC
@@ -143,8 +160,23 @@ loop    lbsr    vsync
         sta     <prev
         bra     loop
 
-* act: A = keys; the first of them moves or turns the party
-act     bita    #$10
+* act: A = keys; the first of them moves or turns the party, or changes the level
+act     bita    #$40
+        beq     @l1
+        lda     <level                  N: the next level
+        inca
+        cmpa    #13
+        blo     newlvl
+        lda     #1
+        bra     newlvl
+@l1     bita    #$80
+        beq     @l2
+        lda     <level                  P: the previous level
+        deca
+        bne     newlvl
+        lda     #12
+        bra     newlvl
+@l2     bita    #$10
         beq     @a1
         lda     <dir                    F1: turn left
         deca
@@ -200,6 +232,83 @@ step    andb    #3
         std     <cell
 @no     rts
 
+* newlvl: A = a level, 1 to 12: its pack read, the party where it starts there, its colours shown
+* with its first view
+newlvl  lbsr    loadlvl
+        inc     <newpal
+* arrive: the level, the party's cell and facing from the level's L_INFO
+arrive  lda     L_INFO
+        sta     <level
+        ldd     L_INFO+1
+        std     <cell
+        lda     L_INFO+3
+        sta     <dir
+        rts
+
+* loadlvl: A = a level: its pack from LEVELS.PAK (the card directory's third entry) into its physical
+* blocks, through the block window; the window then holds nothing known
+loadlvl sta     <want
+        clr     <ide_lba                the directory, sector 1
+        clr     <ide_lba+1
+        lda     #1
+        sta     <ide_lba+2
+        lbsr    rd1
+        lda     BUF+64+13               LEVELS.PAK's first sector (its low three bytes)
+        sta     <pakbase
+        sta     <ide_lba
+        ldd     BUF+64+14
+        std     <pakbase+1
+        std     <ide_lba+1
+        lbsr    rd1                     its index
+        ldb     <want
+        lslb
+        ldx     #BUF
+        abx
+        ldd     ,x                      the pack's first sector in the file
+        addd    <pakbase+1
+        std     <ide_lba+1
+        lda     <pakbase
+        adca    #0
+        sta     <ide_lba
+        lbsr    rd1                     the pack's header: the count, the physical blocks
+        ldx     #BUF
+        lda     ,x+
+        sta     <lcount
+        stx     <lptr
+@blk    lbsr    inclba
+        ldx     <lptr
+        lda     ,x+
+        stx     <lptr
+        sta     BWINREG
+        ldx     #BWIN
+        ldb     #16
+        lbsr    ide_read
+        bcs     lfail
+        ldd     <ide_lba+1              16 sectors on (the loop adds the 16th)
+        addd    #15
+        std     <ide_lba+1
+        bcc     @n
+        inc     <ide_lba
+@n      dec     <lcount
+        bne     @blk
+        lda     #$FF
+        sta     <curpg
+        rts
+rd1     ldx     #BUF                    one sector to BUF, or stop
+        ldb     #1
+        lbsr    ide_read
+        bcs     lfail
+        rts
+inclba  ldd     <ide_lba+1
+        addd    #1
+        std     <ide_lba+1
+        bcc     @x
+        inc     <ide_lba
+@x      rts
+lfail   lda     #$24                    the card failed: a red border, stopped
+        sta     $FF9A
+@h      bra     @h
+
 * vsync: wait for the next vertical border (irq counts them)
 vsync   ldd     <H_FRAMES
 @w      cmpd    <H_FRAMES
@@ -212,7 +321,21 @@ vsync   ldd     <H_FRAMES
 * of 183 wrote line 124, 186 lines after the border.
 SPLIT_LINES     EQU     180
 irq     lda     $FF92                   acknowledge
-        ldx     #L_PALTOP+NSHARED
+        ldd     <flipto
+        beq     @nf
+        std     $FF9D                   the screen asked for
+        clr     <flipto
+        clr     <flipto+1
+        tst     <newpal
+        beq     @nf
+        clr     <newpal                 with it, the new level's colours
+        ldx     #L_PALTOP
+        ldu     #palt
+@c      ldd     ,x++
+        std     ,u++
+        cmpu    #palt+16
+        bne     @c
+@nf     ldx     #palt+NSHARED
         ldu     #$FFB0+NSHARED
         ldd     ,x++
         std     ,u++
@@ -226,12 +349,7 @@ irq     lda     $FF92                   acknowledge
         std     ,u++
         lda     ,x
         sta     ,u
-        ldd     <flipto
-        beq     @nf
-        std     $FF9D
-        clr     <flipto
-        clr     <flipto+1
-@nf     ldd     #SPLIT_LINES
+        ldd     #SPLIT_LINES
         stb     $FF95                   LSB first: writing the MSB starts the count with both
         sta     $FF94
         ldd     <H_FRAMES
@@ -242,7 +360,7 @@ irq     lda     $FF92                   acknowledge
 * firq: the timer, at the split. The interface's registers; the timer stopped until the next border.
 firq    pshs    d,x,u
         lda     $FF93                   acknowledge
-        ldu     #L_PALBOT+NSHARED
+        ldu     #palb+NSHARED
         pulu    d,x
         std     $FFB0+NSHARED
         stx     $FFB2+NSHARED
@@ -261,6 +379,13 @@ firq    pshs    d,x,u
 
 * scan: the keys this program uses, from the matrix, to `keys`
 scan    clrb
+        lda     #$FE                    column 0: P (row 2)
+        sta     $FF02
+        lda     $FF00
+        bita    #$04
+        bne     @s0
+        orb     #$80
+@s0
         lda     #$F7                    column 3: UP (row 3)
         sta     $FF02
         lda     $FF00
@@ -282,15 +407,18 @@ scan    clrb
 @s3     bita    #$40
         bne     @s4
         orb     #$10
-@s4     lda     #$BF                    column 6: RIGHT (row 3), F2 (row 6)
+@s4     lda     #$BF                    column 6: RIGHT (row 3), F2 (row 6), N (row 1)
         sta     $FF02
         lda     $FF00
         bita    #$08
         bne     @s5
         orb     #$08
 @s5     bita    #$40
-        bne     @s6
+        bne     @s51
         orb     #$20
+@s51    bita    #$02
+        bne     @s6
+        orb     #$40
 @s6     lda     #$FF
         sta     $FF02
         stb     <keys
@@ -627,4 +755,4 @@ blit    lda     <shown                  the hidden screen's first three blocks i
         lbne    @row
         rts
 
-        END     start
+        ENDSECTION
