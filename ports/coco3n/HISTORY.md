@@ -143,3 +143,19 @@ of 2,048 views differ. In MAME the harness sets a door through its five states o
 screens, all the baker's.
 
 ![The four kinds of door, closed and open, in MAME](docs/img/n2-doors-mame.png)
+
+## N2d: the compass and the door key (2026-11-24)
+
+the host liked the look: the dithered view and the compass. The compass now turns. `DrawCompass` draws three
+icons cut from `DECORATE` over the play screen; their transparent pixels are the same in all four facings,
+so a facing's compass never shows a trace of the one before, and each can be baked as three small rectangles
+of the screen in the interface's solid colours (1.9 KB for all four). The program copies them into a screen
+when that screen shows another facing.
+
+SPACE opens the door straight ahead, or closes it: its wall type steps through its family's five values, a
+view drawn at each step, as the PC's doors move. Who may open which door (buttons, levers, locks) is the rules'
+business, later.
+
+The program outgrew the 4 KB it had at $1000 and moved to $E000, the 7.5 KB where Disk BASIC kept its copy of
+the ROM. The MAME check now also opens and closes a door on each of four levels: 135 screens, all the baker's,
+the compass at every facing the walk turns to.

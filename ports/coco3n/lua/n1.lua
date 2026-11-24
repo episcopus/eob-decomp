@@ -11,7 +11,7 @@ local keys = os.getenv("N1_KEYS") or
   "UP UP F2 UP UP UP F1 F1 UP UP DOWN LEFT RIGHT F2 F2 UP UP UP F1 UP UP UP UP F2 UP UP" ..
   string.rep(" N UP F2", 11) .. " N P P UP N N UP"
 local fields = {UP = {3, 0x08}, DOWN = {3, 0x10}, LEFT = {3, 0x20}, RIGHT = {3, 0x40}, F1 = {6, 0x20}, F2 = {6, 0x40},
-  N = {1, 0x40}, P = {2, 0x01}}
+  N = {1, 0x40}, P = {2, 0x01}, SPACE = {3, 0x80}}
 local function field(row, mask)
   for name, f in pairs(m.ioport.ports[":row" .. row].fields) do
     if f.mask == mask and name ~= "Keyboard" then return f end
@@ -118,7 +118,10 @@ local function press(row, mask)
   f:clear_value()
   local w0 = m.time:as_double()
   while sp:read_u8(0xF1) == drawn and m.time:as_double() - w0 < 5 do emu.wait(0.01) end
-  emu.wait(0.1)
+  repeat                                -- a door's steps draw several times: until the draws stop
+    drawn = sp:read_u8(0xF1)
+    emu.wait(0.3)
+  until sp:read_u8(0xF1) == drawn
 end
 for lvl, c0, d0, dc, ds, ks in string.gmatch(os.getenv("N1_DOORS") or "", "(%d+):(%d+):(%d+):(%d+):(%d+):([%d,]+)") do
   lvl, c0, d0, dc, ds = tonumber(lvl), tonumber(c0), tonumber(d0), tonumber(dc), tonumber(ds)
@@ -138,6 +141,14 @@ for lvl, c0, d0, dc, ds, ks in string.gmatch(os.getenv("N1_DOORS") or "", "(%d+)
     local name = string.format("%02d-DOOR.png", n)
     m.screens[":screen"]:snapshot(out .. "/" .. name)
     log:write(string.format("%s %d %d %d %d:%d:%s\n", name, c, d, lv, dc, ds, k))
+  end
+  for _ = 1, 2 do                       -- SPACE: the door opens, then closes, a view at each step
+    n = n + 1
+    press(3, 0x80)
+    c, d, lv = state()
+    local name = string.format("%02d-SPACE.png", n)
+    m.screens[":screen"]:snapshot(out .. "/" .. name)
+    log:write(string.format("%s %d %d %d\n", name, c, d, lv))
   end
 end
 log:close()

@@ -192,8 +192,8 @@ order is kept. This is the blitter monsters and items need (N3).
 | door sprites | 1 to 2 |
 | the pack on the card | 200 to 272 KB |
 
-The redraw averages 93 ms in MAME (74 to 156), a level change 1.41 s. The program is 3 KB with the IDE
-driver, close to the 4 KB it has at $1000: the code is reorganised before N3.
+The redraw averages 93 ms in MAME (74 to 156), a level change 1.41 s. The program, 5 KB with the IDE driver and the
+compass's 1.9 KB, now runs at $E000 to $FDFF, where Disk BASIC's copy of the ROM was (7.5 KB).
 
 Not done in N1, in order of the plan: decorations, doors' leaves, items, monsters, the compass, the pointer; the other
 eleven levels; only changed blocks redrawn; the copy by stack moves (about half the cycles).
@@ -215,7 +215,7 @@ The project's rule holds here: evidence or it did not happen, and tools write th
 | Step | What | Done when |
 |---|---|---|
 | N1 | the 3D view's walls, natively; walking level 1; the two palettes and the split (section 4.1) | done |
-| N2 | the whole view: decorations, doors and their animation, items on the floor, the compass; all twelve levels baked (five wall sets); the level pack read from the card on a level change; stairs | every view of every level equals the model; the model equals the host's shots (decorations, doors, items included). Done so far: N2a, the walls of all twelve levels (4,096 views each against the model), `LEVELS.PAK` and the engine's loader, N and P for the stairs until the scripts (N6); N2b, the wall decorations as overlay blocks (section 4.2), every view of every level against the model, the model against the host's shots; N2c, the doors as sprites in all their states, the same proofs and the door states in MAME on levels 1, 4, 8 and 10. Left: items on the floor, the compass, a key to open the door ahead |
+| N2 | the whole view: decorations, doors and their animation, items on the floor, the compass; all twelve levels baked (five wall sets); the level pack read from the card on a level change; stairs | every view of every level equals the model; the model equals the host's shots (decorations, doors, items included). Done so far: N2a, the walls of all twelve levels (4,096 views each against the model), `LEVELS.PAK` and the engine's loader, N and P for the stairs until the scripts (N6); N2b, the wall decorations as overlay blocks (section 4.2), every view of every level against the model, the model against the host's shots; N2c, the doors as sprites in all their states, the same proofs and the door states in MAME on levels 1, 4, 8 and 10. N2d, the compass (DrawCompass's icons baked per facing, drawn when a screen shows another) and SPACE to open or close the door ahead through its five states; the program moved to $E000 (7.5 KB). Left: items on the floor |
 | N3 | monsters in the view: pictures pre-scaled and pre-mirrored, masked blits; their records and movement | views with monsters against the host's |
 | N4 | the interface: portraits, panels, text and fonts, the pointer (save-under on two screens), the mouse and joystick, the inventory and character screens | the playtests' menus and screens on the CoCo against the host's |
 | N5 | the rules: characters, items, combat, spells, monsters' turns, in native C, with the host build beside the decomp's port | level D passes on the goldens and playtests |

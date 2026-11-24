@@ -535,6 +535,54 @@ def playfield_page() -> bytes:
     return page[:64000]
 
 
+COMPASS_X, COMPASS_Y = (112, 77, 149), (127, 154, 154)   # gCompassX, gCompassY (ds:728A, ds:7290)
+COMPASS_TOPS, COMPASS_HS = (120, 137, 147), (17, 10, 10)    # gCompassRowTops, gCompassRowHeights (ds:65C3, ds:65C0)
+
+
+def compass_shapes():
+    """gCompassIcons (LoadDecorateIcons, ovl2:0577): three rows of four facings, 24 pixels wide, from DECORATE"""
+    import nslots
+    page, _ = wwfmt.unpack(nslots.find("DECORATE.CPS", Level(1)))
+    return [[nslots.Shape(page, j * 3, COMPASS_TOPS[i], 3, COMPASS_HS[i]) for j in range(4)] for i in range(3)]
+
+
+def with_compass(page: bytes, d: int, shapes=None) -> bytes:
+    """DrawCompass (ovl4:1EDE) for facing d over a page: the three icons by DrawShape, colour 0 transparent,
+    no clip; every icon's transparent pixels are the same four facings over, so nothing of an earlier
+    facing shows through"""
+    shapes = shapes or compass_shapes()
+    out = bytearray(page)
+    for i in range(3):
+        sh = shapes[i][d]
+        for r in range(sh.h):
+            for c in range(sh.w):
+                v = sh.px[r * sh.w + c]
+                if v is not None:
+                    out[(COMPASS_Y[i] + r) * 320 + COMPASS_X[i] + c] = v
+    return bytes(out)
+
+
+def compass_bin(play: bytes, cols, top, bottom, view) -> bytes:
+    """the program's compass (src/kern/n1.asm compass): for each facing, for each icon, its rectangle of
+    the screen as the GIME shows it after DrawCompass (a word: the offset in the screen; the width in
+    bytes; the lines; the bytes). The icons are below the split: the interface's solid colours, the same
+    on every level"""
+    shapes = compass_shapes()
+    for i in range(3):
+        if len({tuple(v is None for v in shapes[i][j].px) for j in range(4)}) != 1:
+            raise SystemExit("nbake: compass row %d's transparent pixels differ between facings" % i)
+    out = bytearray()
+    for d in range(4):
+        g = npal.convert_play(with_compass(play, d, shapes), cols, top, bottom, view)
+        for i in range(3):
+            b0, b1 = COMPASS_X[i] // 2, (COMPASS_X[i] + 23) // 2
+            out += struct.pack(">HBB", COMPASS_Y[i] * 160 + b0, b1 - b0 + 1, COMPASS_HS[i])
+            for r in range(COMPASS_HS[i]):
+                o = (COMPASS_Y[i] + r) * 160
+                out += g[o + b0:o + b1 + 1]
+    return bytes(out)
+
+
 def compose(page: bytes, view: list[int]) -> bytes:
     out = bytearray(page)
     for y in range(120):
@@ -706,6 +754,7 @@ def level_image(lv: Level, bg, pieces, start_cell: int, start_dir: int, top: lis
     import nslots
     t = nslots.tables()
     dk = decor[1] if decor else {}
+    put("L_STEPBASE", bytes(nslots_step_base()))   # gDoorStepBase: a door family's closed type (its open one is + 4)
     put("L_DECK", bytes(dk.get(k, 0) for k in range(256)))
     faces = []
     for slot in range(18):
@@ -755,6 +804,11 @@ def level_image(lv: Level, bg, pieces, start_cell: int, start_dir: int, top: lis
     if len(limg) > PIECE_SIZE:
         raise SystemExit("nbake: the overlay lists are %d bytes, more than %d" % (len(limg), PIECE_SIZE))
     return bytes(img), bytes(pimg).ljust(PIECE_SIZE, b"\0") + bytes(limg).ljust(PIECE_SIZE, b"\0"), sym, len(lists)
+
+
+def nslots_step_base():
+    import nslots
+    return [v & 0xFF for v in nslots.tables().step_base[:32]]
 
 
 def start_cell(lv: Level):
@@ -922,6 +976,7 @@ def cmd_level(a) -> int:
     (out / "START.IMG").write_bytes(image(blocks, phys))
     (out / "level.bin").write_bytes(level)
     (out / "screen.bin").write_bytes(b.screen)
+    (out / "compass.bin").write_bytes(compass_bin(playfield_page(), lv.cols, b.top, b.bottom, b.view))
     with open(out / "level.inc", "w") as f:
         f.write("* level %d's symbols, from tools/nbake.py (do not edit)\n" % lv.n)
         for k, v in sym.items():

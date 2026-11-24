@@ -13,11 +13,12 @@
 *   $0000-$00FF  direct page: variables (ide.asm keeps $78 to $7B), the harness's words at $F0 to $FF
 *   $0100-$0BFF  stack
 *   $0C00-$0FFF  the view's map: 330 block numbers (physical block, 32-byte slot)
-*   $1000-$1FFF  this program
+*   $1000-$1FFF  free
 *   $2000-$5FFF  the level's tables (physical $20, $21)
 *   $6000-$7FFF  the window a native block is read through (one physical block of 256 blocks)
 *   $8000-$DFFF  the piece runs while the map is built, then the hidden screen's first 24 KB
-*   $E000-$FFFF  as boot1 left it ($3F, the vectors)
+*   $E000-$FDFF  this program (physical $3F, where Disk BASIC's copy of the ROM was)
+*   $FE00-$FFFF  the constant page (the vectors' jumps) and the I/O
 * Colours (tools/npal.py): two palettes a frame. The vertical border's interrupt (irq) sets the
 * level's eleven own registers above the split and starts the GIME's timer, counting lines; its
 * interrupt (firq) sets the interface's eleven below the split, during lines 120 to 123, which use only
@@ -28,7 +29,7 @@
 * does not change its colours; the new level's are copied when its first view is shown.
 * Keys: UP forward, DOWN back, LEFT and RIGHT step sideways, F1 and F2 turn (as the PC's arrows and
 * the port's turn keys); N and P the next and the previous level (until the stairs' scripts, N6).
-* Built by scripts/n1.sh: lwasm -fobj, linked with ide.asm by lwlink (src/kern/n1.link) at $1000.
+* Built by scripts/n1.sh: lwasm -fobj, linked with ide.asm by lwlink (src/kern/n1.link) at $E000.
 
         INCLUDE rt.inc                  ide_mode, ide_lba (ide.asm)
         INCLUDE level.inc               the baker's symbols (L_MAZE, L_PIECES0, L_INFO, ...)
@@ -98,6 +99,10 @@ pakbase         EQU     $E5             3 bytes: LEVELS.PAK's first sector
 want            EQU     $E8             the level loadlvl reads
 lcount          EQU     $E9
 lptr            EQU     $EA             word
+cdir            EQU     $F8             2: the facing the compass shows on screen A, on B ($FF: none yet)
+dcell           EQU     $FA             word: door: the cell ahead
+dtgt            EQU     $FC             door: the type it steps to
+prev2           EQU     $FD             SPACE last frame
 * the harness's words (lua/n1.lua): written for it, read by nothing here
 H_STARTED       EQU     $F0             a draw starts: the count
 H_DRAWN         EQU     $F1             a draw is on screen: the count
@@ -160,6 +165,9 @@ start   orcc    #$50
         ldd     #PHYS_SCRA*$400         screen A on view
         std     $FF9D
         clr     <shown
+        lda     #$FF
+        sta     <cdir
+        sta     <cdir+1
         lbsr    arrive
         lbsr    draw
         ldd     #$4E31                  "N1"
@@ -167,7 +175,20 @@ start   orcc    #$50
 
 * the loop: a frame at a time, a key acted on when it goes down, and again every 10 frames it is held
 loop    lbsr    vsync
-        lbsr    scan
+        lda     #$7F                    column 7: SPACE (row 3)
+        sta     $FF02
+        lda     $FF00
+        coma
+        anda    #$08
+        ldb     #$FF
+        stb     $FF02
+        tfr     a,b
+        eora    <prev2
+        stb     <prev2
+        anda    <prev2                  SPACE went down: the door ahead
+        beq     @sp
+        lbsr    door
+@sp     lbsr    scan
         lda     <keys
         beq     @none
         eora    <prev
@@ -336,6 +357,115 @@ lfail   lda     #$24                    the card failed: a red border, stopped
         sta     $FF9A
 @h      bra     @h
 
+* door: the door straight ahead (the cell ahead's side that faces the party) opens, or closes if open:
+* its wall type steps one at a time from its family's closed type (L_STEPBASE) to the open one (+ 4)
+* or back, the party's own side of the doorway with it, a view drawn at each step (the PC's doors move
+* by their wall type the same way; who may open what is the rules', N5)
+door    ldb     <dir
+        lslb
+        ldx     #L_DIROFF
+        ldd     b,x
+        addd    <cell
+        anda    #3
+        std     <dcell
+        lbsr    dside                   X -> the door's byte
+        lda     ,x
+        cmpa    #3
+        blo     @x
+        cmpa    #22
+        bhi     @x
+        ldu     #L_STEPBASE
+        ldb     a,u                     the closed type
+        addb    #4                      the open one
+        pshs    b
+        cmpa    ,s+
+        bne     @t
+        subb    #4                      open: it closes
+@t      stb     <dtgt
+@s      lbsr    dside
+        lda     ,x
+        cmpa    <dtgt
+        beq     @x
+        blo     @up
+        deca
+        bra     @st
+@up     inca
+@st     sta     ,x                      the cell ahead's side
+        pshs    a
+        ldd     <cell                   the party's side, the same
+        lslb
+        rola
+        lslb
+        rola
+        addd    #L_MAZE
+        tfr     d,x
+        ldb     <dir
+        puls    a
+        sta     b,x
+        lbsr    draw
+        bra     @s
+@x      rts
+* dside: X -> the byte of the cell ahead (dcell) on the side that faces the party
+dside   ldd     <dcell
+        lslb
+        rola
+        lslb
+        rola
+        addd    #L_MAZE
+        tfr     d,x
+        ldb     <dir
+        addb    #2
+        andb    #3
+        abx
+        rts
+
+* compass: DrawCompass (ovl4:1EDE) on the hidden screen when it shows another facing: three rectangles of
+* the baker's (tools/nbake.py compass_bin), each its offset in the screen, width, lines and bytes; the
+* icons are in the screen's third and fourth blocks, put in slots 4 and 5
+compass ldb     <shown
+        eorb    #1
+        ldx     #cdir
+        abx
+        lda     <dir
+        cmpa    ,x
+        beq     @x
+        sta     ,x
+        lda     <shown
+        ldb     #PHYS_SCRB+2
+        tsta
+        beq     @b
+        ldb     #PHYS_SCRA+2
+@b      stb     $FFA4
+        incb
+        stb     $FFA5
+        ldb     <dir
+        lslb
+        ldx     #ctab
+        ldx     b,x
+        lda     #3
+        sta     <tmp
+@r      ldd     ,x++
+        addd    #$8000-$4000
+        tfr     d,u
+        ldd     ,x++                    A the width, B the lines
+        sta     <colc
+        stb     <rowc
+@row    pshs    u
+        ldb     <colc
+@by     lda     ,x+
+        sta     ,u+
+        decb
+        bne     @by
+        puls    u
+        leau    160,u
+        dec     <rowc
+        bne     @row
+        dec     <tmp
+        bne     @r
+@x      rts
+ctab    FDB     cdata,cdata+476,cdata+952,cdata+1428
+cdata   INCLUDEBIN compass.bin
+
 * vsync: wait for the next vertical border (irq counts them)
 vsync   ldd     <H_FRAMES
 @w      cmpd    <H_FRAMES
@@ -460,6 +590,7 @@ draw    inc     <H_STARTED
         lbsr    build
         lbsr    blit
         lbsr    ovl
+        lbsr    compass
         lda     <shown                  show the screen just drawn, at the next vertical border
         eora    #1
         sta     <shown

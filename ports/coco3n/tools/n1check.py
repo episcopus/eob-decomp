@@ -26,9 +26,25 @@ from PIL import Image  # noqa: E402
 TOP = 22
 
 
+def door_key(lv, cell, d):
+    """SPACE (src/kern/n1.asm door): the door ahead steps to open, or to closed if open; the party's side of
+    the doorway the same"""
+    import nslots
+    dc, side = nslots.view_cells(cell, d)[13], (d + 2) & 3
+    k = lv.side(dc, side)
+    if 3 <= k <= 22:
+        base = nslots.tables().step_base[k]
+        t = base if k == base + 4 else base + 4
+        lv.maze[dc * 4 + side] = t
+        lv.maze[cell * 4 + d] = t
+
+
 def expect_move(lv, cell, d, key):
     """the party after a key (src/kern/n1.asm's act, which is the PC's MoveForward and the others over StepIfOpen):
     the level, the cell, the facing"""
+    if key == "SPACE":
+        door_key(lv, cell, d)
+        return lv.n, cell, d
     if key in ("N", "P"):
         n = lv.n % 12 + 1 if key == "N" else (lv.n + 10) % 12 + 1
         c, dd = nb.start_cell(nb.Level(n))
@@ -59,6 +75,7 @@ def main(argv) -> int:
         return 1
     prev = None
     mazes = {}
+    screens = {}
     for row in rows:
         name, cell, d, n = row[:4]
         cell, d, n = int(cell), int(d), int(n)
@@ -73,14 +90,16 @@ def main(argv) -> int:
             b.lv.maze[dc * 4 + ds] = k
         lv, top, bottom = b.lv, b.top, b.bottom
         if prev is not None and not name.endswith(("POKE.png", "DOOR.png")):
-            key = name[3:-4]
+            key = name.split("-", 1)[1][:-4]
             want = expect_move(levels[prev[0]].lv, prev[1], prev[2], key)
             if want != (n, cell, d):
                 moves += 1
                 print("n1check: %s: the party is on level %d at %d facing %d, the rule says %d, %d, %d"
                       % (name, n, cell, d, *want))
         prev = (n, cell, d)
-        g = bytearray(b.screen)
+        if (n, d) not in screens:            # the play screen with the compass of the facing (DrawCompass)
+            screens[n, d] = npal.convert_play(nb.with_compass(play, d), lv.cols, b.top, b.bottom, b.view)
+        g = bytearray(screens[n, d])
         v = b.native_gime(cell, d)
         for y in range(120):
             g[y * 160:y * 160 + 88] = v[y * 88:(y + 1) * 88]
