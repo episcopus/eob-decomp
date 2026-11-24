@@ -433,11 +433,184 @@ static void DrawTile_slow(u16 bp, u16 bx, u16 es, u16 di)
 #define FT_LINES 2u
 void tc_put(farptr dst, const u8 *src, u16 n);
 void tc_get(u8 *dst, farptr src, u16 n);
+/* ft_lines(t, o, tb, how): a tile's FT_LINES lines, 4 bytes of t a line (two pixels' plane bits a byte), to 8 bytes
+   of the row buffer a line from o (the next line 176 bytes on), each byte's two nibbles through tb; how: 1 mirrored
+   (the bytes from the last, the low nibble first), 2 over (a 0 leaves the row's byte as it was). The loop below in C
+   for any compiler; in 6809 for CMOC (step C13): X the table, U the tile, Y the row, about 45 cycles a byte of t. */
+#if defined(_CMOC_VERSION_)
+asm void ft_lines(const u8 *t, u8 *o, const u8 *tb, u16 how)
+{
+    asm {
+        pshs    u,y
+        leas    -2,s
+* the frame: 0 the lines left, 1 the bytes left; 2 y, 4 u, 6 the return, 8 t, 10 o, 12 tb, 14 how (15 its low byte)
+        ldx     12,s
+        ldu     8,s
+        ldy     10,s
+        lda     #2
+        sta     ,s
+ft_ln   lda     #4
+        sta     1,s
+        ldb     15,s
+        bitb    #1
+        bne     ft_mir
+        bitb    #2
+        bne     ft_fo
+ft_fp   ldb     ,u                      straight, plain: the high nibble left
+        lsrb
+        lsrb
+        lsrb
+        lsrb
+        lda     b,x
+        ldb     ,u+
+        andb    #$0F
+        ldb     b,x
+        std     ,y++
+        dec     1,s
+        bne     ft_fp
+        bra     ft_nx
+ft_fo   ldb     ,u                      straight, over
+        lsrb
+        lsrb
+        lsrb
+        lsrb
+        lda     b,x
+        ldb     ,u+
+        andb    #$0F
+        ldb     b,x
+        tsta
+        beq     ft_fo1
+        sta     ,y
+ft_fo1  tstb
+        beq     ft_fo2
+        stb     1,y
+ft_fo2  leay    2,y
+        dec     1,s
+        bne     ft_fo
+        bra     ft_nx
+ft_mir  leau    4,u                     mirrored: the bytes of the line from its last, the low nibble left
+        bitb    #2
+        bne     ft_mo
+ft_mp   ldb     ,-u
+        andb    #$0F
+        lda     b,x
+        ldb     ,u
+        lsrb
+        lsrb
+        lsrb
+        lsrb
+        ldb     b,x
+        std     ,y++
+        dec     1,s
+        bne     ft_mp
+        leau    4,u
+        bra     ft_nx
+ft_mo   ldb     ,-u
+        andb    #$0F
+        lda     b,x
+        ldb     ,u
+        lsrb
+        lsrb
+        lsrb
+        lsrb
+        ldb     b,x
+        tsta
+        beq     ft_mo1
+        sta     ,y
+ft_mo1  tstb
+        beq     ft_mo2
+        stb     1,y
+ft_mo2  leay    2,y
+        dec     1,s
+        bne     ft_mo
+        leau    4,u
+ft_nx   leay    168,y                   the next line of the row buffer
+        dec     ,s
+        bne     ft_ln
+        leas    2,s
+        puls    u,y,pc
+    }
+}
+#endif
+#if !defined(_CMOC_VERSION_) || defined(TC_FASTTILE_ASM_CHECK)
+static void ft_lines_c(const u8 *t, u8 *o, const u8 *tb, u16 how)
+{
+    u16 line, k;
+    u8 b, l, r, *p;
+    int mir = how & 1u, over = (how & 2u) != 0;
+
+#ifdef TC_FASTTILE_PLANT                        /* a planted error (the host's check must stop): a mirrored tile not mirrored */
+    mir = 0;
+#endif
+    for (line = 0; line < FT_LINES; line++) {
+        p = o + line * 176u;
+        for (k = 0; k < 4u; k++) {
+            b = t[line * 4u + (mir ? 3u - k : k)];
+            if (mir) {
+                l = tb[b & 0x0Fu];
+                r = tb[b >> 4];
+            } else {
+                l = tb[b >> 4];
+                r = tb[b & 0x0Fu];
+            }
+            if (!over) {
+                p[0] = l;
+                p[1] = r;
+            } else {
+                if (l != 0) {
+                    p[0] = l;
+                }
+                if (r != 0) {
+                    p[1] = r;
+                }
+            }
+            p += 2;
+        }
+    }
+}
+#endif
+/* tiles_fast shifts where it could multiply: CMOC 0.1.100 calls MUL16 or MUL168 for a multiply by any constant, a
+   power of two too (-O2), and they were 9 % of the view's redraw. The row's put assumes FT_LINES 2. */
+#if !defined(_CMOC_VERSION_)
+#define ft_lines ft_lines_c
+#elif defined(TC_FASTTILE_ASM_CHECK)
+/* the CoCo's proof (scripts/c7link.sh FT_CHECK=1): both, the C on a copy of the row's 16 bytes; a difference stops
+   the run (75). FT_PLANT=1: the 6809 is told a mirrored tile is straight, which the check must catch. */
+void rt_stop(unsigned char code);
+u16 ft_checked;
+static void ft_lines_chk(const u8 *t, u8 *o, const u8 *tb, u16 how)
+{
+    u8 was[16], want[16], w, *p;
+    u16 k;
+
+    for (k = 0; k < 16u; k++) {                 /* the two lines' 8 bytes: o[0..7], o[176..183] */
+        p = o + (k & 8u ? 176u : 0u) + (k & 7u);
+        was[k] = *p;
+    }
+    ft_lines_c(t, o, tb, how);
+    for (k = 0; k < 16u; k++) {
+        p = o + (k & 8u ? 176u : 0u) + (k & 7u);
+        want[k] = *p;
+        *p = was[k];
+    }
+#ifdef TC_FASTTILE_ASM_PLANT
+    how &= 2u;
+#endif
+    ft_lines(t, o, tb, how);
+    for (k = 0; k < 16u; k++) {
+        p = o + (k & 8u ? 176u : 0u) + (k & 7u);
+        w = want[k];                            /* not *p != want[k]: CMOC's CMPB D,X bug (docs/PHASE-C11.md) */
+        if (*p != w) {
+            rt_stop(75);
+        }
+    }
+    ft_checked++;
+}
+#endif
 static void tiles_fast(u16 ds, u16 bx, u16 es, u16 di)
 {
     u8 tab[2][16], m1[44], m2[44], t[4 * FT_LINES], row[FT_LINES * 176u];
     u16 srcoff = CW(gSrcOff), srcseg = CW(gSrcSeg2), ax, second = 0, flip = 0, psel = 0, sec, c, k, line, half, n;
-    u8 b, l, r, *o;
     const u8 *tb;
     int over, mir;
 
@@ -450,7 +623,7 @@ static void tiles_fast(u16 ds, u16 bx, u16 es, u16 di)
         tc_get(m2, TC_MKFP(ds, (u16)(bx + 0x294u)), 44u);
         for (half = 0; half < 8u; half = (u16)(half + FT_LINES)) {
             for (c = 0; c < 22u; c++) {         /* gTileRows2 */
-                ax = (u16)(m1[2u * c] | ((u16)m1[2u * c + 1u] << 8));
+                ax = (u16)(m1[c << 1] | ((u16)m1[(c << 1) + 1u] << 8));
                 flip = 0;
                 psel = 0;
                 second = 0;
@@ -464,7 +637,7 @@ static void tiles_fast(u16 ds, u16 bx, u16 es, u16 di)
                 }
                 if (ax == 0) {
                     flip = 1;
-                    ax = (u16)(m2[2u * c] | ((u16)m2[2u * c + 1u] << 8));
+                    ax = (u16)(m2[c << 1] | ((u16)m2[(c << 1) + 1u] << 8));
                     if (ax & 0x4000u) {
                         psel = 1;
                         ax &= 0x3FFFu;
@@ -474,35 +647,12 @@ static void tiles_fast(u16 ds, u16 bx, u16 es, u16 di)
                 mir = psel == 1;
                 over = 0;
                 for (;;) {
-                    tc_get(t, TC_MKFP((u16)((u16)(ax << 1) + srcseg), (u16)(srcoff + half * 4u)), (u16)(4u * FT_LINES));
-                    for (line = 0; line < FT_LINES; line++) {
-                        o = row + line * 176u + c * 8u;
-                        for (k = 0; k < 4u; k++) {
-                            b = t[line * 4u + (mir ? 3u - k : k)];
-#ifdef TC_FASTTILE_PLANT                        /* a planted error (the check must stop): a mirrored tile not mirrored */
-                            mir = 0;
+                    tc_get(t, TC_MKFP((u16)((u16)(ax << 1) + srcseg), (u16)(srcoff + (half << 2))), (u16)(4u * FT_LINES));
+#ifdef TC_FASTTILE_ASM_CHECK
+                    ft_lines_chk(t, row + (c << 3), tb, (u16)((mir ? 1u : 0u) | (over ? 2u : 0u)));
+#else
+                    ft_lines(t, row + (c << 3), tb, (u16)((mir ? 1u : 0u) | (over ? 2u : 0u)));
 #endif
-                            if (mir) {
-                                l = tb[b & 0x0Fu];
-                                r = tb[b >> 4];
-                            } else {
-                                l = tb[b >> 4];
-                                r = tb[b & 0x0Fu];
-                            }
-                            if (!over) {
-                                o[0] = l;
-                                o[1] = r;
-                            } else {
-                                if (l != 0) {
-                                    o[0] = l;
-                                }
-                                if (r != 0) {
-                                    o[1] = r;
-                                }
-                            }
-                            o += 2;
-                        }
-                    }
                     if (second == 0) {
                         break;
                     }
@@ -520,7 +670,7 @@ static void tiles_fast(u16 ds, u16 bx, u16 es, u16 di)
                 }
             }
             for (line = 0; line < FT_LINES; line++) {
-                tc_put(TC_MKFP(es, (u16)(di + (half + line) * 320u)), row + line * 176u, 176u);
+                tc_put(TC_MKFP(es, (u16)(di + ((half + line) << 8) + ((half + line) << 6))), line ? row + 176u : row, 176u);
             }
         }
         bx = (u16)(bx + 44u);

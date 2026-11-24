@@ -239,6 +239,108 @@ static void fs_rows0(u16 seg, u16 si, u16 es, u16 lo, u16 rows, u16 skip_first, 
 /* one row of format 4 from its bytes p: the low nibble of the first alone when lead, then two pixels a byte,
    then the high nibble of one more when tail; rev reads p backward with each byte's nibbles swapped (the
    mirror's cs:00F6) */
+#if defined(_CMOC_VERSION_)
+/* fs_pairs(o, p, tab, cx, rev): fs_row4's middle in 6809 (step C13): cx bytes from p (rev: backward, each byte's
+   nibbles swapped), two pixels each through tab to o, a 0 leaving o's byte. X the table, U the bytes, Y the row; the
+   count's place on the stack holds the end of the bytes. About 50 cycles a byte. */
+asm void fs_pairs(u8 *o, const u8 *p, const u8 *tab, u16 cx, u16 rev)
+{
+    asm {
+        pshs    u,y
+* the frame: 0 y, 2 u, 4 the return, 6 o, 8 p, 10 tab, 12 cx (then the end), 14 rev (15 its low byte)
+        ldy     6,s
+        ldu     8,s
+        ldx     10,s
+        ldd     12,s
+        beq     fp_out
+        tst     15,s
+        bne     fp_rv
+        addd    8,s
+        std     12,s
+fp_f    ldb     ,u                      forward: the high nibble left
+        lsrb
+        lsrb
+        lsrb
+        lsrb
+        lda     b,x
+        beq     fp_f1
+        sta     ,y
+fp_f1   ldb     ,u+
+        andb    #$0F
+        lda     b,x
+        beq     fp_f2
+        sta     1,y
+fp_f2   leay    2,y
+        cmpu    12,s
+        bne     fp_f
+        bra     fp_out
+fp_rv   ldd     8,s                     backward: the low nibble left
+        subd    12,s
+        std     12,s
+fp_r    ldb     ,u
+        andb    #$0F
+        lda     b,x
+        beq     fp_r1
+        sta     ,y
+fp_r1   ldb     ,u
+        lsrb
+        lsrb
+        lsrb
+        lsrb
+        lda     b,x
+        beq     fp_r2
+        sta     1,y
+fp_r2   leay    2,y
+        leau    -1,u
+        cmpu    12,s
+        bne     fp_r
+fp_out  puls    u,y,pc
+    }
+}
+#ifdef TC_FASTSHAPE_ASM_CHECK
+/* the CoCo's proof (scripts/c7link.sh FS_CHECK=1): every pixel the 6809 made, made again in C from the row as it was;
+   a difference stops the run (76). FS_PLANT=1: the 6809 is told the other way (a forward row backward). */
+void rt_stop(unsigned char code);
+u16 fs_checked;
+static void fs_pairs_chk(u8 *o, const u8 *p, const u8 *tab, u16 cx, u16 rev)
+{
+    u8 was[FS_ROW], b, l, r, w;
+    u16 k;
+
+    for (k = 0; k < 2u * cx; k++) {
+        was[k] = o[k];
+    }
+#ifdef TC_FASTSHAPE_ASM_PLANT                   /* a row drawn the other way: forward rows come in every session */
+    fs_pairs(o, p, tab, cx, rev ^ 1u);
+#else
+    fs_pairs(o, p, tab, cx, rev);
+#endif
+    for (k = 0; k < cx; k++) {
+        b = rev ? *(p - k) : p[k];
+        l = tab[rev ? (u8)(b & 0x0Fu) : (u8)(b >> 4)];
+        r = tab[rev ? (u8)(b >> 4) : (u8)(b & 0x0Fu)];
+        w = was[2u * k];
+        if (l == 0u) {
+            l = w;
+        }
+        w = was[2u * k + 1u];
+        if (r == 0u) {
+            r = w;
+        }
+        w = o[2u * k];                          /* each compared from a variable: CMOC's CMPB D,X bug */
+        if (w != l) {
+            rt_stop(76);
+        }
+        w = o[2u * k + 1u];
+        if (w != r) {
+            rt_stop(76);
+        }
+    }
+    fs_checked++;
+}
+#endif
+#endif
+
 static void fs_row4(u8 *o, const u8 *p, const u8 *tab, u16 cx, int lead, int tail, int rev)
 {
     u8 b, c;
@@ -252,6 +354,18 @@ static void fs_row4(u8 *o, const u8 *p, const u8 *tab, u16 cx, int lead, int tai
         o++;
         cx--;
     }
+#if defined(_CMOC_VERSION_)
+    if (cx != 0u) {
+#ifdef TC_FASTSHAPE_ASM_CHECK                   /* called by name: tools/banks.py renames functions in a #define too */
+        fs_pairs_chk(o, p, tab, cx, rev ? 1u : 0u);
+#else
+        fs_pairs(o, p, tab, cx, rev ? 1u : 0u);
+#endif
+        o += cx << 1;
+        p = rev ? p - cx : p + cx;
+        cx = 0;
+    }
+#endif
     while (cx != 0u) {
         FS_BYTE(b);
         c = tab[b >> 4];
