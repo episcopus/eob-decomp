@@ -88,8 +88,11 @@ srb             EQU     $EC             word: the line after the last
 stmp            EQU     $EE             word
 swb             EQU     $8A             its width in bytes
 srows           EQU     $8B
-sn              EQU     $8C
-sstr            EQU     $92
+slo             EQU     $8C             the clip's first byte of the sprite's
+shi             EQU     $92             and the byte after its last
+rl              EQU     $93             the line's first byte drawn
+rc0             EQU     $9D             the line's bytes drawn: rc0 to rc1 - 1
+rc1             EQU     $F5
 shead           EQU     colc            span: its front wall type
 vcell           EQU     $A0             18 words: the maze address of each view cell (to $C3)
 palt            EQU     $C4             16: the registers above the split (irq), from L_PALTOP
@@ -1295,7 +1298,8 @@ ovl     ldy     #OLIST
 
 * spr: Y -> a sprite command (its physical block, its address in the block window, x and y as signed
 * words, the clip's columns x0 and x1 in 8-pixel columns, its lines y0 and y1): the sprite onto the hidden
-* screen inside the clip, each byte (screen AND mask) OR pixels (tools/nbake.py blit_sprite). Keeps Y
+* screen inside the clip, each byte (screen AND mask) OR pixels (tools/nbake.py blit_sprite): each line
+* of the sprite is its first byte drawn, the count, the (mask, pixels) pairs. Keeps Y
 spr     pshs    y
         lda     ,y
         cmpa    <curpg
@@ -1334,7 +1338,7 @@ spr     pshs    y
         std     <scb
 @b      ldd     <scb
         cmpd    <sca
-        ble     @none
+        lble    @none
         lda     9,y                     the first line: y0 or the sprite's
         tfr     a,b
         clra
@@ -1354,45 +1358,69 @@ spr     pshs    y
         std     <srb
 @d      ldd     <srb
         cmpd    <sra
-        ble     @none
+        lble    @none
         subd    <sra
-        stb     <srows
-        ldd     <scb
-        subd    <sca
-        stb     <sn
-        ldd     <sra                    the first byte pair: 2 + ((y0 - y) * w + (x0 - x)) * 2
-        subd    <sy
-        lda     <swb
-        mul
-        std     <stmp
-        ldd     <sca
+        stb     <srows                  the lines to draw
+        ldd     <sca                    the clip in the sprite's bytes: slo to shi - 1
         subd    <sx
-        addd    <stmp
-        lslb
-        rola
-        addd    #2
-        leax    d,x
-        lda     <sra+1                  the screen: $8000 + y0 * 160 + x0
+        stb     <slo
+        ldd     <scb
+        subd    <sx
+        stb     <shi
+        leax    2,x                     its first line
+        ldd     <sra                    the lines above the clip, skipped
+        subd    <sy
+        tstb
+        beq     @r0
+@sk     lda     1,x
+        lsla
+        adda    #2
+        leax    a,x
+        decb
+        bne     @sk
+@r0     lda     <sra+1                  the screen: $8000 + y0 * 160 + x / 2
         ldb     #160
         mul
-        addd    <sca
         addd    #$8000
-        tfr     d,u
-        ldb     <swb
-        lslb
-        stb     <sstr
-@row    pshs    x,u
-        ldb     <sn
+        addd    <sx
+        std     <stmp
+@row    ldd     ,x                      the line: its first byte drawn, its count
+        sta     <rl
+        addb    <rl
+        cmpb    <shi
+        bls     @e1
+        ldb     <shi
+@e1     stb     <rc1
+        cmpa    <slo
+        bhs     @e2
+        lda     <slo
+@e2     sta     <rc0
+        cmpa    <rc1
+        bhs     @nx                     nothing of it in the clip
+        pshs    x
+        suba    <rl
+        lsla
+        adda    #2
+        leax    a,x
+        ldu     <stmp
+        ldb     <rc0
+        leau    b,u
+        ldb     <rc1
+        subb    <rc0
 @byte   lda     ,u
         anda    ,x+
         ora     ,x+
         sta     ,u+
         decb
         bne     @byte
-        puls    x,u
-        ldb     <sstr
-        abx
-        leau    160,u
+        puls    x
+@nx     lda     1,x                     the next line
+        lsla
+        adda    #2
+        leax    a,x
+        ldd     <stmp
+        addd    #160
+        std     <stmp
         dec     <srows
         bne     @row
 @none   puls    y,pc

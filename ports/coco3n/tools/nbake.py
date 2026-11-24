@@ -354,9 +354,10 @@ def apply_overlay(gime88: bytearray, ov: bytes, pos: int):
 
 
 class Sprites:
-    """masked sprites (step N2c): a shape as the GIME shows it at a line parity, mirrored or not, row by row,
-    each byte a pair (mask, pixels): 2 + 2 * (w / 2) * h bytes after a header of its width in bytes and its
-    height; each stored once, never across an 8 KB page"""
+    """masked sprites (steps N2c, N3): a shape as the GIME shows it at a line parity, mirrored or not: a
+    header of its width in bytes and its height, then each line as its first byte with anything drawn, the
+    count of bytes to its last, and those bytes as pairs (mask, pixels); a line with nothing drawn is 0, 0.
+    Each stored once, never across an 8 KB page"""
 
     def __init__(self, view_tables):
         self.view = view_tables
@@ -371,6 +372,7 @@ class Sprites:
         wb = sh.w // 2
         b = bytearray([wb, sh.h])
         for r in range(sh.h):
+            pairs = []
             for k in range(wb):
                 v = m = 0
                 for h, c in ((4, 2 * k), (0, 2 * k + 1)):
@@ -379,6 +381,13 @@ class Sprites:
                         m |= 15 << h
                     else:
                         v |= self.view[((phase + r) & 1) * 2 + (c & 1)][i] << h
+                pairs.append((m, v))
+            drawn = [k for k, (m, _) in enumerate(pairs) if m != 0xFF]
+            if not drawn:
+                b += b"\0\0"
+                continue
+            b += bytes([drawn[0], drawn[-1] - drawn[0] + 1])
+            for m, v in pairs[drawn[0]:drawn[-1] + 1]:
                 b += bytes([m, v])
         if len(self.pages[-1]) + len(b) > PAGE:
             self.pages.append(bytearray())
@@ -395,12 +404,20 @@ def blit_sprite(g: bytearray, spr: bytes, x: int, y: int, clip):
     xb = x >> 1
     ca, cb = max(clip[0] * 4, xb), min(clip[1] * 4, xb + wb)
     ra, rb = max(clip[2], y, 0), min(clip[3], y + h, 120)
-    for r in range(ra, rb):
-        src = 2 + ((r - y) * wb + (ca - xb)) * 2
-        for c in range(ca, cb):
-            o = r * 88 + c
-            g[o] = (g[o] & spr[src]) | spr[src + 1]
-            src += 2
+    if cb <= ca or rb <= ra:
+        return
+    lo, hi = ca - xb, cb - xb             # the clip's columns, in the sprite's bytes
+    p = 2
+    for r in range(y, rb):
+        left, n = spr[p], spr[p + 1]
+        if r >= ra:
+            c0, c1 = max(left, lo), min(left + n, hi)
+            src = p + 2 + (c0 - left) * 2
+            for c in range(c0, c1):
+                o = r * 88 + xb + c
+                g[o] = (g[o] & spr[src]) | spr[src + 1]
+                src += 2
+        p += 2 + 2 * n
 
 
 def bake_decor(lv: Level, view_tables):

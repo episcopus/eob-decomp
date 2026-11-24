@@ -99,6 +99,14 @@ class Tables:
         self.cell_dx = list(dg()[0x65AC:0x65B0])            # gCellDX
         self.size1 = [tuple(dg()[0x65B0 + 2 * j:0x65B2 + 2 * j]) for j in range(4)]   # gCellSize1 (columns, lines)
         self.size2 = [tuple(dg()[0x65B8 + 2 * j:0x65BA + 2 * j]) for j in range(4)]   # gCellSize2
+        # DrawSlotMonsters' (ovl4:0D1B) and the monster loaders' (ovl3:0624, 069E, 0718)
+        self.mon_rects = [[swords(a + 8 * i, 4) for i in range(6)] for a in (0x6930, 0x69C0, 0x6A50)]
+        self.mon_frames = sbytes(0x6FE1, 32)               # gMonsterFrames
+        self.mon_mirror = sbytes(0x6FC1, 32)               # gMonsterFramesMirrorStep
+        self.mon_order = list(dg()[0x7001:0x7001 + 20])    # gMonsterDrawOrder
+        self.mon_shrink = sbytes(0x6FBE, 4)                # gMonsterShrinkSteps (3; row 3 reads the next byte)
+        self.mon_yadj = sbytes(0x7015, 3)                  # gMonsterYAdjust
+        self.mon_types = [dg()[0x1A3B + 27 * t:0x1A3B + 27 * (t + 1)] for t in range(16)]   # gMonsterTypes
 
 
 T = None
@@ -126,6 +134,86 @@ class Shape:
                     if len(table) < 16:
                         table.append(v)
                 self.px.append(table[codes[v]] or None)     # DrawShape: the code's colour; colour 0 is not drawn
+
+
+class RawShape:
+    """a 4-bit shape in the driver's own bytes (GetSpriteCell's: 1, rows, columns, rows, 16 colours, two
+    pixels a byte), so that BlitSpriteDefault's shrink can be run on it as the game runs it"""
+
+    def __init__(self, raw: bytes):
+        self.raw = bytes(raw)
+        self.h, cols = raw[1], raw[2]
+        self.w = cols * 8
+        table = raw[4:20]
+        self.px = []
+        for r in range(self.h):
+            for k in range(cols * 4):
+                b = raw[20 + r * cols * 4 + k]
+                for code in (b >> 4, b & 15):
+                    self.px.append(table[code] or None)
+
+    @staticmethod
+    def cut(page: bytes, col: int, y: int, cols: int, rows: int) -> "RawShape":
+        """GetSpriteCell (MCGA.OVL 0DD9): codes in the order met, past the sixteenth colour code 0"""
+        codes, table, data = {}, [], bytearray()
+        for r in range(rows):
+            row = []
+            for c in range(cols * 8):
+                v = page[(y + r) * 320 + col * 8 + c]
+                if v not in codes:
+                    codes[v] = len(table) if len(table) < 16 else 0
+                    if len(table) < 16:
+                        table.append(v)
+                row.append(codes[v])
+            data += bytes((row[i] << 4) | row[i + 1] for i in range(0, len(row), 2))
+        return RawShape(bytes([1, rows, cols, rows]) + bytes(table).ljust(16, b"\0") + bytes(data))
+
+    def shrink(self) -> "RawShape":
+        """BlitSpriteDefault (17A6:0FFA, port/asm/E17A6.c): two lines of every three, and of every six
+        pixels the first, second, fourth and fifth; the header's new size, the colours copied"""
+        src = self.raw + bytes(512)             # the routine reads one line past the shape's end
+        rows = (src[1] + 1) & 0xFF
+        out = bytearray([src[0], (rows << 1) // 3])
+        cols = src[2]
+        stride = (cols << 1) << 1
+        ax = cols << 1
+        out.append(ax // 3 + 1 if ax % 3 else ax // 3)
+        out.append((rows << 1) // 3)
+        out += src[4:20]
+        groups, rem = stride // 3, stride % 3
+        si = 20
+
+        def row():
+            nonlocal si
+            for _ in range(groups):
+                out.append(src[si])
+                b1, b2 = src[si + 1], src[si + 2]
+                out.append(((b1 << 4) | (b2 >> 4)) & 0xFF)
+                si += 3
+            if rem == 1:
+                out.append(src[si])
+                si += 1
+                out.append(0)
+            elif rem == 2:
+                b0, b1 = src[si], src[si + 1]
+                si += 2
+                out.append((b0 & 0xF0) | (b1 >> 4))
+                out.extend(b"\0\0\0")
+        while True:
+            row()
+            rows -= 1
+            if rows == 0:
+                break
+            row()
+            rows -= 1
+            if rows == 0:
+                break
+            si += stride
+            rows -= 1
+            if rows == 0:
+                break
+        need = 20 + out[1] * out[2] * 4
+        return RawShape(bytes(out[:need]).ljust(need, b"\0"))
 
 
 class WallRec:
@@ -314,6 +402,76 @@ class Items:
                 self.pictures[base + i] = [Shape(page, pos[i][0], pos[i][1] + t.cell_dx[j], *size[j]) for j in range(4)]
 
 
+class Monsters:
+    """a level's monsters: the two kinds' shapes (the INF's two loads, LoadLevel: a loader, 0 A, 1 B, 2 C,
+    or -1 none, and a 12-byte name, to shapes 0 and 18) and the 30 records (struct Monster, 28 bytes)"""
+
+    def __init__(self, lv, records: list[bytes] | None = None):
+        t = tables()
+        inf = lv.inf
+        p = 2 + 12 + 0x18 + 4 + 5
+        self.loaded = [None] * 36
+        for dest in (0, 0x12):
+            kind = inf[p] - 256 if inf[p] > 127 else inf[p]
+            name = inf[p + 1:p + 13].split(b"\0")[0].decode()
+            p += 13
+            if kind == -1:
+                continue
+            page, _ = wwfmt.unpack(find((name + "1" if kind == 2 else name) + ".CPS", lv))
+            for i, (col, y, cols, rows) in enumerate(t.mon_rects[kind]):
+                self.loaded[dest + i] = RawShape.cut(page, col, y, cols, rows)
+        self.recs = records or []
+        self._sizes = {}
+
+    def shape(self, n: int, steps: int) -> RawShape:
+        """gMonsterShapes[n] (= the loaded shape n - 1) shrunk `steps` times"""
+        key = (n, steps)
+        if key not in self._sizes:
+            sh = self.loaded[n - 1]
+            for _ in range(steps):
+                sh = sh.shrink()
+            self._sizes[key] = sh
+        return self._sizes[key]
+
+    def count(self, cell: int) -> int:
+        return sum(1 for r in self.recs if struct.unpack_from("<h", r, 2)[0] == cell and cell != 0)
+
+
+def monster_draws(lv, mons: Monsters, cells, d, slot):
+    """DrawSlotMonsters: the (shape, x, y, flipped) it draws for one slot, the far half first"""
+    t = tables()
+    steps = t.mon_shrink[t.slot_row[slot]]
+    arr = [None] * 5
+    for r in mons.recs:
+        if struct.unpack_from("<h", r, 2)[0] == cells[slot]:
+            arr[t.mon_order[d * 5 + r[4]]] = r
+    out = []
+    for r in arr:
+        if r is None:
+            continue
+        typ = t.mon_types[r[0]]
+        table = t.mon_mirror if typ[0x0E] & 2 else t.mon_frames
+        sprite = table[(r[6] << 4) + d * 4 + r[5]]
+        if steps == 0:
+            if r[10] == 0xFE:
+                sprite = 5
+            elif r[10] == 0xFF:
+                sprite = 6
+        n = abs(sprite) + (0x12 if r[7] else 0)
+        sh = mons.shape(n, steps)
+        base = t.rel_pos[d * 4 + r[4]] if r[4] != 4 else 4
+        k = slot * 5 + base
+        x, y = t.posx[k] + 0x58, t.posy[k] + 0x7F
+        if typ[0x15] == 1 and (abs(sprite) == 1 or abs(sprite) > 3):
+            y += t.mon_yadj[steps]
+        x -= sh.w >> 1
+        y -= sh.h
+        x += (r[0x17] & 0xF0) >> 4
+        y += r[0x17] & 0x0F
+        out.append((sh, x, y, sprite < 0))
+    return out
+
+
 def item_draws(lv, items: Items, cells, d, slot, clip, spans):
     """DrawSlotItems: the (shape, x, y, clip, item) it draws for one slot; spans(s) is a slot's span (the
     items in front of a door are clipped to gItemClipSlot's)"""
@@ -452,7 +610,7 @@ def face_draws(lv, dec: Decor, kind, slot, face, parity):
 
 
 def model_slots(lv, dec: Decor, cell: int, d: int, view: list[int], record=None, doors: Doors | None = None,
-                items: Items | None = None, flip=None):
+                items: Items | None = None, flip=None, mons: Monsters | None = None):
     """DrawViewSlots over a view the walls are drawn in (nbake.model_view): the decorations and, with
     doors, the doors' leaves, in place. record(slot, clip, draws), when given, is told each slot drawn"""
     t = tables()
@@ -475,14 +633,17 @@ def model_slots(lv, dec: Decor, cell: int, d: int, view: list[int], record=None,
         if doors and slot < 15 and lv.flags[heading] & 8:
             for sh, x, y, fl, dclip in door_draws(lv, doors, dec, heading, slot, clip):
                 draw_shape(view, sh, x, y, dclip, fl, flip=flip, fv=0)
+        if mons and slot < 15 and mons.count(cells[slot]) & 7:
+            for sh, x, y, fl in monster_draws(lv, mons, cells, d, slot):
+                draw_shape(view, sh, x & -2, y, clip, fl, flip=flip, fv=y & 1)   # dithered from its own top
         if record:
             record(slot, clip, draws)
     return view
 
 
-def full_view(lv, dec, cell, d, doors=None, items=None):
+def full_view(lv, dec, cell, d, doors=None, items=None, mons=None):
     v = nb.model_view(lv, nb.model_map(lv, cell, d))
-    return model_slots(lv, dec, cell, d, v, doors=doors, items=items)
+    return model_slots(lv, dec, cell, d, v, doors=doors, items=items, mons=mons)
 
 
 if __name__ == "__main__":
