@@ -85,6 +85,20 @@ class Tables:
         self.door_rects = list(dg()[0x6840:0x6840 + 96])   # gDoorRects, 12 bytes a style
         self.button_rects = list(dg()[0x68A0:0x68A0 + 96])  # gDoorButtonRects
         self.button_pos = list(dg()[0x6900:0x6900 + 48])   # gDoorButtonPos, 6 bytes a style
+        # DrawSlotItems' (ovl4:0AD0) and LoadItemSheets' (ovl2:0171)
+        self.posy = swords(0x1D61, 18 * 5 * 2)[1::2]       # gViewPosY
+        self.rel_pos = sbytes(0x1A2B, 16)                  # gViewRelativePos
+        self.center_x = swords(0x19E5, 18)                 # gViewSlotCenterX
+        self.niche_y = swords(0x6FA8, 4)                   # gNicheItemY (3; row 3 reads gItemJitter[0])
+        self.scale = sbytes(0x6F98, 16)                    # gItemScaleFrame
+        self.clip_slot = sbytes(0x6F86, 18)                # gItemClipSlot
+        self.jitter = swords(0x6FAE, 8)                    # gItemJitter
+        self.pic_index = sbytes(0x181F, 90)                # gIconPictureIndex
+        self.pos_l1 = [swords(0x64F8 + 4 * i, 2) for i in range(15)]   # gCellPosL1 (x column, y)
+        self.pos_s1 = [swords(0x6534 + 4 * i, 2) for i in range(30)]   # gCellPosS1
+        self.cell_dx = list(dg()[0x65AC:0x65B0])            # gCellDX
+        self.size1 = [tuple(dg()[0x65B0 + 2 * j:0x65B2 + 2 * j]) for j in range(4)]   # gCellSize1 (columns, lines)
+        self.size2 = [tuple(dg()[0x65B8 + 2 * j:0x65BA + 2 * j]) for j in range(4)]   # gCellSize2
 
 
 T = None
@@ -269,6 +283,77 @@ def door_draws(lv, doors: Doors, dec: Decor, kind: int, slot: int, span=(0, 22))
     return out
 
 
+class Items:
+    """the items on a level's floor and their pictures. The records are ITEM.DAT's (a new game) or a save's
+    (offset 05F2h, 500 of 14 bytes, whitepaper 5.11.1); RebuildItemList (ovl3:0951) puts each item of the
+    level with a positive cell in its cell's ring, in item order (InsertListItem: item 0 never), and
+    DrawSlotItems walks a ring from its oldest, so a cell's items draw in item order. The pictures are
+    LoadItemSheets': ITEML1's 14 rows and ITEMS1's 23 (rows 15 on of the same table), four sizes each"""
+
+    def __init__(self, lv, save: bytes | None = None):
+        t = tables()
+        if save:
+            raw, n = save[0x05F2:0x05F2 + 7000], 500
+        else:
+            data = find("ITEM.DAT", lv)
+            n = struct.unpack_from("<H", data, 0)[0]
+            raw = data[2:2 + 14 * n]
+        self.recs = {}
+        self.cells: dict[int, list[int]] = {}
+        for i in range(1, n):
+            r = raw[14 * i:14 * (i + 1)]
+            icon, pos = r[3], r[5] - 256 if r[5] > 127 else r[5]
+            key, level = struct.unpack_from("<h", r, 6)[0], r[12] - 256 if r[12] > 127 else r[12]
+            self.recs[i] = (icon, pos)
+            if level == lv.n and key > 0:
+                self.cells.setdefault(key, []).append(i)
+        self.pictures = {}
+        for name, rows, pos, size, base in (("ITEML1", 14, t.pos_l1, t.size1, 0), ("ITEMS1", 23, t.pos_s1, t.size2, 15)):
+            page, _ = wwfmt.unpack(find(name + ".CPS", lv))
+            for i in range(rows):
+                self.pictures[base + i] = [Shape(page, pos[i][0], pos[i][1] + t.cell_dx[j], *size[j]) for j in range(4)]
+
+
+def item_draws(lv, items: Items, cells, d, slot, clip, spans):
+    """DrawSlotItems: the (shape, x, y, clip, item) it draws for one slot; spans(s) is a slot's span (the
+    items in front of a door are clipped to gItemClipSlot's)"""
+    t = tables()
+    front = (d + 2) & 3
+    tile = lv.side(cells[slot], front)
+    flags = 0x80 if slot == 0x10 else lv.flags[tile]
+    if lv.vmp_set[tile] != 0 and not (flags & 0x80):
+        return []
+    out = []
+    row = t.slot_row[slot]
+    for field in items.cells.get(cells[slot], ()):
+        icon, pos = items.recs[field]
+        is8 = pos == 8
+        if not (is8 or pos < 4):
+            continue
+        sprite = 4 if is8 else t.rel_pos[d * 4 + (pos & 3)]
+        k = slot * 5 + sprite
+        x = t.posx[k] + 0x58
+        if is8:
+            x, y, sprite = t.center_x[slot], t.niche_y[row], 0
+        else:
+            y = t.posy[k] + 0x7C
+        frame = t.scale[row * 4 + sprite]
+        c = clip
+        if (flags & 8) and sprite < 2 and frame != 0:
+            ss = t.clip_slot[slot]
+            if ss != -1:
+                c = spans(ss)
+            y -= 4
+        if frame >= 0:
+            sh = items.pictures[t.pic_index[icon]][frame]
+            x -= sh.w >> 1
+            x += t.jitter[field & 7] * 2
+            y -= sh.h
+            y += t.jitter[(field >> 1) & 7]
+            out.append((sh, x, y, c, field))
+    return out
+
+
 def view_cells(cell: int, d: int):
     return [(cell + nb.VIEW_CELL_OFFSETS[d * 18 + i]) & 0x3FF for i in range(18)]
 
@@ -301,9 +386,10 @@ def span(lv, cells, front, slot):
     return left, right
 
 
-def draw_shape(view, shape: Shape, x, y, clip, flipped=False, out=None):
+def draw_shape(view, shape: Shape, x, y, clip, flipped=False, out=None, flip=None, fv=0):
     """DrawShapeClipped and DrawShapeClippedFlipped into a 176 by 120 view, clipped to columns clip;
-    out, when given, collects (x, y, index) of every pixel drawn"""
+    out, when given, collects (x, y, index) of every pixel drawn; flip, when given, takes fv at every
+    pixel drawn (the dither's line parity flipped there: a sprite dithered from its own top line)"""
     x &= -2
     x0, x1 = clip[0] * 8, clip[1] * 8
     y0, y1 = (clip[2], clip[3]) if len(clip) == 4 else (0, 120)
@@ -318,6 +404,8 @@ def draw_shape(view, shape: Shape, x, y, clip, flipped=False, out=None):
             xx = x + c
             if x0 <= xx < x1:
                 view[yy * 176 + xx] = v
+                if flip is not None:
+                    flip[yy * 176 + xx] = fv
                 if out is not None:
                     out.append((xx, yy, v))
 
@@ -363,7 +451,8 @@ def face_draws(lv, dec: Decor, kind, slot, face, parity):
     return out
 
 
-def model_slots(lv, dec: Decor, cell: int, d: int, view: list[int], record=None, doors: Doors | None = None):
+def model_slots(lv, dec: Decor, cell: int, d: int, view: list[int], record=None, doors: Doors | None = None,
+                items: Items | None = None, flip=None):
     """DrawViewSlots over a view the walls are drawn in (nbake.model_view): the decorations and, with
     doors, the doors' leaves, in place. record(slot, clip, draws), when given, is told each slot drawn"""
     t = tables()
@@ -377,19 +466,23 @@ def model_slots(lv, dec: Decor, cell: int, d: int, view: list[int], record=None,
             continue
         draws = decorations(lv, dec, cells, sides, parity, slot)
         for sh, x, y, fl in draws:
-            draw_shape(view, sh, x, y, clip, fl)
+            draw_shape(view, sh, x, y, clip, fl, flip=flip, fv=0)
+        if items and cells[slot] in items.cells:
+            for sh, x, y, c, _ in item_draws(lv, items, cells, d, slot, clip,
+                                             lambda s: span(lv, cells, sides["front"], s)):
+                draw_shape(view, sh, x & -2, y, c, flip=flip, fv=y & 1)   # dithered from its own top
         heading = lv.side(cells[slot], sides["front"])
         if doors and slot < 15 and lv.flags[heading] & 8:
             for sh, x, y, fl, dclip in door_draws(lv, doors, dec, heading, slot, clip):
-                draw_shape(view, sh, x, y, dclip, fl)
+                draw_shape(view, sh, x, y, dclip, fl, flip=flip, fv=0)
         if record:
             record(slot, clip, draws)
     return view
 
 
-def full_view(lv, dec, cell, d, doors=None):
+def full_view(lv, dec, cell, d, doors=None, items=None):
     v = nb.model_view(lv, nb.model_map(lv, cell, d))
-    return model_slots(lv, dec, cell, d, v, doors=doors)
+    return model_slots(lv, dec, cell, d, v, doors=doors, items=items)
 
 
 if __name__ == "__main__":

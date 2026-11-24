@@ -41,10 +41,11 @@ def main(argv) -> int:
         import nslots
         dec = nslots.Decor(lv)
         doors = nslots.Doors(lv)
+        items = nslots.Items(lv, (nb.REPO / "eob" / "EOBDATA.SAV").read_bytes())
 
     def view(cell, d):
         v = nb.model_view(lv, nb.model_map(lv, cell, d))
-        return nslots.model_slots(lv, dec, cell, d, v, doors=doors) if dec else v
+        return nslots.model_slots(lv, dec, cell, d, v, doors=doors, items=items) if dec else v
 
     if a.all:
         tiles, maps = {}, {}

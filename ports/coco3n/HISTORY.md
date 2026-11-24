@@ -159,3 +159,26 @@ business, later.
 The program outgrew the 4 KB it had at $1000 and moved to $E000, the 7.5 KB where Disk BASIC kept its copy of
 the ROM. The MAME check now also opens and closes a door on each of four levels: 135 screens, all the baker's,
 the compass at every facing the walk turns to.
+
+## N2e: items on the floor (2026-11-24)
+
+Items are the first thing in the view that moves at run time: the party will pick them up and drop them. So they
+are not baked into the view; the program draws them. A cell's items are a ring the game rebuilds in item order,
+and `DrawSlotItems` walks it from the oldest; where each lands comes from tables by the party's facing, the view
+slot and the item's quarter of the cell (or a wall niche), its size from the slot's row, then half its width
+off, its height off and a jitter by its number. In front of a door the item is clipped to another slot's span
+and lifted four lines. The model reads the items from the save the host's playtests start from, and with them
+the start shot differs from the host's by the mouse pointer only, and the shot at the door with the skeleton not
+at all.
+
+On the CoCo each picture a level's items use is a masked sprite at its four sizes, and the item step emits
+sprite commands into the same ordered list as the decorations and doors. To keep memory, an item's sprite is
+dithered from its own top line rather than the screen's, one copy instead of two; the reference rendering does
+the same, so the proofs still compare exactly: every view of every level against the model, a planted fault
+(items a line low) caught, and in MAME 135 screens, 42 with items in view, all the baker's.
+
+Memory was tightening, so the boot changed: `START.IMG` holds only the two screens, and the program reads level 1
+from `LEVELS.PAK` like any other. That frees the six physical blocks boot1 runs in and six more, 44 in all for a
+level's blocks and sprites; the largest level uses 31.
+
+![The start, with the rocks on the floor](docs/img/n2-items-mame.png)

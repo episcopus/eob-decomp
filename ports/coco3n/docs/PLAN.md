@@ -185,14 +185,25 @@ clip and, on levels 4 to 6, its column range), the program narrows the columns t
 them with a clipped masked blit (`spr`), in the same ordered list as the overlays so that `DrawViewSlots`'
 order is kept. This is the blitter monsters and items need (N3).
 
-| Per level, after N2c | pages of 8 KB (of 32 below the tables) |
+**Items (N2e)** are dynamic, so they are not baked per view: the program walks the cell's list (the baker's
+from a new game's `ITEM.DAT` until the rules move items, N5), looks up the item's place and size for the facing,
+slot and its place in the cell in a table the baker transcribes from `DrawSlotItems`, and emits a sprite
+command. Each picture the level's items use is stored once at its four sizes, dithered from its own top line
+(an item's line parity changes with its jitter; the reference rendering does the same), so one copy, not two.
+
+Memory. `START.IMG` now holds only the two screens and the program reads level 1 itself, so a level's
+blocks, overlays and sprites may use 44 physical blocks: $00 to $1F, $2A to $2F and $39 to $3E (where boot1
+ran).
+
+| Per level, after N2e | pages of 8 KB |
 |---|---|
 | walls' blocks | 10 to 12 |
 | decorations' overlay blocks | 6 to 13 |
-| door sprites | 1 to 2 |
-| the pack on the card | 200 to 272 KB |
+| door and item sprites | 2 to 4 |
+| of the 44 free | 19 to 31 |
+| the pack on the card | 216 to 312 KB |
 
-The redraw averages 93 ms in MAME (74 to 156), a level change 1.41 s. The program, 5 KB with the IDE driver and the
+The redraw averages 101 ms in MAME (80 to 183), a level change 1.58 s. The program, 5 KB with the IDE driver and the
 compass's 1.9 KB, now runs at $E000 to $FDFF, where Disk BASIC's copy of the ROM was (7.5 KB).
 
 Not done in N1, in order of the plan: decorations, doors' leaves, items, monsters, the compass, the pointer; the other
@@ -215,7 +226,7 @@ The project's rule holds here: evidence or it did not happen, and tools write th
 | Step | What | Done when |
 |---|---|---|
 | N1 | the 3D view's walls, natively; walking level 1; the two palettes and the split (section 4.1) | done |
-| N2 | the whole view: decorations, doors and their animation, items on the floor, the compass; all twelve levels baked (five wall sets); the level pack read from the card on a level change; stairs | every view of every level equals the model; the model equals the host's shots (decorations, doors, items included). Done so far: N2a, the walls of all twelve levels (4,096 views each against the model), `LEVELS.PAK` and the engine's loader, N and P for the stairs until the scripts (N6); N2b, the wall decorations as overlay blocks (section 4.2), every view of every level against the model, the model against the host's shots; N2c, the doors as sprites in all their states, the same proofs and the door states in MAME on levels 1, 4, 8 and 10. N2d, the compass (DrawCompass's icons baked per facing, drawn when a screen shows another) and SPACE to open or close the door ahead through its five states; the program moved to $E000 (7.5 KB). Left: items on the floor |
+| N2 | the whole view: decorations, doors and their animation, items on the floor, the compass; all twelve levels baked (five wall sets); the level pack read from the card on a level change; stairs | every view of every level equals the model; the model equals the host's shots (decorations, doors, items included). Done so far: N2a, the walls of all twelve levels (4,096 views each against the model), `LEVELS.PAK` and the engine's loader, N and P for the stairs until the scripts (N6); N2b, the wall decorations as overlay blocks (section 4.2), every view of every level against the model, the model against the host's shots; N2c, the doors as sprites in all their states, the same proofs and the door states in MAME on levels 1, 4, 8 and 10. N2d, the compass (DrawCompass's icons baked per facing, drawn when a screen shows another) and SPACE to open or close the door ahead through its five states; the program moved to $E000 (7.5 KB). N2e, the items on the floor (DrawSlotItems: the cell rings in item order, the places, sizes, jitter and the door clip) as sprites, from a new game's ITEM.DAT, the model equal to the host's shots with the save's items. N2 is done but for the stairs (N6) |
 | N3 | monsters in the view: pictures pre-scaled and pre-mirrored, masked blits; their records and movement | views with monsters against the host's |
 | N4 | the interface: portraits, panels, text and fonts, the pointer (save-under on two screens), the mouse and joystick, the inventory and character screens | the playtests' menus and screens on the CoCo against the host's |
 | N5 | the rules: characters, items, combat, spells, monsters' turns, in native C, with the host build beside the decomp's port | level D passes on the goldens and playtests |

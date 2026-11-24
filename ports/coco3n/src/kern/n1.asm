@@ -103,6 +103,17 @@ cdir            EQU     $F8             2: the facing the compass shows on scree
 dcell           EQU     $FA             word: door: the cell ahead
 dtgt            EQU     $FC             door: the type it steps to
 prev2           EQU     $FD             SPACE last frame
+* the slot pass's items (extended addressing, in the free RAM at $1000)
+it_tile         EQU     $1000           the slot's front wall type
+it_flags        EQU     $1001           its flags ($80 for the party's own slot)
+it_count        EQU     $1002           the items left in the cell
+it_tmp          EQU     $1004           word
+it_c0           EQU     $1006           the item's clip: columns c0 to c1 - 1
+it_c1           EQU     $1007
+it_x            EQU     $1008           word
+it_y            EQU     $100A           word
+it_ptr          EQU     $100C           word: the item's entry
+it_pos          EQU     $100E           word: its I_POS entry
 * the harness's words (lua/n1.lua): written for it, read by nothing here
 H_STARTED       EQU     $F0             a draw starts: the count
 H_DRAWN         EQU     $F1             a draw is on screen: the count
@@ -125,6 +136,8 @@ start   orcc    #$50
         sta     $FFA2
         lda     #$FF
         sta     <curpg
+        lda     #1                      level 1 from LEVELS.PAK (START.IMG has only the screens)
+        lbsr    loadlvl
         lda     #$80                    graphics, one line a row
         sta     $FF98
         lda     #$3E                    200 lines, 160 bytes a line, 16 colours
@@ -825,7 +838,12 @@ slots   lda     #PHYS_LISTS             the overlay lists in slots 3 to 6, where
         stb     <sface
         clr     <sdone
         clr     <ofi
-@f      lda     <sface                  the list: slot * NFACE + ofi
+@f      lda     <ofi
+        cmpa    #2
+        bne     @fd
+        lbsr    items                   before the door: the cell's items; carry: the slot is not seen
+        lbcs    @ns
+@fd     lda     <sface                  the list: slot * NFACE + ofi
         adda    <ofi
         ldx     #L_FACES
         ldb     a,x                     the direct page byte that holds its side, 0: none
@@ -1378,5 +1396,176 @@ spr     pshs    y
         dec     <srows
         bne     @row
 @none   puls    y,pc
+
+* items: DrawSlotItems (ovl4:0AD0) for the slot oslot, before its door: the cell's items (I_CELLS) as
+* sprite commands into OLIST, each at the place, size and clip the baker's tables give for the facing,
+* slot and its place in the cell, less half its width and its height, plus its jitter; not when the
+* slot's front wall has a picture without flag bit 7 (the party's own slot: always). Carry set: the
+* slot's span is empty, nothing of it is drawn.
+items   ldb     <oslot
+        lslb
+        ldu     #vcell
+        ldd     b,u                     the cell: (its maze address - L_MAZE) / 4
+        subd    #L_MAZE
+        lsra
+        rorb
+        lsra
+        rorb
+        lslb
+        rola
+        addd    #I_CELLS
+        tfr     d,x
+        ldx     ,x
+        lbeq    @back
+        stx     it_ptr
+        ldb     <oslot
+        lslb
+        ldu     #vcell
+        ldx     b,u
+        ldb     <front
+        ldb     b,x
+        stb     it_tile
+        lda     <oslot
+        cmpa    #16
+        bne     @fl
+        lda     #$80
+        bra     @g
+@fl     ldx     #L_FLAGS
+        abx
+        lda     ,x
+@g      sta     it_flags
+        ldx     #L_VMPSET
+        ldb     it_tile
+        abx
+        tst     ,x
+        beq     @ok
+        tst     it_flags
+        lbpl    @back
+@ok     tst     <sdone
+        bne     @sp
+        ldb     <oslot
+        lbsr    span
+        inc     <sdone
+@sp     lda     <sright
+        cmpa    <sleft
+        bge     @vis
+        orcc    #1                      nothing of the slot is seen
+        rts
+@vis
+        ldx     it_ptr
+        ldb     ,x+
+        stb     it_count
+@it     stx     it_ptr
+        lda     ,x                      its place: 0 to 3, or 8 a niche (4 in I_POS)
+        cmpa    #8
+        bne     @n
+        lda     #4
+        bra     @c
+@n      cmpa    #4
+        lbhs    @inx
+@c      pshs    a
+        lda     <dir                    I_POS + ((dir * 18 + slot) * 5 + place) * 5
+        ldb     #18
+        mul
+        addb    <oslot
+        lda     #5
+        mul
+        addb    ,s+
+        adca    #0
+        std     it_tmp
+        lslb
+        rola
+        lslb
+        rola
+        addd    it_tmp
+        addd    #I_POS
+        tfr     d,u
+        stu     it_pos
+        lda     ,u                      the size, -1 none
+        lbmi    @inx
+        ldb     <sleft                  the clip: the slot's span
+        stb     it_c0
+        ldb     <sright
+        stb     it_c1
+        clr     it_y
+        ldb     3,u
+        stb     it_y+1
+        tst     4,u                     before a door: gItemClipSlot's span, 4 lines up
+        beq     @pic
+        lda     it_flags
+        bita    #8
+        beq     @pic
+        ldd     it_y
+        subd    #4
+        std     it_y
+        ldx     #I_CLIP
+        ldb     <oslot
+        lda     b,x
+        bmi     @pic
+        ldb     <sleft
+        pshs    b
+        ldb     <sright
+        pshs    b
+        tfr     a,b
+        lbsr    span
+        lda     <sleft
+        sta     it_c0
+        lda     <sright
+        sta     it_c1
+        puls    b
+        stb     <sright
+        puls    b
+        stb     <sleft
+        ldu     it_pos
+@pic    ldx     it_ptr                  the picture's sprite at that size: page, address, width, height
+        ldx     3,x
+        lda     ,u
+        ldb     #5
+        mul
+        abx
+        ldd     1,u                     x: the place less half the width (its width in bytes), plus the jitter
+        subb    3,x
+        sbca    #0
+        std     it_x
+        ldu     it_ptr
+        ldb     1,u
+        sex
+        addd    it_x
+        std     it_x
+        ldd     it_y                    y: less the height, plus the jitter
+        subb    4,x
+        sbca    #0
+        std     it_y
+        ldb     2,u
+        sex
+        addd    it_y
+        std     it_y
+        ldu     <optr
+        cmpu    #OLIST_END-15
+        bhs     @inx
+        ldd     #1                      a sprite command
+        std     ,u++
+        lda     ,x
+        sta     ,u+
+        ldd     1,x
+        std     ,u++
+        ldd     it_x
+        andb    #$FE                    DrawShapeClipped: x even
+        std     ,u++
+        ldd     it_y
+        std     ,u++
+        lda     it_c0
+        sta     ,u+
+        lda     it_c1
+        sta     ,u+
+        ldd     #120
+        std     ,u++
+        stu     <optr
+@inx    ldx     it_ptr
+        leax    5,x
+        dec     it_count
+        lbne    @it
+@back   andcc   #$FE
+        rts
 
         ENDSECTION
