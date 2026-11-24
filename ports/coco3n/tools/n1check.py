@@ -19,7 +19,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import nbake as nb  # noqa: E402
-import palset  # noqa: E402
+import npal  # noqa: E402
 from gime import GAMUT  # noqa: E402
 from PIL import Image  # noqa: E402
 
@@ -43,10 +43,10 @@ def main(argv) -> int:
     shots = Path(argv[1])
     lv = nb.Level(1)
     play = nb.playfield_page()
-    pal, view, pset = nb.choose_palette(lv, play)
+    top, bottom, view = nb.choose_bands(lv, play)
     nat = nb.Native(view)
     bg, pieces = nb.bake_tables(lv, nat)
-    screen = palset.convert(pset, play)
+    screen = npal.convert_play(play, lv.cols, top, bottom, view)
     bad = moves = 0
     rows = [ln.split() for ln in (shots / "shots.txt").read_text().splitlines() if ln.strip()]
     if not rows:
@@ -71,7 +71,7 @@ def main(argv) -> int:
         for y in range(200):
             for x in range(320):
                 b = g[y * 160 + x // 2]
-                want = GAMUT[pal[(b >> 4) if x % 2 == 0 else (b & 15)]]
+                want = GAMUT[npal.band(y, top, bottom)[(b >> 4) if x % 2 == 0 else (b & 15)]]
                 if px[2 * x, TOP + y] != want:
                     diff += 1
         bad += diff != 0

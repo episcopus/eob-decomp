@@ -61,9 +61,9 @@ rule, table and picture, and its host build is the oracle every native piece is 
 A host tool (`tools/nbake.py`, Python) reads the game's own files in `eob/` and the decomp's tables, and writes what the
 CoCo shows in the form the CoCo shows it. Nothing is unpacked, converted, scaled, mirrored or dithered on the 6809.
 
-- Pictures are GIME nibbles (4 bits a pixel, two pixels a byte), already in the level's 16 colours, already dithered
-  where the host chose dithering (the 3D view, the marble; nearest colours for the panels: decisions of 2026-11-15 and
-  2026-11-17, `../coco3/docs/PALETTE-STUDY.md`), with the colour choice of `../coco3/tools/palset.py`.
+- Pictures are GIME nibbles (4 bits a pixel, two pixels a byte), already in the colours of the band of lines they
+  are shown in (section 4.1: the level's own palette above the split, the interface's below), already dithered where
+  dithering is chosen (the 3D view and the marble texture; never the panels), by `tools/npal.py`.
 - The 3D view is stored as the C64 stores it, already composed for each place it can appear (section 4).
 - Everything else the PC computes from data alone becomes a table: monster pictures at each of their three distances
   and each facing, door leaves at each step of their animation, decorations at each of their ten faces, item pictures
@@ -113,6 +113,44 @@ on the 18 view cells, store each chosen placement's runs, then copy 330 blocks t
 the window by one MMU store, eight rows of four bytes), and show it at the next vertical sync. The copy is about 255
 cycles a block; nothing else is per pixel.
 
+### 4.1 Colours: a palette per level, and a second palette below the view
+
+the host's decision of 2026-11-24 (section 8, D4): the GIME's 64 colours used as far as they go, a palette chosen for each
+level rather than one for the game, the registers rewritten in the middle of the frame so that the interface below the
+view has colours of its own and takes none from the view, and the interface panels in solid colours, never dithered.
+`tools/npal.py` chooses and applies the colours; `src/kern/n1.asm` (`irq`, `firq`) switches them.
+
+| Slots | Above the split (lines 0 to 119) | Below the split (lines 120 to 199) |
+|---|---|---|
+| 0 to 4, shared | the same five in both bands and on every level: the panels' three (black, the frames' blue, the lavender) and the two that best render the marble, dithered (navy, grey) | the same |
+| 5 to 15 | the level's eleven, chosen for its views (dithered; walls, floor and ceiling now, its decorations, doors, monsters and items as N2 and N3 add them to the samples) | the interface's eleven, one set for the whole game (the interface's colours are the same in every level's `.PAL`): the compass's golds, the buttons' and frames' blues, the text's whites |
+
+- **Panels are solid.** Every interface pixel is the nearest of the colours its place may use: the five shared above
+  the split, the band's sixteen below. Frames, buttons, the compass, the text box, `CAMP` are never dithered.
+- **The marble is the one exception, and it is a texture, not a panel.** Its slate blue-greys (VGA 24 to 117) have no
+  near colour in the GIME's 64: nearest colours turn it into black with grey streaks (`npal.py show`, variant without
+  `MARBLE`). It is dithered from the shared slots only, so it is one texture across the split with no seam. A one-line
+  change (`MARBLE = ()`) makes it solid if the host prefers.
+- **The split.** The vertical border's IRQ sets the level's eleven and starts the GIME's timer counting lines; the
+  timer's FIRQ writes the interface's eleven (about 90 cycles, under a line) and stops it. The guard lines 120 to 123
+  use only the shared slots (the baker checks it), so a line drawn while the registers change shows the same colours
+  whichever value a register has: the write needs to land within four lines, not within a horizontal blank. Measured in
+  MAME: counts of 179 to 182 lines all give screens identical to the baker's, 176 to 178 and 183 do not; the program
+  uses 180, one line from the early edge and two from the late one, to absorb the GIME revisions' reported one-line
+  timer difference (to be confirmed in XRoar and on the host's CoCo, N9). The timer's low byte must be written before its
+  high byte: writing the high byte restarts the count with both (MAME, found when every other frame lost its split).
+- **What the split buys, measured** (`npal.py study 1`, mean CIE76 of each 2x2 neighbourhood seen from afar against
+  the VGA): the view 11.20 with one palette for the whole screen (N1's) and 11.20 with the level's eleven plus the
+  shared five: the view did not need the interface's colours, and loses nothing. The interface gains: beside the view
+  8.58 to 8.05, below it 9.12 to 8.63, with its panels solid (the marble dithered from its two shared colours). With
+  the marble solid as well, below the view reads 11.39: the price of `MARBLE = ()`.
+- **Later, as the screen fills.** The level's eleven are chosen again with its decorations, doors (N2) and monsters
+  (N3) in the samples. Portraits, hands and items in the right-hand panel are drawn from the band they are in: above
+  the split from the level's sixteen (baked per level on the card, read with the level: about 3 KB for six portraits),
+  below it from the interface's. The pointer and anything that moves across the split uses the shared slots only, or
+  is baked for each band (N4). More bands inside the view were measured by the palette study at about 1 %
+  (`../coco3/docs/PALETTE-STUDY.md`): the gamut, not the registers, is the limit there, so none is planned.
+
 Not done in N1, in order of the plan: decorations, doors' leaves, items, monsters, the compass, the pointer; the other
 eleven levels; only changed blocks redrawn; the copy by stack moves (about half the cycles).
 
@@ -132,7 +170,7 @@ The project's rule holds here: evidence or it did not happen, and tools write th
 
 | Step | What | Done when |
 |---|---|---|
-| N1 | the 3D view's walls, natively; walking level 1 | done (this step) |
+| N1 | the 3D view's walls, natively; walking level 1; the two palettes and the split (section 4.1) | done |
 | N2 | the whole view: decorations, doors and their animation, items on the floor, the compass; all twelve levels baked (five wall sets); the level pack read from the card on a level change; stairs | every view of every level equals the model; the model equals the host's shots (decorations, doors, items included) |
 | N3 | monsters in the view: pictures pre-scaled and pre-mirrored, masked blits; their records and movement | views with monsters against the host's |
 | N4 | the interface: portraits, panels, text and fonts, the pointer (save-under on two screens), the mouse and joystick, the inventory and character screens | the playtests' menus and screens on the CoCo against the host's |
@@ -154,15 +192,16 @@ Left behind: `tc2c --profile coco`, the arena and its accessors, the code banks'
 PC's drivers and the converter. `ports/coco3` stays as it is: it is the proof that the decompiled game runs on the
 CoCo unchanged, and the reference for anything the native port gets wrong.
 
-## 8. Decisions for the host
+## 8. Decisions (the host, 2026-11-24)
 
-- **D1, the rewrite.** Proposed: go native, as above. `ports/coco3` stays playable and frozen after C13.
-- **D2, the rules' language.** Proposed: C for CMOC with a host build, proven against the decomp's port; assembly for
-  what a profile says is hot. The alternative is all assembly, as the C64 port, with a 6809 core on the host to prove each
-  routine against the decomp's C: faster and smaller code, slower to write and to prove.
-- **D3, saves.** Proposed: a native save format, and a host tool that converts a PC save both ways.
-- **D4, the art.** Proposed: the VGA art through the GIME's 16 colours, as `ports/coco3` (the C64 redrew its art; not
-  planned here).
+- **D1, the rewrite.** Go native, as above. `ports/coco3` stays playable and frozen after C13.
+- **D2, the rules' language.** C for CMOC with a host build, proven against the decomp's port; assembly for what a
+  profile says is hot.
+- **D3, saves.** A native save format, and a host tool that converts a PC save both ways.
+- **D4, the art.** The VGA art through the GIME's colours, not redrawn, with three amendments: a palette chosen for
+  each level (its wall set and its monsters) rather than one for the game; a mid-screen palette split, so that the
+  interface from the compass down has colours of its own and takes none from the view; the interface panels in solid
+  colours, never dithered. Section 4.1 is how.
 
 ## 9. Risks
 
@@ -171,4 +210,5 @@ CoCo unchanged, and the reference for anything the native port gets wrong.
 - Memory: monsters at three distances and two facings, pre-scaled, are the largest unknown in a level's pack. N3
   measures it before anything depends on it; a mirror table at blit time (nibble swap) halves it if needed.
 - The pointer on a double-buffered screen needs its save-under on both screens.
-- The GIME timing differences (1986 and 1987 chips) matter only if a mid-frame palette split is used; none is planned.
+- The palette split depends on the GIME's timer: the four guard lines absorb a line either way (section 4.1), but
+  XRoar and the 1986 and 1987 chips on real hardware must each be checked (N9, earlier in XRoar).

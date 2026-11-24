@@ -42,6 +42,8 @@ sys.path.insert(0, str(REPO / "ports" / "coco3" / "tools"))
 import wwfmt  # noqa: E402
 import palset  # noqa: E402
 from gime import gime_rgb, vga_rgb  # noqa: E402
+sys.path.insert(0, str(HERE))
+import npal  # noqa: E402
 
 EOB = str(REPO / "eob")
 
@@ -410,6 +412,16 @@ def choose_palette(lv: Level, play: bytes):
     return pal, view, pset
 
 
+def choose_bands(lv: Level, play: bytes):
+    """the screen's two palettes (tools/npal.py): the level's above the split, chosen from views of the
+    level, and the interface's below it; and the view's dither tables"""
+    shared = npal.shared_colours(play, lv.cols)
+    bottom = npal.bottom_palette(play, lv.cols, shared)
+    pages = [compose(play, model_view(lv, model_map(lv, c, d))) for c in sample_cells(lv, 24) for d in (0, 1)]
+    top = npal.top_palette(pages, lv.cols, shared)
+    return top, bottom, npal.view_tables(lv.cols, top)
+
+
 def gime_png(gime: bytes, pal: list[int], path: Path, w=320, h=200):
     from PIL import Image
     im = Image.new("RGB", (w, h))
@@ -476,7 +488,7 @@ def runs(lst):
     return bytes(out + b"\0")
 
 
-def level_image(lv: Level, bg, pieces, start_cell: int, start_dir: int, pal: list[int]):
+def level_image(lv: Level, bg, pieces, start_cell: int, start_dir: int, top: list[int], bottom: list[int]):
     """the 16 KB the program maps at $2000 (tables) and the 24 KB of piece runs it maps at $8000 while it
     builds the map; and the assembler's symbols"""
     img, pimg = bytearray(LEVEL_SIZE), bytearray()
@@ -495,7 +507,8 @@ def level_image(lv: Level, bg, pieces, start_cell: int, start_dir: int, pal: lis
     put("L_FLAGS", bytes(lv.flags))
     put("L_VIEWOFF", bytes(v & 0xFF for v in VIEW_CELL_OFFSETS))
     put("L_DIROFF", struct.pack(">4h", *DIR_CELL_OFFSET))
-    put("L_PAL", bytes(pal))
+    put("L_PALTOP", bytes(top))           # the level's 16 above the split (tools/npal.py)
+    put("L_PALBOT", bytes(bottom))        # the interface's 16 below it
     put("L_BG0", b"".join(struct.pack(">H", blk_id(n)) for n in bg[0]))
     put("L_BG1", b"".join(struct.pack(">H", blk_id(n)) for n in bg[1]))
     # per parity, per op, per wall set 0..7, a word: the runs' address in the piece window (0: nothing)
@@ -522,6 +535,7 @@ def level_image(lv: Level, bg, pieces, start_cell: int, start_dir: int, pal: lis
     sym["PHYS_PIECES"] = PHYS_PIECES
     sym["PHYS_LEVEL"] = PHYS_LEVEL
     sym["PHYS_SCRA"], sym["PHYS_SCRB"] = PHYS_SCR
+    sym["NSHARED"] = npal.NSHARED
     if at > LEVEL_SIZE:
         raise SystemExit("nbake: the level's tables are %d bytes, more than %d" % (at, LEVEL_SIZE))
     if len(pimg) > PIECE_SIZE:
@@ -559,15 +573,17 @@ def cmd_level(a) -> int:
     out.mkdir(parents=True, exist_ok=True)
     lv = Level(a.n)
     play = playfield_page()
-    pal, view, pset = choose_palette(lv, play)
+    top, bottom, view = choose_bands(lv, play)
     nat = Native(view)
     bg, pieces = bake_tables(lv, nat)
     cell, d = 490, 0          # ResetMapScreen: a new game starts at cell 0x1EA facing north (whitepaper 5.3.4)
-    level, pimg, sym, nlists = level_image(lv, bg, pieces, cell, d, pal)
-    screen = palset.convert(pset, play)
+    level, pimg, sym, nlists = level_image(lv, bg, pieces, cell, d, top, bottom)
+    screen = npal.convert_play(play, lv.cols, top, bottom, view)
+    if npal.check_guard(screen):
+        raise SystemExit("nbake: the guard lines use colours other than the shared ones")
     (out / "START.IMG").write_bytes(start_image(nat.data, level, pimg, screen))
     (out / "level.bin").write_bytes(level)
-    (out / "pset.bin").write_bytes(pset)
+    (out / "screen.bin").write_bytes(screen)
     with open(out / "level.inc", "w") as f:
         f.write("* level %d's symbols, from tools/nbake.py (do not edit)\n" % lv.n)
         for k, v in sym.items():
@@ -575,7 +591,7 @@ def cmd_level(a) -> int:
     stats = {"level": lv.n, "wall_set": lv.vset, "vcn_blocks": lv.nblocks, "native_blocks": len(nat.data),
              "native_bytes": 32 * len(nat.data), "pages": (len(nat.data) + BLOCKS_PER_PAGE - 1) // BLOCKS_PER_PAGE,
              "piece_lists": nlists, "piece_bytes": len(pimg.rstrip(b"\0")), "level_bytes": sym["L_END"] - LEVEL_BASE,
-             "palette": [hex(v) for v in pal]}
+             "palette_top": [hex(v) for v in top], "palette_bottom": [hex(v) for v in bottom]}
     (out / "stats.json").write_text(json.dumps(stats, indent=1) + "\n")
     print(json.dumps(stats))
     if a.png:
@@ -584,13 +600,13 @@ def cmd_level(a) -> int:
         g = native_view_gime(nat, m)
         for y in range(120):
             shot[y * 160:y * 160 + 88] = g[y * 88:(y + 1) * 88]
-        gime_png(bytes(shot), pal, out / "start.png")
+        npal.gime_png(bytes(shot), top, bottom, out / "start.png")
     return 0
 
 
 def cmd_check(a) -> int:
     lv = Level(a.n)
-    pal, view, _ = choose_palette(lv, playfield_page())
+    _, _, view = choose_bands(lv, playfield_page())
     nat = Native(view)
     bg, pieces = bake_tables(lv, nat)
     bad = 0

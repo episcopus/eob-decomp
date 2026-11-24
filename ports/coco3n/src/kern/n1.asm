@@ -18,6 +18,10 @@
 *   $6000-$7FFF  the window a native block is read through (one physical block of 256 blocks)
 *   $8000-$DFFF  the piece runs while the map is built, then the hidden screen's first 24 KB
 *   $E000-$FFFF  as boot1 left it ($3F, the vectors)
+* Colours (tools/npal.py): two palettes a frame. The vertical border's interrupt (irq) sets the
+* level's eleven own registers above the split and starts the GIME's timer, counting lines; its
+* interrupt (firq) sets the interface's eleven below the split, during lines 120 to 123, which use only
+* the five registers both palettes share. irq also shows a screen draw asked for, and counts frames.
 * Keys: UP forward, DOWN back, LEFT and RIGHT step sideways, F1 and F2 turn (as the PC's arrows and
 * the port's turn keys).
 * Assemble: lwasm --6809 --format=decb -Ibuild/n1 -o GAME.BIN src/kern/n1.asm
@@ -48,6 +52,7 @@ hold            EQU     $90
 level           EQU     $91
 k1              EQU     $92
 k2              EQU     $93
+flipto          EQU     $94             word: the screen draw asks irq to show (its $FF9D value), 0 none
 vcell           EQU     $A0             18 words: the maze address of each view cell (to $C3)
 * the harness's words (lua/n1.lua): written for it, read by nothing here
 H_STARTED       EQU     $F0             a draw starts: the count
@@ -79,12 +84,30 @@ start   orcc    #$50
         clr     $FF9A                   border black
         clr     $FF9C
         clr     $FF9F
-        ldx     #L_PAL                  the level's 16 colours
+        ldx     #L_PALTOP               the level's 16 colours
         ldu     #$FFB0
 @p      lda     ,x+
         sta     ,u+
         cmpu    #$FFC0
         bne     @p
+        lda     #$7E                    JMP: the vectors in the constant page ($FEF4 FIRQ, $FEF7 IRQ)
+        sta     $FEF4
+        sta     $FEF7
+        ldx     #firq
+        stx     $FEF5
+        ldx     #irq
+        stx     $FEF8
+        clr     $FF94                   the timer stopped
+        clr     $FF95
+        lda     #$7C                    GIME mode, MMU on, constant page, the GIME's IRQ and FIRQ on
+        sta     $FF90
+        lda     #$08                    IRQ: the vertical border
+        sta     $FF92
+        lda     #$20                    FIRQ: the timer (counting lines: $FF91 bit 5 is 0)
+        sta     $FF93
+        lda     $FF92                   nothing pending
+        lda     $FF93
+        andcc   #$AF                    IRQ and FIRQ on
         ldd     #PHYS_SCRA*$400         screen A on view
         std     $FF9D
         clr     <shown
@@ -177,15 +200,64 @@ step    andb    #3
         std     <cell
 @no     rts
 
-* vsync: wait for the next vertical sync (the PIA's field sync flag; interrupts stay off)
-vsync   lda     $FF02
-@w      lda     $FF03
-        bpl     @w
-        lda     $FF02
+* vsync: wait for the next vertical border (irq counts them)
+vsync   ldd     <H_FRAMES
+@w      cmpd    <H_FRAMES
+        beq     @w
+        rts
+
+* irq: the vertical border. The level's registers back above the split, the screen asked for shown,
+* the timer started for the split, a frame counted. SPLIT_LINES puts firq's writes in line 121 (the
+* guard lines are 120 to 123): measured in MAME (lua/n1.lua's taps, docs/PLAN.md section 4.1), a count
+* of 183 wrote line 124, 186 lines after the border.
+SPLIT_LINES     EQU     180
+irq     lda     $FF92                   acknowledge
+        ldx     #L_PALTOP+NSHARED
+        ldu     #$FFB0+NSHARED
+        ldd     ,x++
+        std     ,u++
+        ldd     ,x++
+        std     ,u++
+        ldd     ,x++
+        std     ,u++
+        ldd     ,x++
+        std     ,u++
+        ldd     ,x++
+        std     ,u++
+        lda     ,x
+        sta     ,u
+        ldd     <flipto
+        beq     @nf
+        std     $FF9D
+        clr     <flipto
+        clr     <flipto+1
+@nf     ldd     #SPLIT_LINES
+        stb     $FF95                   LSB first: writing the MSB starts the count with both
+        sta     $FF94
         ldd     <H_FRAMES
         addd    #1
         std     <H_FRAMES
-        rts
+        rti
+
+* firq: the timer, at the split. The interface's registers; the timer stopped until the next border.
+firq    pshs    d,x,u
+        lda     $FF93                   acknowledge
+        ldu     #L_PALBOT+NSHARED
+        pulu    d,x
+        std     $FFB0+NSHARED
+        stx     $FFB2+NSHARED
+        pulu    d,x
+        std     $FFB4+NSHARED
+        stx     $FFB6+NSHARED
+        pulu    d
+        std     $FFB8+NSHARED
+        lda     ,u
+        sta     $FFBA+NSHARED           the eleventh, $FFBF
+        clra                            the timer stopped: a count of 0, LSB first
+        sta     $FF95
+        sta     $FF94
+        puls    d,x,u
+        rti
 
 * scan: the keys this program uses, from the matrix, to `keys`
 scan    clrb
@@ -232,15 +304,16 @@ draw    inc     <H_STARTED
         sta     <H_DIR
         lbsr    build
         lbsr    blit
-        lbsr    vsync
-        lda     <shown                  show the screen just drawn
+        lda     <shown                  show the screen just drawn, at the next vertical border
         eora    #1
         sta     <shown
         beq     @a
         ldd     #PHYS_SCRB*$400
         bra     @s
 @a      ldd     #PHYS_SCRA*$400
-@s      std     $FF9D
+@s      std     <flipto
+@w      ldd     <flipto                 irq clears it once shown
+        bne     @w
         inc     <H_DRAWN
         rts
 

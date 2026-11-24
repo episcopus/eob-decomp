@@ -50,3 +50,30 @@ where the translated port takes 7.4 to 7.8 seconds. About a hundred times faster
 Open after N1: the 16 colours were chosen from views and the empty play screen, without portraits, and the bricks'
 dither is coarse; they will be chosen again when the screen is complete (N4). Next is N2: the rest of the view and all
 twelve levels.
+
+## The colours: a palette per level, and a second one below the view (2026-11-24)
+
+the host accepted the plan's four proposals and changed the fourth: use the GIME's colours as far as they go, a palette
+for each level instead of one for the game, a palette swap in the middle of the screen so that the interface from the
+compass down has colours of its own, and panels in solid colours, never dithered.
+
+The screen now has two palettes a frame. Five registers are shared by both and by every level: the panels' black,
+blue and lavender, and a navy and a grey for the marble. Above the split, the other eleven are the level's own, chosen
+from its views; below, they are the interface's, one set for the game (its colours are the same in every level's
+palette file). Every panel pixel is its nearest colour: frames, buttons, compass and text box are solid. The slate
+marble is the one thing still dithered, from the shared registers only, because no GIME colour is near it: solid, it
+turns into black with grey streaks. It is a one-line switch if the host wants it solid.
+
+The swap: the vertical border's interrupt puts the level's eleven back and starts the GIME's timer, which counts lines;
+the timer's interrupt writes the interface's eleven. The four lines under the view use only the shared registers, so
+the write can land anywhere in those four lines and nothing on screen changes while it happens. Finding the count
+took two surprises in MAME: the tap that was to log the raster line found that every other frame had no split at all
+(writing the timer's high byte restarts it with the low byte, which the last interrupt had cleared: the low byte goes
+first now), and the first count landed three lines late. Swept from 176 to 183, the counts 179 to 182 all give the
+baker's screen exactly; the program uses 180.
+
+The proof is as before: all 4,096 views of level 1 through the new palette equal the model, and in MAME the 67 screens
+of the walk and the 40 places equal the baker's, pixel for pixel, each line through the palette of its band. The
+redraw is unchanged at 81 ms on average.
+
+![The split screen in MAME](docs/img/n1-split-mame.png)

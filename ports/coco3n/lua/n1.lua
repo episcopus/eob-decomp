@@ -22,6 +22,30 @@ local tap1 = sp:install_write_tap(0xF0, 0xF0, "n1start", function(o, d, mk) tsta
 local tap2 = sp:install_write_tap(0xF1, 0xF1, "n1drawn", function(o, d, mk)
   if tstart then times[#times + 1] = m.time:as_double() - tstart end
 end)
+-- the palette split (src/kern/n1.asm irq and firq): the raster line and position of irq's first write
+-- ($FFB5) and firq's last ($FFBF), the first frames after the program starts, to n1-split.txt
+local scr = m.screens[":screen"]
+local splits, splitlog = 0, nil
+local function splittap(name)
+  return function(o, d, mk)
+    if splitlog and splits < 400 then
+      splits = splits + 1
+      local ok, err = pcall(function()
+        local v = scr.vpos; local h = scr.hpos
+        if type(v) == "function" then v = v(scr); h = h(scr) end
+        if v == nil then
+          local tu = scr:time_until_pos(0, 0)
+          if type(tu) ~= "number" then tu = tu:as_double() end
+          v = string.format("t%.3f", 1000 * tu); h = -1
+        end
+        splitlog:write(string.format("%s frame %d line %s x %s\n", name, scr:frame_number(), tostring(v), tostring(h)))
+      end)
+      if not ok then splitlog:write("tap error: " .. tostring(err) .. "\n") end
+    end
+  end
+end
+local tap3 = sp:install_write_tap(0xFFB5, 0xFFB5, "n1top", splittap("irq top"))
+local tap4 = sp:install_write_tap(0xFFBF, 0xFFBF, "n1bot", splittap("firq bottom"))
 local function state()
   return (sp:read_u8(0xF2) << 8) | sp:read_u8(0xF3), sp:read_u8(0xF4)
 end
@@ -34,6 +58,8 @@ while not (sp:read_u8(0xFE) == 0x4E and sp:read_u8(0xFF) == 0x31) do
 end
 print(string.format("n1: the first view shown %.2f s after the LOADM", m.time:as_double() - t0))
 times = {}                                    -- Disk BASIC writes $F0 and $F1 too: only the program's draws count
+splitlog = assert(io.open(out .. "/n1-split.txt", "w"))
+print(string.format("n1: the screen is %d by %d", scr.width, scr.height))
 emu.wait(0.2)
 local n = 0
 local c, d = state()
@@ -76,6 +102,7 @@ for c0, d0 in string.gmatch(os.getenv("N1_POKES") or "", "(%d+):(%d+)") do
   log:write(string.format("%s %d %d\n", name, c, d))
 end
 log:close()
+if splitlog then splitlog:close() end
 local sum, lo, hi = 0, 1e9, 0
 for _, t in ipairs(times) do sum = sum + t; lo = math.min(lo, t); hi = math.max(hi, t) end
 print(string.format("n1: %d redraws, from the key's draw start to the flip: mean %.1f ms, min %.1f, max %.1f",
