@@ -106,7 +106,7 @@ class Tables:
         self.mon_order = list(dg()[0x7001:0x7001 + 20])    # gMonsterDrawOrder
         self.mon_shrink = sbytes(0x6FBE, 4)                # gMonsterShrinkSteps (3; row 3 reads the next byte)
         self.mon_yadj = sbytes(0x7015, 3)                  # gMonsterYAdjust
-        self.mon_types = [dg()[0x1A3B + 27 * t:0x1A3B + 27 * (t + 1)] for t in range(16)]   # gMonsterTypes
+        self.mon_types = [dg()[0x1A3B + 27 * t:0x1A3B + 27 * (t + 1)] for t in range(24)]   # gMonsterTypes (to ds:1CD3)
 
 
 T = None
@@ -432,6 +432,29 @@ class Monsters:
                 sh = sh.shrink()
             self._sizes[key] = sh
         return self._sizes[key]
+
+    @staticmethod
+    def from_inf(lv) -> list[bytes]:
+        """a new level's records: LoadLevel's 30 of 14 bytes after the timers (index, kind, cell, place,
+        facing, type, alternate shapes, mode, timer, two drops) through InitMonster (08E6:131D): a record
+        with cell 0 stays empty; struct Monster's fields the view reads, the rest 0"""
+        inf = lv.inf
+        p = 2 + 12 + 0x18 + 4 + 5 + 13 + 13
+        while inf[p] != 0xFF:
+            p += 2
+        p += 1
+        recs = [bytes(28)] * 30
+        for _ in range(30):
+            idx, _kind, cell, pos, orient, typ, alt, mode = struct.unpack_from("<BBhBBBBB", inf, p)
+            p += 14
+            if cell == 0:
+                continue
+            r = bytearray(28)
+            r[0] = typ
+            struct.pack_into("<h", r, 2, cell)
+            r[4], r[5], r[7], r[8] = pos, orient, alt, mode
+            recs[idx] = bytes(r)
+        return recs
 
     def count(self, cell: int) -> int:
         return sum(1 for r in self.recs if struct.unpack_from("<h", r, 2)[0] == cell and cell != 0)

@@ -117,6 +117,17 @@ it_x            EQU     $1008           word
 it_y            EQU     $100A           word
 it_ptr          EQU     $100C           word: the item's entry
 it_pos          EQU     $100E           word: its I_POS entry
+* the slot pass's monsters
+mn_arr          EQU     $1010           5 words: the monster drawn in each place, far half first (0 none)
+mn_cell         EQU     $101A           word
+mn_steps        EQU     $101C           the slot's shrink steps
+mn_p            EQU     $101D
+mn_tf           EQU     $101E           the monster's type bits
+mn_spr          EQU     $101F           its shape, negative mirrored
+mn_abs          EQU     $1020
+mn_x            EQU     $1022           word
+mn_y            EQU     $1024           word
+mn_ent          EQU     $1026           word: its sprite's entry in M_SPR
 * the harness's words (lua/n1.lua): written for it, read by nothing here
 H_STARTED       EQU     $F0             a draw starts: the count
 H_DRAWN         EQU     $F1             a draw is on screen: the count
@@ -941,6 +952,7 @@ slots   lda     #PHYS_LISTS             the overlay lists in slots 3 to 6, where
         lda     <ofi
         cmpa    #NFACE
         lblo    @f
+        lbsr    monst                   after the door: the monsters
 @ns     inc     <oi
         lda     <oi
         cmpa    #18
@@ -1595,5 +1607,214 @@ items   ldb     <oslot
         lbne    @it
 @back   andcc   #$FE
         rts
+
+* monst: DrawSlotMonsters (ovl4:0D1B) for the slot oslot, below 15, after its door: the 30 monsters
+* (L_MONS) in its cell, each in the place gMonsterDrawOrder gives its place in the cell for the facing
+* (a later one over an earlier), drawn far half first as sprite commands: its shape by the walk phase,
+* the facing and its own (the mirror-step table for its type's bit), the attack frames in the nearest
+* row, at the size of the slot's row; at the place for the slot and its place in the cell, less half
+* its width and its height, lower for its type's bit, plus its draw offset
+monst   lda     <oslot
+        cmpa    #15
+        lbhs    @x
+        ldb     <oslot
+        lslb
+        ldu     #vcell
+        ldd     b,u
+        subd    #L_MAZE
+        lsra
+        rorb
+        lsra
+        rorb
+        std     mn_cell
+        lbeq    @x
+        ldx     #mn_arr
+        ldb     #10
+@cl     clr     ,x+
+        decb
+        bne     @cl
+        ldy     #L_MONS
+        lda     #30
+        sta     mn_p
+        clr     mn_steps                (any found)
+@sc     ldd     2,y
+        cmpd    mn_cell
+        bne     @scn
+        lda     <dir
+        ldb     #5
+        mul
+        addb    4,y
+        ldx     #M_ORDER
+        ldb     b,x
+        lslb
+        ldx     #mn_arr
+        sty     b,x
+        inc     mn_steps
+@scn    leay    10,y
+        dec     mn_p
+        bne     @sc
+        tst     mn_steps
+        lbeq    @x
+        tst     <sdone
+        bne     @sp
+        ldb     <oslot
+        lbsr    span
+        inc     <sdone
+@sp     lda     <sright
+        cmpa    <sleft
+        lblt    @x
+        ldx     #M_SHRINK
+        ldb     <oslot
+        lda     b,x
+        sta     mn_steps
+        clr     mn_p
+@p      ldb     mn_p
+        lslb
+        ldx     #mn_arr
+        ldy     b,x
+        lbeq    @pn
+        ldb     ,y                      its type's bits
+        ldx     #M_TYPE
+        abx
+        lda     ,x
+        sta     mn_tf
+        ldb     <dir                    (phase << 4) + facing * 4 + its facing
+        lslb
+        lslb
+        addb    5,y
+        lda     6,y
+        lsla
+        lsla
+        lsla
+        lsla
+        pshs    a
+        addb    ,s+
+        ldx     #M_FRAMES
+        lda     mn_tf
+        bita    #2
+        beq     @t
+        leax    32,x
+@t      lda     b,x
+        tst     mn_steps                the nearest row: the attack frames
+        bne     @na
+        ldb     7,y
+        cmpb    #$FE
+        bne     @a2
+        lda     #5
+        bra     @na
+@a2     cmpb    #$FF
+        bne     @na
+        lda     #6
+@na     sta     mn_spr
+        bpl     @pos
+        nega
+@pos    sta     mn_abs
+        clrb                            the sprite: (((kind * 6 + shape - 1) * 3 + steps) * 2 + mirror) * 5
+        tst     1,y
+        beq     @k0
+        ldb     #6
+@k0     addb    mn_abs
+        decb
+        lda     #3
+        mul
+        addb    mn_steps
+        lslb
+        tst     mn_spr
+        bpl     @nm
+        incb
+@nm     lda     #5
+        mul
+        addd    #M_SPR
+        tfr     d,x
+        tst     ,x
+        lbeq    @pn
+        stx     mn_ent
+        lda     4,y                     the place: gViewRelativePos, or 4 the centre
+        cmpa    #4
+        beq     @b4
+        ldb     <dir
+        lslb
+        lslb
+        addb    4,y
+        ldu     #M_REL
+        lda     b,u
+@b4     pshs    a
+        lda     <oslot
+        ldb     #5
+        mul
+        addb    ,s+
+        lda     #3
+        mul
+        addd    #M_POS
+        tfr     d,u
+        ldd     ,u
+        std     mn_x
+        clr     mn_y
+        ldb     2,u
+        stb     mn_y+1
+        lda     mn_tf                   lower for the type's bit, shapes 1, 4, 5, 6
+        bita    #1
+        beq     @ny
+        lda     mn_abs
+        cmpa    #1
+        beq     @ya
+        cmpa    #3
+        bls     @ny
+@ya     ldx     #M_YADJ
+        ldb     mn_steps
+        ldb     b,x
+        clra
+        addd    mn_y
+        std     mn_y
+@ny     ldx     mn_ent
+        ldd     mn_x                    less half the width (its width in bytes), less the height
+        subb    3,x
+        sbca    #0
+        std     mn_x
+        ldd     mn_y
+        subb    4,x
+        sbca    #0
+        std     mn_y
+        lda     8,y                     plus the draw offset: x the high nibble, y the low
+        lsra
+        lsra
+        lsra
+        lsra
+        tfr     a,b
+        clra
+        addd    mn_x
+        std     mn_x
+        lda     8,y
+        anda    #$0F
+        tfr     a,b
+        clra
+        addd    mn_y
+        std     mn_y
+        ldu     <optr
+        cmpu    #OLIST_END-15
+        bhs     @pn
+        ldd     #1
+        std     ,u++
+        lda     ,x
+        sta     ,u+
+        ldd     1,x
+        std     ,u++
+        ldd     mn_x
+        andb    #$FE
+        std     ,u++
+        ldd     mn_y
+        std     ,u++
+        lda     <sleft
+        sta     ,u+
+        lda     <sright
+        sta     ,u+
+        ldd     #120
+        std     ,u++
+        stu     <optr
+@pn     inc     mn_p
+        lda     mn_p
+        cmpa    #5
+        lblo    @p
+@x      rts
 
         ENDSECTION

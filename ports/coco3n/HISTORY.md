@@ -182,3 +182,27 @@ from `LEVELS.PAK` like any other. That frees the six physical blocks boot1 runs 
 level's blocks and sprites; the largest level uses 31.
 
 ![The start, with the rocks on the floor](docs/img/n2-items-mame.png)
+
+## N3: monsters (2026-11-24)
+
+Monsters are the view's last and largest piece: two kinds per level, six pictures each (front, back, two sides
+that also serve as walking steps, two attack swings), shrunk once or twice by the game itself for the second
+and third rows of distance, mirrored for some facings. The model transcribes the three loaders, the shrinking
+routine (run on the shape's own bytes, its quirks and all) and `DrawSlotMonsters`.
+
+No playtest showed a monster up close, so the proof needed new pictures from the host port. A small tool edits a
+copy of the fixture save: the party at the start facing east down a corridor, and the level's monster records
+replaced by a scene. The first shots were taken three seconds after the load, and the kobolds had walked up to
+the party by then: monsters marked as standing still move all the same. Marked never alerted and shot 0.6
+seconds after the load, they stay put, and the four scenes (kobolds in every place and facing, leeches, the
+other walk phase, both attack swings) are the host's to the pixel, mouse pointer aside.
+
+On the CoCo they are sprites again, the same blitter as the doors and the items. Stored as full rectangles with
+masks and mirrored copies they would have taken up to 190 KB a level; stored line by line, only the span of each
+line that is drawn, 116 KB at most, which fits. The doors and items got smaller with the same change. Each level's
+colours now count its two monster kinds, so the kobolds' skin and blades have colours of their own.
+
+All 4,096 views of every level equal the model with its monsters where the level file puts them, and in MAME the
+harness also plays the four host scenes on the CoCo: 139 screens, all the baker's. The redraw is 114 ms on average.
+
+![The host port's scenes above, the CoCo's below](docs/img/n3-monsters.png)

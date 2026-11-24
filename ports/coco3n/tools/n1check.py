@@ -75,6 +75,7 @@ def main(argv) -> int:
         return 1
     prev = None
     mazes = {}
+    monsters = {}
     screens = {}
     for row in rows:
         name, cell, d, n = row[:4]
@@ -82,14 +83,19 @@ def main(argv) -> int:
         if n not in levels:
             levels[n] = nb.Baked(n, play)
             mazes[n] = bytes(levels[n].lv.maze)
+            monsters[n] = list(levels[n].decor[8].recs)
         b = levels[n]
         if prev is not None and prev[0] != n:
-            b.lv.maze[:] = mazes[n]           # a level's pack read again: its maze as the file has it
-        for e in row[4:]:                     # a DOOR shot: the harness set a wall type in the maze
-            dc, ds, k = (int(v) for v in e.split(":"))
+            b.lv.maze[:] = mazes[n]           # a level's pack read again: its maze and monsters as the file has them
+            b.decor[8].recs = list(monsters[n])
+        for e in row[4:]:
+            if e.startswith("M="):            # a MONS shot: the harness set the level's monsters
+                b.decor[8].recs = from_engine(bytes.fromhex(e[2:]))
+                continue
+            dc, ds, k = (int(v) for v in e.split(":"))   # a DOOR shot: the harness set a wall type in the maze
             b.lv.maze[dc * 4 + ds] = k
         lv, top, bottom = b.lv, b.top, b.bottom
-        if prev is not None and not name.endswith(("POKE.png", "DOOR.png")):
+        if prev is not None and not name.endswith(("POKE.png", "DOOR.png", "MONS.png")):
             key = name.split("-", 1)[1][:-4]
             want = expect_move(levels[prev[0]].lv, prev[1], prev[2], key)
             if want != (n, cell, d):
@@ -135,6 +141,32 @@ def door_spec(n):
     return None
 
 
+def engine_mons(recs) -> bytes:
+    """struct Monster records in L_MONS's form (tools/nbake.py level_image): 10 bytes each"""
+    return b"".join(bytes([r[0], r[7]]) + r[2:4][::-1] + bytes([r[4], r[5], r[6], r[10], r[0x17], 0]) for r in recs)
+
+
+def from_engine(b: bytes):
+    out = []
+    for i in range(30):
+        e = b[10 * i:10 * i + 10]
+        r = bytearray(28)
+        r[0], r[7], r[2], r[3], r[4], r[5], r[6], r[10], r[0x17] = e[0], e[1], e[3], e[2], e[4], e[5], e[6], e[7], e[8]
+        out.append(bytes(r))
+    return out
+
+
+def mon_specs():
+    """tools/hostshots.py's scenes for lua/n1.lua's N1_MONS: cell:dir:L_MONS's 300 bytes in hex"""
+    import hostshots
+    base = (nb.REPO / "eob" / "EOBDATA.SAV").read_bytes()
+    out = []
+    for name, sc in hostshots.SCENES.items():
+        _, recs = hostshots.make_save(base, sc)
+        out.append("%d:%d:%s" % (sc[0], sc[1], engine_mons(recs).hex()))
+    return " ".join(out)
+
+
 def pokes(lv, k=40):
     """`k` (cell, facing) pairs spread over the level's floor, for lua/n1.lua's N1_POKES"""
     cells = nb.sample_cells(lv, k)
@@ -144,6 +176,9 @@ def pokes(lv, k=40):
 if __name__ == "__main__":
     if sys.argv[1:2] == ["pokes"]:
         print(pokes(nb.Level(1), int(sys.argv[2])))
+        sys.exit(0)
+    if sys.argv[1:2] == ["mons"]:
+        print(mon_specs())
         sys.exit(0)
     if sys.argv[1:2] == ["doors"]:
         print(" ".join(x for x in (door_spec(int(n)) for n in sys.argv[2:]) if x))

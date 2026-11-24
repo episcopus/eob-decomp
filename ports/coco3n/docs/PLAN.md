@@ -206,6 +206,39 @@ ran).
 The redraw averages 101 ms in MAME (80 to 183), a level change 1.58 s. The program, 5 KB with the IDE driver and the
 compass's 1.9 KB, now runs at $E000 to $FDFF, where Disk BASIC's copy of the ROM was (7.5 KB).
 
+### 4.3 Monsters (N3)
+
+`DrawSlotMonsters` (ovl4:0D1B) draws, after a slot's door, the monsters standing in its cell: of the 30
+records, those in the cell, each in one of five places by its place in the cell and the party's facing, the
+far half first. The shape comes from the walk phase, the party's facing and the monster's (a second table
+for types that step with a mirrored picture; a negative entry mirrors), the attack frames in the nearest row.
+The level loads two kinds, six shapes each, with one of three loaders. Farther away a shape is shrunk once or
+twice by `BlitSpriteDefault`, which keeps two lines of three and four pixels of six. The model runs that routine
+on the shape's own bytes (`nslots.RawShape.shrink`), quirks included: the line past the shape it reads, the
+padding nibbles.
+
+The model is checked against the host port, the decomp's own build, on scenes made for it (`tools/hostshots.py`
+edits the fixture save: the party placed, monsters placed and never alerted, a screenshot 0.6 s after the load;
+`tools/monref.py`): kobolds and leeches one, two and three cells ahead, in each place and facing, both phases,
+both attack frames; every scene the host's to the pixel but for the mouse pointer.
+
+On the CoCo each kind's shapes are sprites at the sizes and mirrors the tables can ask for, dithered from their
+own top line, and the program has the tables and the level's 30 records (as `InitMonster` sets them from the level
+file; the rules will move them). Sprites are now stored line by line, only each line's drawn span: in full
+rectangles the monsters would take 107 to 190 KB a level, in spans 47 to 116 KB. The level's palette counts its
+two monster kinds.
+
+| Per level, after N3 | |
+|---|---|
+| block pages (of 44) | up to 40 (level 8) |
+| the pack | 288 to 384 KB |
+| the level's tables | 15 KB of 16 |
+| the program | 6.1 KB of 7.5 |
+
+The redraw averages 114 ms in MAME (83 to 183), a level change 2.1 s. Memory and the program's room are now the
+limits to plan around: the rules (N5) need code banks and state, which do not fit beside a level's view as it
+is; section 3.4's budget is revisited before N4.
+
 Not done in N1, in order of the plan: decorations, doors' leaves, items, monsters, the compass, the pointer; the other
 eleven levels; only changed blocks redrawn; the copy by stack moves (about half the cycles).
 
@@ -227,7 +260,7 @@ The project's rule holds here: evidence or it did not happen, and tools write th
 |---|---|---|
 | N1 | the 3D view's walls, natively; walking level 1; the two palettes and the split (section 4.1) | done |
 | N2 | the whole view: decorations, doors and their animation, items on the floor, the compass; all twelve levels baked (five wall sets); the level pack read from the card on a level change; stairs | every view of every level equals the model; the model equals the host's shots (decorations, doors, items included). Done so far: N2a, the walls of all twelve levels (4,096 views each against the model), `LEVELS.PAK` and the engine's loader, N and P for the stairs until the scripts (N6); N2b, the wall decorations as overlay blocks (section 4.2), every view of every level against the model, the model against the host's shots; N2c, the doors as sprites in all their states, the same proofs and the door states in MAME on levels 1, 4, 8 and 10. N2d, the compass (DrawCompass's icons baked per facing, drawn when a screen shows another) and SPACE to open or close the door ahead through its five states; the program moved to $E000 (7.5 KB). N2e, the items on the floor (DrawSlotItems: the cell rings in item order, the places, sizes, jitter and the door clip) as sprites, from a new game's ITEM.DAT, the model equal to the host's shots with the save's items. N2 is done but for the stairs (N6) |
-| N3 | monsters in the view: pictures pre-scaled and pre-mirrored, masked blits; their records and movement | views with monsters against the host's |
+| N3 | monsters in the view: pictures pre-scaled and pre-mirrored, masked blits; their records and movement | views with monsters against the host's. Done (section 4.3) but the movement, which is the rules' (N5) |
 | N4 | the interface: portraits, panels, text and fonts, the pointer (save-under on two screens), the mouse and joystick, the inventory and character screens | the playtests' menus and screens on the CoCo against the host's |
 | N5 | the rules: characters, items, combat, spells, monsters' turns, in native C, with the host build beside the decomp's port | level D passes on the goldens and playtests |
 | N6 | the level scripts (Westwood's bytecode, 26 opcodes), timers, level state | the scripts' effects equal the decomp's on every level |

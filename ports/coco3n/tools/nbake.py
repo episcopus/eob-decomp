@@ -486,7 +486,21 @@ def bake_decor(lv: Level, view_tables):
             p = t.pic_index[items.recs[f][0]]
             if p not in pics:
                 pics[p] = [sp.sprite(sh, False, 0) for sh in items.pictures[p]]
-    return dec, dk, ov, lists, doors, sp, items, pics
+    # the monsters (DrawSlotMonsters): each kind's shapes at the sizes and mirrors the frame tables may ask for
+    # (shapes 1 to 4 at all three distances, 5 and 6, the attack frames, at the nearest only), dithered from
+    # their own top line as the items
+    mons = nslots.Monsters(lv, nslots.Monsters.from_inf(lv))
+    neg = {abs(v) for v in t.mon_frames + t.mon_mirror if v < 0}
+    msp = {}
+    for kind in (0, 1):
+        if mons.loaded[kind * 0x12] is None:
+            continue
+        for shp in range(1, 7):
+            for steps in ((0, 1, 2) if shp <= 4 else (0,)):
+                sh = mons.shape(kind * 0x12 + shp, steps)
+                for fl in ((False, True) if shp in neg else (False,)):
+                    msp[kind, shp, steps, fl] = sp.sprite(sh, fl, 0)
+    return dec, dk, ov, lists, doors, sp, items, pics, mons, msp
 
 
 def bg_layer(lv: Level, parity: int) -> list[int]:
@@ -646,8 +660,10 @@ def choose_bands(lv: Level, play: bytes):
     dec = nslots.Decor(lv)
     doors = nslots.Doors(lv)
     pages = [compose(play, nslots.full_view(lv, dec, c, d, doors)) for c in sample_cells(lv, 24) for d in (0, 1)]
-    extra = Counter()          # every decoration and door shape's pixels, a quarter of the views' weight in all
-    shapes = list(dec.shapes.values()) + [sh for sh in doors.shapes if sh] + [b[0] for b in doors.buttons if b]
+    extra = Counter()          # every decoration, door and monster shape's pixels, a quarter of the views' weight
+    mons = nslots.Monsters(lv)
+    shapes = (list(dec.shapes.values()) + [sh for sh in doors.shapes if sh] + [b[0] for b in doors.buttons if b]
+              + [sh for sh in mons.loaded if sh] * 4)          # the level's two monster kinds, weighed up
     for sh in shapes:
         extra.update(lv.cols[v] for v in sh.px if v is not None)
     total = sum(extra.values())
@@ -786,6 +802,9 @@ def level_image(lv: Level, bg, pieces, start_cell: int, start_dir: int, top: lis
     import nslots
     t = nslots.tables()
     dk = decor[1] if decor else {}
+    mrecs = decor[8].recs if decor else [bytes(28)] * 30
+    put("L_MONS", b"".join(bytes([r[0], r[7]]) + r[2:4][::-1] + bytes([r[4], r[5], r[6], r[10], r[0x17], 0])
+                           for r in mrecs))      # 30 monsters: type, alt, cell (big-endian), place, facing, phase, attack, offset
     put("L_STEPBASE", bytes(nslots_step_base()))   # gDoorStepBase: a door family's closed type (its open one is + 4)
     put("L_DECK", bytes(dk.get(k, 0) for k in range(256)))
     faces = []
@@ -822,6 +841,39 @@ def level_image(lv: Level, bg, pieces, start_cell: int, start_dir: int, top: lis
                         cond = 1 if sprite < 2 and frame != 0 else 0
                     limg += struct.pack(">bhBB", frame, x, y, cond)
         limg += bytes(v & 0xFF for v in t.clip_slot)
+    else:
+        limg += bytes(4 * 18 * 5 * 5 + 18)
+    # the monsters' tables (step N3), at fixed places: the frames (gMonsterFrames, then the mirror-step
+    # table), the draw order, gViewRelativePos, per slot and place x (word, + 58h) and y (+ 7Fh), the shrink
+    # steps by slot, gMonsterYAdjust, per type bit 1 the mirror-step table and bit 0 m15 == 1, and per
+    # kind, shape, steps and mirror the sprite (physical block, address, width in bytes, height; 0 none)
+    msym = PIECE_BASE + len(limg)
+    sym["M_FRAMES"] = msym
+    t = nslots.tables()
+    limg += bytes(v & 0xFF for v in t.mon_frames + t.mon_mirror)
+    sym["M_ORDER"] = PIECE_BASE + len(limg)
+    limg += bytes(t.mon_order)
+    sym["M_REL"] = PIECE_BASE + len(limg)
+    limg += bytes(v & 0xFF for v in t.rel_pos)
+    sym["M_POS"] = PIECE_BASE + len(limg)
+    for k in range(90):
+        limg += struct.pack(">hB", t.posx[k] + 0x58, (t.posy[k] + 0x7F) & 0xFF)
+    sym["M_SHRINK"] = PIECE_BASE + len(limg)
+    limg += bytes(t.mon_shrink[t.slot_row[slot]] & 0xFF for slot in range(18))
+    sym["M_YADJ"] = PIECE_BASE + len(limg)
+    limg += bytes(v & 0xFF for v in t.mon_yadj)
+    sym["M_TYPE"] = PIECE_BASE + len(limg)
+    limg += bytes((2 if ty[0x0E] & 2 else 0) | (1 if ty[0x15] == 1 else 0) for ty in t.mon_types)
+    sym["M_SPR"] = PIECE_BASE + len(limg)
+    mtab = bytearray(2 * 6 * 3 * 2 * 5)
+    if decor:
+        ov_pages = (len(decor[2].data) + OV_PER_PAGE - 1) // OV_PER_PAGE
+        for (kind, shp, steps, fl), n in decor[9].items():
+            b, page, off = decor[5].data[n]
+            struct.pack_into(">BHBB", mtab, ((((kind * 6 + shp - 1) * 3 + steps) * 2) + fl) * 5,
+                             FREE_PAGES[nat_pages + ov_pages + page], BWIN_BASE + off, b[0], b[1])
+    limg += mtab
+    if decor:
         items, pics, sp = decor[6], decor[7], decor[5]
         ov_pages = (len(decor[2].data) + OV_PER_PAGE - 1) // OV_PER_PAGE
         picaddr = {}
@@ -837,8 +889,6 @@ def level_image(lv: Level, bg, pieces, start_cell: int, start_dir: int, top: lis
                 icon, pos = items.recs[f]
                 limg += struct.pack(">BbbH", pos & 0xFF, t.jitter[f & 7] * 2, t.jitter[(f >> 1) & 7],
                                     picaddr[t.pic_index[icon]])
-    else:
-        limg += bytes(4 * 18 * 5 * 5 + 18)
     if decor:
         olists = {}
         ov_pages = (len(decor[2].data) + OV_PER_PAGE - 1) // OV_PER_PAGE
@@ -969,7 +1019,7 @@ class Baked:
         import nslots
         lv, t = self.lv, nslots.tables()
         g = bytearray(native_view_gime(self.nat, native_map(lv, self.bg, self.pieces, cell, d)))
-        _, dk, ov, lists, _, sp, items, pics = self.decor
+        _, dk, ov, lists, _, sp, items, pics, mons, msp = self.decor
         cells = nslots.view_cells(cell, d)
         sides = {"front": (d + 2) & 3, "right": (d + 1) & 3, "left": (d + 3) & 3}
         for slot in t.draw_order:
@@ -989,6 +1039,11 @@ class Baked:
                 if fi == 2:
                     for n, x, y, clip in (lists.get((slot, fi, k), ()) if slot < 15 else ()):
                         blit_sprite(g, sp.data[n][0], x, y, (max(clip[0], left), min(clip[1], right), clip[2], clip[3]))
+                    if slot < 15 and mons.count(cells[slot]) & 7:
+                        for sh, x, y, fl in nslots.monster_draws(lv, mons, cells, d, slot):
+                            n = msp[next(key for key in msp if mons.shape(key[0] * 0x12 + key[1], key[2]) is sh
+                                          and key[3] == fl)]
+                            blit_sprite(g, sp.data[n][0], x & -2, y, (left, right, 0, 120))
                     continue
                 for pos, n in lists.get((slot, fi, k), ()):
                     if left <= pos % 22 < right:
@@ -1000,7 +1055,8 @@ class Baked:
         import nslots
         v = model_view(self.lv, model_map(self.lv, cell, d))
         flip = [0] * (176 * 120)
-        nslots.model_slots(self.lv, self.decor[0], cell, d, v, doors=self.decor[4], items=self.decor[6], flip=flip)
+        nslots.model_slots(self.lv, self.decor[0], cell, d, v, doors=self.decor[4], items=self.decor[6], flip=flip,
+                           mons=self.decor[8])
         return model_view_gime(self.view, v, flip)
 
 

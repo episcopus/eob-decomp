@@ -151,6 +151,27 @@ for lvl, c0, d0, dc, ds, ks in string.gmatch(os.getenv("N1_DOORS") or "", "(%d+)
     log:write(string.format("%s %d %d %d\n", name, c, d, lv))
   end
 end
+-- N1_MONS "cell:dir:hex ...": on level 1 the harness writes the level's 30 monsters (N1_MONSAT, L_MONS: 300
+-- bytes) and sets the party there (tools/hostshots.py's scenes): NN-MONS.png, the monsters logged as M=hex
+local monsat = tonumber(os.getenv("N1_MONSAT") or "0")
+for c0, d0, hx in string.gmatch(os.getenv("N1_MONS") or "", "(%d+):(%d+):(%x+)") do
+  local tries = 0
+  while sp:read_u8(0x91) ~= 1 and tries < 12 do
+    press(1, 0x40)
+    tries = tries + 1
+  end
+  c0, d0 = tonumber(c0), tonumber(d0)
+  for i = 0, #hx / 2 - 1 do sp:write_u8(monsat + i, tonumber(hx:sub(2 * i + 1, 2 * i + 2), 16)) end
+  sp:write_u8(0x80, c0 >> 8)
+  sp:write_u8(0x81, c0 & 255)
+  sp:write_u8(0x82, (d0 + 1) & 3)
+  n = n + 1
+  press(6, 0x20)
+  c, d, lv = state()
+  local name = string.format("%02d-MONS.png", n)
+  m.screens[":screen"]:snapshot(out .. "/" .. name)
+  log:write(string.format("%s %d %d %d M=%s\n", name, c, d, lv, hx))
+end
 log:close()
 if splitlog then splitlog:close() end
 local sum, lo, hi = 0, 1e9, 0
