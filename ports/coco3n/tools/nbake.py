@@ -315,6 +315,81 @@ class Native:
         return self.index[g]
 
 
+class Overlays:
+    """overlay blocks (step N2): what DrawViewSlots draws over an 8 by 8 block of the walls, as the GIME
+    shows it, with a mask: 32 bytes of pixels (0 where the screen shows through), then 32 of mask (F
+    where the screen shows through, 0 where the overlay is drawn); each stored once"""
+
+    def __init__(self, view_tables):
+        self.view = view_tables
+        self.index = {}
+        self.data = []
+
+    def block(self, px) -> int:
+        b = bytearray(64)
+        for r in range(8):
+            for k in range(4):
+                v = m = 0
+                for h, c in ((4, 2 * k), (0, 2 * k + 1)):
+                    i = px[r * 8 + c]
+                    if i is None:
+                        m |= 15 << h
+                    else:
+                        v |= self.view[(r & 1) * 2 + (c & 1)][i] << h
+                b[r * 4 + k], b[32 + r * 4 + k] = v, m
+        g = bytes(b)
+        if g not in self.index:
+            self.index[g] = len(self.data)
+            self.data.append(g)
+        return self.index[g]
+
+
+def apply_overlay(gime88: bytearray, ov: bytes, pos: int):
+    """an overlay block onto a view in the GIME's form (88 bytes a line), at map position pos"""
+    by, bx = divmod(pos, 22)
+    for r in range(8):
+        for k in range(4):
+            o = (by * 8 + r) * 88 + bx * 4 + k
+            gime88[o] = (gime88[o] & ov[32 + r * 4 + k]) | ov[r * 4 + k]
+
+
+def bake_decor(lv: Level, view_tables):
+    """the decorations (tools/nslots.py) as overlay lists: for each parity, slot, face (0 the slot's
+    first, B; 1 its second, A) and decorated wall type, the (map position, overlay block) pairs of the
+    blocks its chain draws on, as DrawSlotDecorations draws them over the whole view; the program keeps
+    those whose column is in the slot's span (ComputeViewSpan), which is in whole blocks"""
+    import nslots
+    dec = nslots.Decor(lv)
+    t = nslots.tables()
+    kinds = [k for k in range(256) if dec.head[k]]
+    if len(kinds) > DK_MAX:
+        raise SystemExit("nbake: level %d has %d decorated wall types, more than %d" % (lv.n, len(kinds), DK_MAX))
+    dk = {k: i + 1 for i, k in enumerate(kinds)}
+    ov = Overlays(view_tables)
+    lists = {}
+    for parity in (0, 1):
+        for slot in range(18):
+            for fi, face in enumerate((2 * slot + 1, 2 * slot)):
+                if t.faces[face] is None:
+                    continue
+                for k in kinds:
+                    draws = nslots.face_draws(lv, dec, k, slot, face, parity)
+                    if not draws:
+                        continue
+                    cv = [None] * (176 * 120)
+                    for sh, x, y, fl in draws:
+                        nslots.draw_shape(cv, sh, x, y, (0, 22), fl)
+                    ent = []
+                    for pos in range(330):
+                        by, bx = divmod(pos, 22)
+                        px = [cv[(by * 8 + r) * 176 + bx * 8 + c] for r in range(8) for c in range(8)]
+                        if any(v is not None for v in px):
+                            ent.append((pos, ov.block(px)))
+                    if ent:
+                        lists[parity, slot, fi, dk[k]] = ent
+    return dec, dk, ov, lists
+
+
 def bg_layer(lv: Level, parity: int) -> list[int]:
     m = [0] * 660
     vs = 1
@@ -415,11 +490,22 @@ def choose_palette(lv: Level, play: bytes):
 
 def choose_bands(lv: Level, play: bytes):
     """the screen's two palettes (tools/npal.py): the level's above the split, chosen from views of the
-    level, and the interface's below it; and the view's dither tables"""
+    level with their decorations and from all of its decorations' shapes (a quarter of the samples'
+    weight), and the interface's below it; and the view's dither tables"""
+    import nslots
+    from collections import Counter
     shared = npal.shared_colours(play, lv.cols)
     bottom = npal.bottom_palette(play, lv.cols, shared)
-    pages = [compose(play, model_view(lv, model_map(lv, c, d))) for c in sample_cells(lv, 24) for d in (0, 1)]
-    top = npal.top_palette(pages, lv.cols, shared)
+    dec = nslots.Decor(lv)
+    pages = [compose(play, nslots.full_view(lv, dec, c, d)) for c in sample_cells(lv, 24) for d in (0, 1)]
+    extra = Counter()          # every decoration shape's pixels, as many as one view's worth in all
+    for sh in dec.shapes.values():
+        extra.update(lv.cols[v] for v in sh.px if v is not None)
+    total = sum(extra.values())
+    if total:
+        scale = len(pages) * 176 * 120 / 4 / total
+        extra = Counter({c: n * scale for c, n in extra.items()})
+    top = npal.top_palette(pages, lv.cols, shared, extra)
     return top, bottom, npal.view_tables(lv.cols, top)
 
 
@@ -462,11 +548,15 @@ PAGE = 8192
 BLOCKS_PER_PAGE = PAGE // 32
 LEVEL_BASE = 0x2000          # the level's tables in the CPU map (slots 1 and 2), src/kern/n1.asm
 LEVEL_SIZE = 0x4000
-PIECE_BASE = 0x8000          # the piece runs, mapped into slots 4 to 6 while the map is built
-PIECE_SIZE = 0x6000
+PIECE_BASE = 0x6000          # the piece runs and the overlay lists, mapped into slots 3 to 6 while the map is built
+PIECE_SIZE = 0x8000
 PHYS_BLOCKS = 0x00           # the native blocks' first physical block
 PHYS_LEVEL = 0x20            # the level's tables, two blocks
-PHYS_PIECES = 0x22           # the piece runs, three blocks
+PHYS_PIECES = 0x22           # the piece runs and the overlay lists, four blocks
+NPIECES = PIECE_SIZE // PAGE
+OV_PER_PAGE = PAGE // 64     # an overlay block: 32 bytes of pixels, then 32 of mask (F: the screen's nibble kept)
+DK_MAX = 31                  # decorated wall types a level may have (L_DEC's rows)
+SIDE_DP = {"front": 0x83, "right": 0x84, "left": 0x85}   # src/kern/n1.asm's front, right, left
 PHYS_SCR = (0x30, 0x34)      # the two screens
 
 
@@ -489,9 +579,10 @@ def runs(lst):
     return bytes(out + b"\0")
 
 
-def level_image(lv: Level, bg, pieces, start_cell: int, start_dir: int, top: list[int], bottom: list[int]):
-    """the 16 KB the program maps at $2000 (tables) and the 24 KB of piece runs it maps at $8000 while it
-    builds the map; and the assembler's symbols"""
+def level_image(lv: Level, bg, pieces, start_cell: int, start_dir: int, top: list[int], bottom: list[int],
+                decor=None, nat_pages: int = 0):
+    """the 16 KB the program maps at $2000 (tables) and the 32 KB of piece runs and overlay lists it maps at
+    $6000 while it builds the map; and the assembler's symbols"""
     img, pimg = bytearray(LEVEL_SIZE), bytearray()
     sym = {}
     at = 0
@@ -529,8 +620,37 @@ def level_image(lv: Level, bg, pieces, start_cell: int, start_dir: int, top: lis
                     pimg += runs(lst)
                 o = sym["L_PIECES%d" % p] - LEVEL_BASE + 2 * (op * 8 + vs)
                 struct.pack_into(">H", img, o, lists[key])
+    # the decorations (step N2): each wall type's row in L_DEC0 and L_DEC1 (0: none), each face's side (the
+    # direct page byte that holds it, 0: none), the draw order, ComputeViewSpan's two tables; L_DECn is per
+    # parity, per slot and face, per row, a word: the overlay list's address in the window (0: nothing);
+    # a list is entries of the block's column, its address in the screen window ($8000), the overlay
+    # block (page, slot of 64 bytes), and $FF
+    import nslots
+    t = nslots.tables()
+    dk = decor[1] if decor else {}
+    put("L_DECK", bytes(dk.get(k, 0) for k in range(256)))
+    put("L_FACES", bytes(SIDE_DP[f] if f else 0 for f in t.faces))
+    put("L_ORDER", bytes(t.draw_order))
+    put("L_SPANW", bytes(v & 0xFF for v in t.span_wall))
+    put("L_SPAND", bytes(v & 0xFF for v in t.span_door))
+    put("L_DEC0", bytes(2 * 36 * (DK_MAX + 1)))
+    put("L_DEC1", bytes(2 * 36 * (DK_MAX + 1)))
+    if decor:
+        olists = {}
+        for (parity, slot, fi, k), ent in sorted(decor[3].items()):
+            key = tuple(ent)
+            if key not in olists:
+                olists[key] = PIECE_BASE + len(pimg)
+                for pos, n in ent:
+                    by, bx = divmod(pos, 22)
+                    page, sl = divmod(n, OV_PER_PAGE)
+                    pimg += struct.pack(">BHBB", bx, 0x8000 + by * 1280 + bx * 4, PHYS_BLOCKS + nat_pages + page, sl)
+                pimg += b"\xff"
+            o = sym["L_DEC%d" % parity] - LEVEL_BASE + 2 * ((slot * 2 + fi) * (DK_MAX + 1) + k)
+            struct.pack_into(">H", img, o, olists[key])
     sym["L_END"] = LEVEL_BASE + at
     sym["NOPS"] = NOPS
+    sym["DK_ROW"] = DK_MAX + 1
     sym["PHYS_PIECES"] = PHYS_PIECES
     sym["PHYS_LEVEL"] = PHYS_LEVEL
     sym["PHYS_SCRA"], sym["PHYS_SCRB"] = PHYS_SCR
@@ -538,7 +658,7 @@ def level_image(lv: Level, bg, pieces, start_cell: int, start_dir: int, top: lis
     if at > LEVEL_SIZE:
         raise SystemExit("nbake: the level's tables are %d bytes, more than %d" % (at, LEVEL_SIZE))
     if len(pimg) > PIECE_SIZE:
-        raise SystemExit("nbake: the piece runs are %d bytes, more than %d" % (len(pimg), PIECE_SIZE))
+        raise SystemExit("nbake: the piece runs and overlay lists are %d bytes, more than %d" % (len(pimg), PIECE_SIZE))
     return bytes(img), bytes(pimg).ljust(PIECE_SIZE, b"\0"), sym, len(lists)
 
 
@@ -551,20 +671,24 @@ def start_cell(lv: Level):
     return cells[len(cells) // 2], 0
 
 
-def pack_blocks(blocks: list[bytes], level: bytes, pieces: bytes):
+def pack_blocks(blocks: list[bytes], level: bytes, pieces: bytes, overlays: list[bytes] = ()):
     """a level's pack as 8 KB blocks and the physical block each goes to: the native blocks, the
-    tables, the piece runs"""
+    overlay blocks after them, the tables, the piece runs and overlay lists"""
     out, phys = [], []
     data = b"".join(blocks)
     for k in range(0, len(data), PAGE):
         out.append(data[k:k + PAGE].ljust(PAGE, b"\0"))
         phys.append(PHYS_BLOCKS + k // PAGE)
+    data = b"".join(overlays)
+    for k in range(0, len(data), PAGE):
+        out.append(data[k:k + PAGE].ljust(PAGE, b"\0"))
+        phys.append(phys[-1] + 1)
     if phys[-1] >= PHYS_LEVEL:
         raise SystemExit("nbake: the blocks need %d pages, more than %d" % (len(phys), PHYS_LEVEL - PHYS_BLOCKS))
     for k in range(2):
         out.append(level[k * PAGE:(k + 1) * PAGE])
         phys.append(PHYS_LEVEL + k)
-    for k in range(3):
+    for k in range(NPIECES):
         out.append(pieces[k * PAGE:(k + 1) * PAGE])
         phys.append(PHYS_PIECES + k)
     return out, phys
@@ -588,15 +712,69 @@ def start_image(blocks: list[bytes], level: bytes, pieces: bytes, screen: bytes)
     return image(out, phys)
 
 
+class Baked:
+    """a level as the baker makes it: palettes, native blocks, the walls' tables, the decorations'
+    overlays, the play screen; and the two renderings the proofs compare"""
+
+    def __init__(self, n: int, play: bytes | None = None):
+        self.lv = lv = Level(n)
+        play = play or playfield_page()
+        self.top, self.bottom, self.view = choose_bands(lv, play)
+        self.nat = Native(self.view)
+        self.bg, self.pieces = bake_tables(lv, self.nat)
+        self.decor = bake_decor(lv, self.view)
+        self.screen = npal.convert_play(play, lv.cols, self.top, self.bottom, self.view)
+        self.cell, self.dir = start_cell(lv)
+        self.nat_pages = (len(self.nat.data) + BLOCKS_PER_PAGE - 1) // BLOCKS_PER_PAGE
+
+    def image(self):
+        level, pimg, sym, nlists = level_image(self.lv, self.bg, self.pieces, self.cell, self.dir, self.top,
+                                               self.bottom, self.decor, self.nat_pages)
+        return level, pimg, sym, nlists
+
+    def pack(self):
+        level, pimg, sym, _ = self.image()
+        out, phys = pack_blocks(self.nat.data, level, pimg, self.decor[2].data)
+        if phys[-(2 + NPIECES) - 1] >= PHYS_LEVEL:
+            raise SystemExit("nbake: level %d's blocks need more than %d pages" % (self.lv.n, PHYS_LEVEL - PHYS_BLOCKS))
+        return out, phys, sym
+
+    def native_gime(self, cell: int, d: int) -> bytes:
+        """the view as the CoCo draws it: the native map's blocks, then each slot's overlay lists in draw
+        order, the entries in the slot's span"""
+        import nslots
+        lv, t = self.lv, nslots.tables()
+        g = bytearray(native_view_gime(self.nat, native_map(lv, self.bg, self.pieces, cell, d)))
+        _, dk, ov, lists = self.decor
+        cells = nslots.view_cells(cell, d)
+        sides = {"front": (d + 2) & 3, "right": (d + 1) & 3, "left": (d + 3) & 3}
+        parity = ((cell >> 5) + (cell & 31) + d) & 1
+        for slot in t.draw_order:
+            left, right = nslots.span(lv, cells, sides["front"], slot)
+            if right < left:
+                continue
+            for fi, face in enumerate((2 * slot + 1, 2 * slot)):
+                side = t.faces[face]
+                if side is None:
+                    continue
+                k = dk.get(lv.side(cells[slot], sides[side]))
+                for pos, n in lists.get((parity, slot, fi, k), ()):
+                    if left <= pos % 22 < right:
+                        apply_overlay(g, ov.data[n], pos)
+        return bytes(g)
+
+    def model_gime(self, cell: int, d: int) -> bytes:
+        """the decomp's view (the walls, then DrawViewSlots' decorations) through the level's dither"""
+        import nslots
+        v = model_view(self.lv, model_map(self.lv, cell, d))
+        nslots.model_slots(self.lv, self.decor[0], cell, d, v)
+        return model_view_gime(self.view, v)
+
+
 def bake_level(n: int):
     """level n's pack (image()) and its symbols"""
-    lv = Level(n)
-    top, bottom, view = choose_bands(lv, playfield_page())
-    nat = Native(view)
-    bg, pieces = bake_tables(lv, nat)
-    cell, d = start_cell(lv)
-    level, pimg, sym, _ = level_image(lv, bg, pieces, cell, d, top, bottom)
-    return image(*pack_blocks(nat.data, level, pimg)), sym
+    out, phys, sym = Baked(n).pack()
+    return image(out, phys), sym
 
 
 def cmd_levels(a) -> int:
@@ -621,55 +799,63 @@ def cmd_levels(a) -> int:
 def cmd_level(a) -> int:
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
-    lv = Level(a.n)
-    play = playfield_page()
-    top, bottom, view = choose_bands(lv, play)
-    nat = Native(view)
-    bg, pieces = bake_tables(lv, nat)
-    cell, d = start_cell(lv)
-    level, pimg, sym, nlists = level_image(lv, bg, pieces, cell, d, top, bottom)
-    screen = npal.convert_play(play, lv.cols, top, bottom, view)
-    if npal.check_guard(screen):
+    b = Baked(a.n)
+    lv = b.lv
+    if npal.check_guard(b.screen):
         raise SystemExit("nbake: the guard lines use colours other than the shared ones")
-    (out / "START.IMG").write_bytes(start_image(nat.data, level, pimg, screen))
+    level, pimg, sym, nlists = b.image()
+    blocks, phys, _ = b.pack()
+    scr = b.screen.ljust(4 * PAGE, b"\0")
+    for base in PHYS_SCR:
+        for k in range(4):
+            blocks.append(scr[k * PAGE:(k + 1) * PAGE])
+            phys.append(base + k)
+    (out / "START.IMG").write_bytes(image(blocks, phys))
     (out / "level.bin").write_bytes(level)
-    (out / "screen.bin").write_bytes(screen)
+    (out / "screen.bin").write_bytes(b.screen)
     with open(out / "level.inc", "w") as f:
         f.write("* level %d's symbols, from tools/nbake.py (do not edit)\n" % lv.n)
         for k, v in sym.items():
             f.write("%-15s EQU     $%04X\n" % (k, v & 0xFFFF))
-    stats = {"level": lv.n, "wall_set": lv.vset, "vcn_blocks": lv.nblocks, "native_blocks": len(nat.data),
-             "native_bytes": 32 * len(nat.data), "pages": (len(nat.data) + BLOCKS_PER_PAGE - 1) // BLOCKS_PER_PAGE,
-             "piece_lists": nlists, "piece_bytes": len(pimg.rstrip(b"\0")), "level_bytes": sym["L_END"] - LEVEL_BASE,
-             "palette_top": [hex(v) for v in top], "palette_bottom": [hex(v) for v in bottom]}
+    stats = {"level": lv.n, "wall_set": lv.vset, "vcn_blocks": lv.nblocks, "native_blocks": len(b.nat.data),
+             "native_bytes": 32 * len(b.nat.data), "pages": b.nat_pages,
+             "overlay_blocks": len(b.decor[2].data), "overlay_lists": len(b.decor[3]),
+             "piece_lists": nlists, "window_bytes": len(pimg.rstrip(b"\0")), "level_bytes": sym["L_END"] - LEVEL_BASE,
+             "pack_pages": len(phys) - 8,
+             "palette_top": [hex(v) for v in b.top], "palette_bottom": [hex(v) for v in b.bottom]}
     (out / "stats.json").write_text(json.dumps(stats, indent=1) + "\n")
     print(json.dumps(stats))
     if a.png:
-        m = native_map(lv, bg, pieces, cell, d)
-        shot = bytearray(screen)
-        g = native_view_gime(nat, m)
+        shot = bytearray(b.screen)
+        g = b.native_gime(b.cell, b.dir)
         for y in range(120):
             shot[y * 160:y * 160 + 88] = g[y * 88:(y + 1) * 88]
-        npal.gime_png(bytes(shot), top, bottom, out / "start.png")
+        npal.gime_png(bytes(shot), b.top, b.bottom, out / "start.png")
     return 0
 
 
-def cmd_check(a) -> int:
-    lv = Level(a.n)
-    _, _, view = choose_bands(lv, playfield_page())
-    nat = Native(view)
-    bg, pieces = bake_tables(lv, nat)
-    bad = 0
-    for cell in range(1024):
+def _check_part(args):
+    n, part = args
+    b = Baked(n)
+    bad = []
+    for cell in range(part, 1024, 8):
         for d in range(4):
-            want = model_view_gime(view, model_view(lv, model_map(lv, cell, d)))
-            got = native_view_gime(nat, native_map(lv, bg, pieces, cell, d))
-            if want != got:
-                bad += 1
-                if bad < 5:
-                    print("nbake check: cell %d facing %d: the native view differs from the model" % (cell, d))
-    print("nbake check: level %d, %d views (1,024 cells by 4 facings): %d differ; %d native blocks"
-          % (lv.n, 4096, bad, len(nat.data)))
+            if b.native_gime(cell, d) != b.model_gime(cell, d):
+                bad.append((cell, d))
+    return bad, len(b.nat.data), len(b.decor[2].data)
+
+
+def cmd_check(a) -> int:
+    """every cell and facing of the level: the native view (walls and overlays) against the model's (walls
+    and decorations), through the dither, pixel for pixel"""
+    from multiprocessing import Pool
+    with Pool(8) as pool:
+        res = pool.map(_check_part, [(a.n, k) for k in range(8)])
+    bad = sorted(x for r in res for x in r[0])
+    for cell, d in bad[:5]:
+        print("nbake check: cell %d facing %d: the native view differs from the model" % (cell, d))
+    print("nbake check: level %d, %d views (1,024 cells by 4 facings, walls and decorations): %d differ; "
+          "%d native blocks, %d overlay blocks" % (a.n, 4096, len(bad), res[0][1], res[0][2]))
     return 1 if bad else 0
 
 

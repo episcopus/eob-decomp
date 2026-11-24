@@ -39,6 +39,8 @@
 
 MAP             EQU     $0C00
 BUF             EQU     $0400           a sector: the card's directory, LEVELS.PAK's index, a pack's header
+OLIST           EQU     $0200           the overlays of the frame: screen address, overlay block; 0 ends
+OLIST_END       EQU     $0800           (384 entries; BUF is used only while a level loads)
 BWIN            EQU     $6000
 BWINREG         EQU     $FFA3
 SWIN            EQU     $8000
@@ -63,6 +65,18 @@ level           EQU     $91
 k1              EQU     $92
 k2              EQU     $93
 flipto          EQU     $94             word: the screen draw asks irq to show (its $FF9D value), 0 none
+optr            EQU     $96             word: the next free entry of OLIST
+swp             EQU     $98             word: the slot's 18 span adjustments (L_SPANW)
+sdp             EQU     $9A             word: the slot's 18 span bounds (L_SPAND)
+dtab            EQU     $9C             word: L_DEC0 or L_DEC1, by the parity
+oi              EQU     $9E             the slot pass: the place in the draw order
+oslot           EQU     $9F             the slot
+ofi             EQU     $EC             its face: 0 the first drawn (B), 1 the second (A)
+sdone           EQU     $ED             the slot's span is computed
+sleft           EQU     $EE             the span: its columns, sleft to sright - 1
+sright          EQU     $EF
+si              EQU     rowc            span: the view cell
+shead           EQU     colc            span: its front wall type
 vcell           EQU     $A0             18 words: the maze address of each view cell (to $C3)
 palt            EQU     $C4             16: the registers above the split (irq), from L_PALTOP
 palb            EQU     $D4             16: below it (firq), from L_PALBOT
@@ -432,6 +446,7 @@ draw    inc     <H_STARTED
         sta     <H_DIR
         lbsr    build
         lbsr    blit
+        lbsr    ovl
         lda     <shown                  show the screen just drawn, at the next vertical border
         eora    #1
         sta     <shown
@@ -473,11 +488,14 @@ build   lda     <dir
         stb     <parity
         ldx     #L_BG0                  the background of the parity
         ldy     #L_PIECES0
+        ldu     #L_DEC0
         tstb
         beq     @p0
         ldx     #L_BG1
         ldy     #L_PIECES1
+        ldu     #L_DEC1
 @p0     sty     <ptab
+        stu     <dtab
         ldu     #MAP
         ldy     #165                    660 bytes
 @bg     ldd     ,x++
@@ -505,12 +523,16 @@ build   lda     <dir
         std     ,u++
         leay    -1,y
         bne     @vc
-        lda     #PHYS_PIECES            the piece runs in slots 4 to 6
+        lda     #PHYS_PIECES            the piece runs and overlay lists in slots 3 to 6
+        sta     $FFA3
+        inca
         sta     $FFA4
         inca
         sta     $FFA5
         inca
         sta     $FFA6
+        lda     #$FF                    the block window holds nothing known after
+        sta     <curpg
 * the placements, in BuildViewBlockMap's order
 W       MACRO                           A = the wall type on side \2 of view cell \1
         ldx     <vcell+2*\1
@@ -637,7 +659,170 @@ W       MACRO                           A = the wall type on side \2 of view cel
         beq     @o24
         ldb     #24
         lbsr    put
-@o24    rts
+@o24    lbra    slots
+
+* slots: DrawViewSlots (ovl4:1E18), the decorations: for each slot in the draw order, each face's
+* overlay list for the wall type on the face's side (the baker's, tools/nbake.py bake_decor), the
+* entries whose column is in the slot's span, into OLIST
+slots   ldd     #OLIST
+        std     <optr
+        clr     <oi
+@s      ldx     #L_ORDER
+        ldb     <oi
+        lda     b,x
+        sta     <oslot
+        clr     <sdone
+        clr     <ofi
+@f      lda     <oslot                  the face: slot * 2 + 1 - ofi
+        lsla
+        inca
+        suba    <ofi
+        ldx     #L_FACES
+        ldb     a,x                     the direct page byte that holds its side, 0: none
+        beq     @nf
+        ldx     #0
+        abx
+        lda     ,x                      the side
+        ldb     <oslot
+        lslb
+        ldu     #vcell
+        ldx     b,u
+        ldb     a,x                     the wall type there
+        ldx     #L_DECK
+        abx
+        ldb     ,x                      its row, 0: no decorations
+        beq     @nf
+        stb     <tmp
+        lda     <oslot
+        lsla
+        adda    <ofi
+        ldb     #DK_ROW
+        mul
+        addb    <tmp
+        adca    #0
+        lslb
+        rola
+        ldx     <dtab
+        ldx     d,x                     the list
+        beq     @nf
+        tst     <sdone
+        bne     @have
+        pshs    x
+        ldb     <oslot
+        lbsr    span
+        inc     <sdone
+        puls    x
+@have   lda     <sright
+        cmpa    <sleft
+        blt     @ns                     nothing of the slot is seen
+        ldu     <optr
+@e      lda     ,x+                     the entry's column, $FF ends
+        cmpa    #$FF
+        beq     @ed
+        cmpa    <sleft
+        blo     @sk
+        cmpa    <sright
+        bhs     @sk
+        cmpu    #OLIST_END-4
+        bhs     @sk
+        ldd     ,x
+        std     ,u++
+        ldd     2,x
+        std     ,u++
+@sk     leax    4,x
+        bra     @e
+@ed     stu     <optr
+@nf     inc     <ofi
+        lda     <ofi
+        cmpa    #2
+        blo     @f
+@ns     inc     <oi
+        lda     <oi
+        cmpa    #18
+        lblo    @s
+        ldx     <optr
+        clr     ,x+
+        clr     ,x
+        rts
+
+* span: B = a slot: ComputeViewSpan (ovl4:0097), its columns into sleft and sright (sright < sleft:
+* none). Each view cell's front wall narrows it: a door by its two bounds (L_SPAND), any other wall
+* with a picture by its adjustment (L_SPANW): -40 none, -41 nothing seen, above 0 the right edge,
+* below 0 the left
+span    clr     <sleft
+        lda     #22
+        sta     <sright
+        lda     #18
+        mul
+        tfr     d,y
+        leax    L_SPANW,y
+        stx     <swp
+        tfr     y,d
+        lslb
+        rola
+        addd    #L_SPAND
+        std     <sdp
+        clr     <si
+@i      ldb     <si
+        lslb
+        ldu     #vcell
+        ldx     b,u
+        ldb     <front
+        ldb     b,x                     the cell's front wall type
+        stb     <shead
+        ldx     #L_FLAGS
+        abx
+        lda     ,x
+        bita    #8
+        bne     @door
+        ldx     #L_VMPSET
+        ldb     <shead
+        abx
+        tst     ,x
+        beq     @next                   no picture
+        ldx     <swp
+        ldb     <si
+        lda     b,x                     the adjustment
+        cmpa    #-40
+        beq     @next
+        cmpa    #-41
+        bne     @adj
+        lda     #22
+        sta     <sleft
+        clr     <sright
+        rts
+@adj    tsta
+        beq     @next
+        bmi     @neg
+        cmpa    <sright
+        bge     @next
+        sta     <sright
+        bra     @chk
+@neg    nega
+        cmpa    <sleft
+        ble     @next
+        sta     <sleft
+        bra     @chk
+@door   ldx     <sdp
+        ldb     <si
+        lslb
+        abx
+        lda     ,x
+        cmpa    <sleft
+        ble     @d2
+        sta     <sleft
+@d2     lda     1,x
+        cmpa    <sright
+        bge     @chk
+        sta     <sright
+@chk    lda     <sright
+        cmpa    <sleft
+        blt     @x
+@next   inc     <si
+        lda     <si
+        cmpa    #18
+        blo     @i
+@x      rts
 
 * putlive: A = a wall type, B = an op: put when the type is not 0 and not a door (IsSlotLive)
 putlive tsta
@@ -754,5 +939,150 @@ blit    lda     <shown                  the hidden screen's first three blocks i
         dec     <rowc
         lbne    @row
         rts
+
+* ovl: OLIST's overlays onto the hidden screen (still in slots 4 to 6 after blit), in order: each 8 by 8
+* block's pixels where its mask is 0, the screen's where it is F
+ovl     ldy     #OLIST
+@o      ldu     ,y++                    the block's address in the screen window, 0 ends
+        lbeq    @x
+        ldd     ,y++                    the overlay block: A its physical block, B its 64-byte slot
+        cmpa    <curpg
+        beq     @s
+        sta     BWINREG
+        sta     <curpg
+@s      lda     #64
+        mul
+        adda    #BWIN/256
+        tfr     d,x
+        lda     0,u
+        anda    32,x
+        ora     0,x
+        sta     0,u
+        lda     1,u
+        anda    33,x
+        ora     1,x
+        sta     1,u
+        lda     2,u
+        anda    34,x
+        ora     2,x
+        sta     2,u
+        lda     3,u
+        anda    35,x
+        ora     3,x
+        sta     3,u
+        lda     160,u
+        anda    36,x
+        ora     4,x
+        sta     160,u
+        lda     161,u
+        anda    37,x
+        ora     5,x
+        sta     161,u
+        lda     162,u
+        anda    38,x
+        ora     6,x
+        sta     162,u
+        lda     163,u
+        anda    39,x
+        ora     7,x
+        sta     163,u
+        lda     320,u
+        anda    40,x
+        ora     8,x
+        sta     320,u
+        lda     321,u
+        anda    41,x
+        ora     9,x
+        sta     321,u
+        lda     322,u
+        anda    42,x
+        ora     10,x
+        sta     322,u
+        lda     323,u
+        anda    43,x
+        ora     11,x
+        sta     323,u
+        lda     480,u
+        anda    44,x
+        ora     12,x
+        sta     480,u
+        lda     481,u
+        anda    45,x
+        ora     13,x
+        sta     481,u
+        lda     482,u
+        anda    46,x
+        ora     14,x
+        sta     482,u
+        lda     483,u
+        anda    47,x
+        ora     15,x
+        sta     483,u
+        lda     640,u
+        anda    48,x
+        ora     16,x
+        sta     640,u
+        lda     641,u
+        anda    49,x
+        ora     17,x
+        sta     641,u
+        lda     642,u
+        anda    50,x
+        ora     18,x
+        sta     642,u
+        lda     643,u
+        anda    51,x
+        ora     19,x
+        sta     643,u
+        lda     800,u
+        anda    52,x
+        ora     20,x
+        sta     800,u
+        lda     801,u
+        anda    53,x
+        ora     21,x
+        sta     801,u
+        lda     802,u
+        anda    54,x
+        ora     22,x
+        sta     802,u
+        lda     803,u
+        anda    55,x
+        ora     23,x
+        sta     803,u
+        lda     960,u
+        anda    56,x
+        ora     24,x
+        sta     960,u
+        lda     961,u
+        anda    57,x
+        ora     25,x
+        sta     961,u
+        lda     962,u
+        anda    58,x
+        ora     26,x
+        sta     962,u
+        lda     963,u
+        anda    59,x
+        ora     27,x
+        sta     963,u
+        lda     1120,u
+        anda    60,x
+        ora     28,x
+        sta     1120,u
+        lda     1121,u
+        anda    61,x
+        ora     29,x
+        sta     1121,u
+        lda     1122,u
+        anda    62,x
+        ora     30,x
+        sta     1122,u
+        lda     1123,u
+        anda    63,x
+        ora     31,x
+        sta     1123,u
+        lbra    @o
+@x      rts
 
         ENDSECTION

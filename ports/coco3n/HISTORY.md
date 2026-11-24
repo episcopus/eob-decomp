@@ -96,3 +96,29 @@ each the baker's to the pixel, on the level the program says it is on.
 
 Levels sharing a wall set get the same eleven colours for now, since their samples are walls alone; they will differ
 once decorations and monsters are in the samples.
+
+## N2b: decorations (2026-11-24)
+
+The notices, levers, niches, the rubble and the stairs are decorations: hand-drawn shapes cut from a picture per
+level (`brick1` to `brick3`, ...) by the records of the wall set's `.DAT`, chained to wall types by the level's
+script, drawn by `DrawSlotDecorations` for each of the 18 view slots, farthest first, clipped to the columns no
+nearer wall hides. `tools/nslots.py` transcribes the loader, the span and the drawing. Checked against the host
+port's screenshots, the model drew a black wedge where the host showed a sconce: a shape's transparent colour
+turned out to be VGA colour 0, not the cutter's code 0 (the driver translates the code and tests the colour).
+With that, every decoration in the door-lever and walk playtests is the host's pixel for pixel; what still
+differs is the floor items, the doors' leaves and the pointer.
+
+The CoCo draws decorations as overlay blocks: since the clip is in whole 8-pixel columns, everything a slot's
+decoration draws can be baked block by block, with a mask. The engine computes each slot's span with the decomp's
+own two tables, keeps the overlay entries in it while it builds the map, and after the walls' blit lays each
+block over the screen (`AND` the mask, `OR` the pixels). All 4,096 views of each of the twelve levels equal the
+model, and in MAME all 107 screens of the check equal the baker's, 40 of them with decorations. A planted fault
+(the span ignored) makes 147 of 1,024 views differ, so the check sees what it should.
+
+The palette per level now counts the decorations: views are sampled with them drawn, plus every shape's pixels.
+The three brick levels no longer share one palette, and the rubble's light grey has a register of its own.
+
+The redraw is 88 ms on average (75 to 157 with the rubble's big overlay); a level change is 1.27 s, the packs
+being about 200 KB with their decorations.
+
+![The rubble at the start, in MAME](docs/img/n2-decor-mame.png)

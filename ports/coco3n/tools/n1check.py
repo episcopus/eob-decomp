@@ -48,17 +48,6 @@ def _move(lv, cell, d, key):
     return cell, d
 
 
-class Baked:
-    """a level as the baker makes it: its palettes, native blocks, tables and the play screen"""
-
-    def __init__(self, n, play):
-        self.lv = lv = nb.Level(n)
-        self.top, self.bottom, view = nb.choose_bands(lv, play)
-        self.nat = nb.Native(view)
-        self.bg, self.pieces = nb.bake_tables(lv, self.nat)
-        self.screen = npal.convert_play(play, lv.cols, self.top, self.bottom, view)
-
-
 def main(argv) -> int:
     shots = Path(argv[1])
     play = nb.playfield_page()
@@ -72,7 +61,7 @@ def main(argv) -> int:
     for name, cell, d, n in rows:
         cell, d, n = int(cell), int(d), int(n)
         if n not in levels:
-            levels[n] = Baked(n, play)
+            levels[n] = nb.Baked(n, play)
         b = levels[n]
         lv, top, bottom = b.lv, b.top, b.bottom
         if prev is not None and not name.endswith("POKE.png"):
@@ -84,7 +73,7 @@ def main(argv) -> int:
                       % (name, n, cell, d, *want))
         prev = (n, cell, d)
         g = bytearray(b.screen)
-        v = nb.native_view_gime(b.nat, nb.native_map(lv, b.bg, b.pieces, cell, d))
+        v = b.native_gime(cell, d)
         for y in range(120):
             g[y * 160:y * 160 + 88] = v[y * 88:(y + 1) * 88]
         px = Image.open(shots / name).convert("RGB").load()

@@ -151,6 +151,32 @@ view has colours of its own and takes none from the view, and the interface pane
   is baked for each band (N4). More bands inside the view were measured by the palette study at about 1 %
   (`../coco3/docs/PALETTE-STUDY.md`): the gamut, not the registers, is the limit there, so none is planned.
 
+### 4.2 What is drawn over the walls: overlay blocks (N2b)
+
+After the walls, `DrawViewSlots` (ovl4:1E18) draws each of the 18 view slots, farthest first: its
+decorations, items, door leaf, monsters and missiles, each clipped to the slot's span, the 8-pixel columns no
+nearer wall hides (`ComputeViewSpan`, ovl4:0097). `tools/nslots.py` transcribes them as the model; the
+decorations are done. Because the span is in whole blocks, what a slot draws can be baked per block: for each
+slot, face and decorated wall type, the baker renders the decoration chain as `DrawSlotDecorations` does and
+keeps each block it touches as an overlay block (32 bytes of pixels and 32 of mask, dithered at its place).
+The program computes each slot's span (the decomp's two tables, in the level's tables), keeps the entries of
+the slot's lists whose column is in it, and after the walls' blit applies them in order, `(screen AND mask)
+OR pixels`. The result is the decomp's view exactly: all 4,096 views of all twelve levels are the model's,
+and the model is the host's on every decoration of the door-lever and walk playtests.
+
+Two facts found on the way, now in the model: a shape's transparent colour is VGA colour 0, not its code 0
+(`DrawShape` translates a code through the shape's table and skips colour 0; the cutter gives code 0 to the
+first colour it meets and to every colour past the sixteenth, which are then drawn in the first colour); and
+no decoration record of any level uses the parity flag (bit 1), so the parity's second set of lists is the
+first.
+
+| Per level | Brick | Blue | Drow | Green | Xanatha |
+|---|---:|---:|---:|---:|---:|
+| overlay blocks (64 bytes) | 1,065 to 1,152 | 768 to 1,539 | 832 to 887 | 879 to 919 | 851 |
+| the pack (walls, decorations, tables, lists) | about 200 KB | up to 240 KB | about 180 KB | about 190 KB | about 180 KB |
+
+The redraw with decorations averages 88 ms in MAME (75 to 157), a level change 1.27 s.
+
 Not done in N1, in order of the plan: decorations, doors' leaves, items, monsters, the compass, the pointer; the other
 eleven levels; only changed blocks redrawn; the copy by stack moves (about half the cycles).
 
@@ -171,7 +197,7 @@ The project's rule holds here: evidence or it did not happen, and tools write th
 | Step | What | Done when |
 |---|---|---|
 | N1 | the 3D view's walls, natively; walking level 1; the two palettes and the split (section 4.1) | done |
-| N2 | the whole view: decorations, doors and their animation, items on the floor, the compass; all twelve levels baked (five wall sets); the level pack read from the card on a level change; stairs | every view of every level equals the model; the model equals the host's shots (decorations, doors, items included). Done so far (N2a): the walls of all twelve levels (4,096 views each against the model), `LEVELS.PAK` and the engine's loader, a level change in 0.85 s in MAME; stairs wait for the scripts (N6), N and P stand in |
+| N2 | the whole view: decorations, doors and their animation, items on the floor, the compass; all twelve levels baked (five wall sets); the level pack read from the card on a level change; stairs | every view of every level equals the model; the model equals the host's shots (decorations, doors, items included). Done so far: N2a, the walls of all twelve levels (4,096 views each against the model), `LEVELS.PAK` and the engine's loader, N and P for the stairs until the scripts (N6); N2b, the wall decorations as overlay blocks (section 4.2), every view of every level against the model, the model against the host's shots |
 | N3 | monsters in the view: pictures pre-scaled and pre-mirrored, masked blits; their records and movement | views with monsters against the host's |
 | N4 | the interface: portraits, panels, text and fonts, the pointer (save-under on two screens), the mouse and joystick, the inventory and character screens | the playtests' menus and screens on the CoCo against the host's |
 | N5 | the rules: characters, items, combat, spells, monsters' turns, in native C, with the host build beside the decomp's port | level D passes on the goldens and playtests |

@@ -106,10 +106,13 @@ def bottom_palette(play: bytes, cols, shared: list[int]) -> list[int]:
     return shared + choose(ps.Hist(cnt, False), shared, 16 - NSHARED)
 
 
-def top_palette(pages, cols, shared: list[int]) -> list[int]:
-    """the level's 16 above the split: the shared four, then the twelve that best show the view's pixels
-    in `pages` (VGA pages of the level's views), dithered"""
+def top_palette(pages, cols, shared: list[int], extra: Counter | None = None) -> list[int]:
+    """the level's 16 above the split: the shared five, then the eleven that best show the view's pixels
+    in `pages` (VGA pages of the level's views) and the colours of `extra` (what the level draws over its
+    walls: decorations now, monsters and items as they come), dithered"""
     cnt = Counter(cols[p[y * 320 + x]] for p in pages for y in range(VIEW[3] + 1) for x in range(VIEW[2] + 1))
+    if extra:
+        cnt.update(extra)
     return shared + choose(ps.Hist(cnt, True), shared, 16 - NSHARED)
 
 

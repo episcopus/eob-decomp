@@ -15,7 +15,7 @@ what=${1:-build}
 build() {
   mkdir -p $O
   "$PY" tools/nbake.py level 1 $O --png > $O/bake.log
-  if [ ! -f $O/LEVELS.PAK ] || [ tools/nbake.py -nt $O/LEVELS.PAK ] || [ tools/npal.py -nt $O/LEVELS.PAK ]; then
+  if [ ! -f $O/LEVELS.PAK ] || [ tools/nbake.py -nt $O/LEVELS.PAK ] || [ tools/npal.py -nt $O/LEVELS.PAK ] || [ tools/nslots.py -nt $O/LEVELS.PAK ]; then
     "$PY" tools/nbake.py levels $O/LEVELS.PAK
   fi
   docker_run sh -c "set -e

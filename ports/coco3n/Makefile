@@ -7,7 +7,7 @@ help:
 	@echo "make n1          bake level 1, assemble, the boot disk and the card (build/n1)"
 	@echo "make n1-check    boot it in headless MAME, walk, time the redraws, every screen against the baker's"
 	@echo "make n1-play     the same in an XRoar window (UP, DOWN, LEFT, RIGHT, F1, F2)"
-	@echo "make bake-check  the baked tables against the decomp's view model, every cell and facing of level 1"
+	@echo "make bake-check [N=1]  the baked tables against the decomp's view model, walls and decorations, every cell and facing"
 	@echo "make viewref     the view model against the host port's walk playtest screenshots"
 	@echo "make palette [N=1]  level N's two palettes (docs/PLAN.md 4.1): the play screen beside the VGA's, and the errors"
 
@@ -21,10 +21,10 @@ n1-play:
 	scripts/n1.sh play
 
 bake-check:
-	$(PY) tools/nbake.py check 1
+	$(PY) tools/nbake.py check $(or $(N),1)
 
 viewref:
-	$(PY) tools/viewref.py 1 ../../build/port/playtest/walk/*.png --out build/n1/viewref
+	$(PY) tools/viewref.py 1 ../../build/port/playtest/walk/*.png ../../build/port/playtest/door-lever/0[1-9]*.png --all --slots --out build/n1/viewref
 
 N ?= 1
 palette:

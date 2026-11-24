@@ -1,0 +1,294 @@
+#!/usr/bin/env python3
+"""nslots.py: the model of what the 3D view draws over its walls (step N2), the decomp's functions
+transcribed as nbake.py's model_map transcribes BuildViewBlockMap.
+
+DrawViewFrame (src/EOV4.C:1304) draws the block map, then DrawViewSlots (ovl4:1E18) walks the 18 view
+slots in the order of gViewDrawOrder, farthest first: for each, ComputeViewSpan (ovl4:0097) narrows
+region 5 to the 8-pixel columns no nearer wall hides, and when that span is not empty the slot's
+decorations, items, door, monsters and missiles are drawn, clipped to it. This module has the span and
+the decorations (DrawSlotDecorations, ovl4:1091); the others join it as N2 and N3 add them.
+
+The level's decorations are what LoadLevel (ovl3:0A7C) loads from the level's .INF records, in order: a
+0xEC record loads a decoration picture and its .DAT (LoadWallSet, ovl3:004F); a wall type record
+(DefineWallType, ovl3:01C8) copies the chain of .DAT records it names into the level's wall records and
+cuts each rectangle a record uses out of the picture loaded last, once per rectangle number, into a
+4-bit shape (MCGA.OVL GetSpriteCell: the colours in the order met, code 0 the first and every colour past
+the sixteenth; DrawShape draws each code's colour and skips colour 0, MCGA.ASM 1CAB, the `xlat` and the
+test of the colour, not of the code).
+
+The decomp's tables are read from the data image (build/port/dgroup.bin, `make port-image`, which
+proves it equal to EOB.EXE's).
+"""
+from __future__ import annotations
+
+import struct
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parents[2]
+sys.path.insert(0, str(HERE))
+import nbake as nb  # noqa: E402
+import wwfmt  # noqa: E402
+
+DGROUP = REPO / "build" / "port" / "dgroup.bin"
+_DG = None
+
+
+def dg() -> bytes:
+    global _DG
+    if _DG is None:
+        _DG = DGROUP.read_bytes()
+    return _DG
+
+
+def sbytes(off, n):
+    return [b - 256 if b > 127 else b for b in dg()[off:off + n]]
+
+
+def swords(off, n):
+    return list(struct.unpack_from("<%dh" % n, dg(), off))
+
+
+VIEW_RIGHT = 22
+ADJUST_SKIP, ADJUST_EMPTY = -40, -41
+SIDE_PTR = {0xA9C6: "front", 0xEFB9: "right", 0xEFD0: "left"}   # gViewFrontSide, gViewRightSide, gViewLeftSide
+
+
+class Tables:
+    def __init__(self):
+        self.span_wall = sbytes(0x6B82, 324)       # gSpanWallClip
+        self.span_door = sbytes(0x6CC6, 648)       # gSpanDoorClip
+        self.faces = []                            # gWallFaces: 36 far pointers to the three side bytes, or none
+        for i in range(36):
+            off, seg = struct.unpack_from("<HH", dg(), 0x7018 + 4 * i)
+            self.faces.append(SIDE_PTR[off] if (off or seg) else None)
+        self.wall_off = sbytes(0x70A8, 36)         # gWallOffsets
+        self.xbias = swords(0x70CC, 18)            # gWallXBias
+        self.posx = swords(0x1D61, 18 * 5 * 2)[0::2]   # gViewPosX, interleaved with gViewPosY
+        self.draw_order = list(dg()[0x7278:0x7278 + 18])   # gViewDrawOrder
+
+
+T = None
+
+
+def tables() -> Tables:
+    global T
+    if T is None:
+        T = Tables()
+    return T
+
+
+class Shape:
+    """a 4-bit shape as GetSpriteCell cuts it and DrawShape draws it: w by h pixels, None where
+    transparent, else the VGA index"""
+
+    def __init__(self, page: bytes, col: int, y: int, cols: int, rows: int):
+        self.w, self.h = cols * 8, rows
+        codes, table, self.px = {}, [], []
+        for r in range(rows):
+            for c in range(cols * 8):
+                v = page[(y + r) * 320 + col * 8 + c]
+                if v not in codes:
+                    codes[v] = len(table) if len(table) < 16 else 0
+                    if len(table) < 16:
+                        table.append(v)
+                self.px.append(table[codes[v]] or None)     # DrawShape: the code's colour; colour 0 is not drawn
+
+
+class WallRec:
+    def __init__(self, raw: bytes):
+        self.cells = list(raw[0:10])
+        self.next = raw[10]
+        self.flags = raw[11]
+        self.x = list(struct.unpack_from("<10h", raw, 12))
+        self.y = list(struct.unpack_from("<10h", raw, 32))
+
+
+def find(name: str, lv) -> bytes:
+    for pak in ["EOBDATA%d.PAK" % nb.LEVEL_PAK[lv.n]] + ["EOBDATA%d.PAK" % k for k in range(1, 7)]:
+        try:
+            return wwfmt.find("%s:%s" % (pak, name.upper()), nb.EOB)
+        except Exception:
+            continue
+    raise SystemExit("nslots: %s is in no PAK" % name)
+
+
+class Decor:
+    """a level's decorations: the wall records, each wall type's chain head (1-based, 0 none), the shapes"""
+
+    def __init__(self, lv):
+        inf = lv.inf
+        p = 2 + 12 + 0x18 + 4 + 5 + 13 + 13
+        while inf[p] != 0xFF:
+            p += 2
+        p += 1 + 0x1A4
+        count = struct.unpack_from("<H", inf, p)[0]
+        p += 2
+        self.walls: list[WallRec] = []
+        self.head = [0] * 256
+        self.shapes: dict[int, Shape] = {}
+        page = dat = None
+        for _ in range(count):
+            op = inf[p]
+            p += 1
+            if op == 0xEC:
+                screen = inf[p:p + 12].split(b"\0")[0].decode()
+                file = inf[p + 12:p + 24].split(b"\0")[0].decode()
+                page, _ = wwfmt.unpack(find(screen + ".CPS", lv))
+                raw = find(file, lv)
+                nd = struct.unpack_from("<H", raw, 0)[0]
+                recs = [raw[2 + 52 * i:2 + 52 * (i + 1)] for i in range(nd)]
+                q = 2 + 52 * nd
+                nr = struct.unpack_from("<H", raw, q)[0]
+                rects = [struct.unpack_from("<4h", raw, q + 2 + 8 * i) for i in range(nr)]
+                dat = (recs, rects)
+                p += 0x18
+                continue
+            kind, _vset, rec, _hnd, _flags = inf[p:p + 5]
+            p += 5
+            rec = rec - 256 if rec > 127 else rec
+            self.head[kind] = len(self.walls) + 1
+            if rec == -1:
+                self.head[kind] = 0
+                continue
+            while rec != -1:
+                w = WallRec(dat[0][rec])
+                for c in w.cells:
+                    if c != 0xFF and c not in self.shapes:
+                        self.shapes[c] = Shape(page, *dat[1][c])
+                self.walls.append(w)
+                rec = w.next
+                if rec:
+                    w.next = len(self.walls) + 1
+                else:
+                    rec = -1
+
+
+def view_cells(cell: int, d: int):
+    return [(cell + nb.VIEW_CELL_OFFSETS[d * 18 + i]) & 0x3FF for i in range(18)]
+
+
+def span(lv, cells, front, slot):
+    """ComputeViewSpan: the slot's visible columns [left, right)"""
+    t = tables()
+    left, right = 0, VIEW_RIGHT
+    for i in range(18):
+        heading = lv.side(cells[i], front)
+        if not (lv.flags[heading] & 8):
+            adjust = t.span_wall[slot * 18 + i]
+            if lv.vmp_set[heading] == 0 or adjust == ADJUST_SKIP:
+                continue
+            if adjust == ADJUST_EMPTY:
+                left, right = VIEW_RIGHT, 0
+                break
+            if adjust > 0 and right > adjust:
+                right = adjust
+            if adjust < 0 and -adjust > left:
+                left = -adjust
+        else:
+            j = (slot * 18 + i) * 2
+            if t.span_door[j] > left:
+                left = t.span_door[j]
+            if t.span_door[j + 1] < right:
+                right = t.span_door[j + 1]
+        if right < left:
+            break
+    return left, right
+
+
+def draw_shape(view, shape: Shape, x, y, clip, flipped=False, out=None):
+    """DrawShapeClipped and DrawShapeClippedFlipped into a 176 by 120 view, clipped to columns clip;
+    out, when given, collects (x, y, index) of every pixel drawn"""
+    x &= -2
+    x0, x1 = clip[0] * 8, clip[1] * 8
+    for r in range(shape.h):
+        yy = y + r
+        if not 0 <= yy < 120:
+            continue
+        for c in range(shape.w):
+            v = shape.px[r * shape.w + (shape.w - 1 - c if flipped else c)]
+            if v is None:
+                continue
+            xx = x + c
+            if x0 <= xx < x1:
+                view[yy * 176 + xx] = v
+                if out is not None:
+                    out.append((xx, yy, v))
+
+
+def decorations(lv, dec: Decor, cells, sides, parity, slot):
+    """DrawSlotDecorations: the (shape, x, y, flipped) it draws for one slot, in order (face B, then A)"""
+    t = tables()
+    out = []
+    for face in (2 * slot + 1, 2 * slot):
+        side = t.faces[face]
+        if side is None:
+            continue
+        out += face_draws(lv, dec, lv.side(cells[slot], sides[side]), slot, face, parity)
+    return out
+
+
+def face_draws(lv, dec: Decor, kind, slot, face, parity):
+    """one face of DrawSlotDecorations (face 2 * slot + 1 is its first, B; 2 * slot its second, A) for a wall
+    type: the (shape, x, y, flipped) of its chain, in order"""
+    t = tables()
+    out = []
+    if True:
+        n = dec.head[kind]
+        while n > 0:
+            n -= 1
+            w = dec.walls[n]
+            delta = t.wall_off[face]
+            if face == 2 * slot and ((w.flags & 1) or ((w.flags & 2) and parity)):
+                delta = -delta
+            seg = abs(delta) - 1
+            spr = w.cells[seg]
+            if spr != 0xFF:
+                sh = dec.shapes[spr]
+                bias = 0
+                if face == 2 * slot:
+                    bias = t.posx[slot * 5 + 4] if w.flags & 4 else t.xbias[slot]
+                if delta >= 0:
+                    x = w.x[seg] + bias
+                else:
+                    x = 0xB0 - w.x[seg] + bias - sh.w
+                out.append((sh, x, w.y[seg], delta < 0))
+            n = w.next
+    return out
+
+
+def model_slots(lv, dec: Decor, cell: int, d: int, view: list[int], record=None):
+    """DrawViewSlots over a view the walls are drawn in (nbake.model_view): the decorations, in place.
+    record(slot, clip, draws), when given, is told each slot drawn"""
+    t = tables()
+    cells = view_cells(cell, d)
+    sides = {"front": (d + 2) & 3, "right": (d + 1) & 3, "left": (d + 3) & 3}
+    parity = ((cell >> 5) + (cell & 31) + d) & 1
+    for i in range(18):
+        slot = t.draw_order[i]
+        clip = span(lv, cells, sides["front"], slot)
+        if clip[1] < clip[0]:
+            continue
+        draws = decorations(lv, dec, cells, sides, parity, slot)
+        for sh, x, y, fl in draws:
+            draw_shape(view, sh, x, y, clip, fl)
+        if record:
+            record(slot, clip, draws)
+    return view
+
+
+def full_view(lv, dec, cell, d):
+    v = nb.model_view(lv, nb.model_map(lv, cell, d))
+    return model_slots(lv, dec, cell, d, v)
+
+
+if __name__ == "__main__":
+    lv = nb.Level(int(sys.argv[1]) if len(sys.argv) > 1 else 1)
+    dec = Decor(lv)
+    print("nslots: level %d: %d wall records, %d shapes, %d wall types with decorations"
+          % (lv.n, len(dec.walls), len(dec.shapes), sum(1 for h in dec.head if h)))
+    t = tables()
+    print("draw order", t.draw_order)
+    print("faces", t.faces)
+    print("offsets", t.wall_off)
