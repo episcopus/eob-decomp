@@ -1,0 +1,94 @@
+#!/usr/bin/env python3
+"""n1check.py: MAME's snapshots of step N1 against the baker's screens (scripts/n1.sh check).
+
+  n1check.py SHOTS_DIR
+
+SHOTS_DIR/shots.txt (lua/n1.lua) names each snapshot with the party's cell and facing as the program
+had them. The expected screen is the baker's: the play screen through the level's palette set, and
+the view from the native map of that cell and facing (tools/nbake.py, whose `check` proves that map
+draws the model's view, and whose model tools/viewref.py proves against the host port). A snapshot is
+640 by 239, the 320 by 200 picture from line 22 with each pixel doubled (ports/coco3/tools/viewcheck.py).
+Every pixel of every snapshot must be the expected one. The party's moves are checked as well: each
+cell and facing must be what the decomp's rule gives for the key from the one before (a POKE shot
+is a cell and facing the harness set, to see the view at places the walk does not reach).
+"""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import nbake as nb  # noqa: E402
+import palset  # noqa: E402
+from gime import GAMUT  # noqa: E402
+from PIL import Image  # noqa: E402
+
+TOP = 22
+
+
+def expect_move(lv, cell, d, key):
+    """the party after a key (src/kern/n1.asm's act, which is the PC's MoveForward and the others over StepIfOpen)"""
+    if key == "F1":
+        return cell, (d + 3) & 3
+    if key == "F2":
+        return cell, (d + 1) & 3
+    h = (d + {"UP": 0, "DOWN": 2, "LEFT": 3, "RIGHT": 1}[key]) & 3
+    t = (cell + nb.DIR_CELL_OFFSET[h]) & 0x3FF
+    if lv.flags[lv.side(t, (h + 2) & 3)] & 1:
+        return t, d
+    return cell, d
+
+
+def main(argv) -> int:
+    shots = Path(argv[1])
+    lv = nb.Level(1)
+    play = nb.playfield_page()
+    pal, view, pset = nb.choose_palette(lv, play)
+    nat = nb.Native(view)
+    bg, pieces = nb.bake_tables(lv, nat)
+    screen = palset.convert(pset, play)
+    bad = moves = 0
+    rows = [ln.split() for ln in (shots / "shots.txt").read_text().splitlines() if ln.strip()]
+    if not rows:
+        print("n1check: no snapshots")
+        return 1
+    prev = None
+    for name, cell, d in rows:
+        cell, d = int(cell), int(d)
+        if prev is not None and not name.endswith("POKE.png"):
+            key = name[3:-4]
+            want = expect_move(lv, prev[0], prev[1], key)
+            if want != (cell, d):
+                moves += 1
+                print("n1check: %s: the party is at %d facing %d, the rule says %d facing %d" % (name, cell, d, *want))
+        prev = (cell, d)
+        g = bytearray(screen)
+        v = nb.native_view_gime(nat, nb.native_map(lv, bg, pieces, cell, d))
+        for y in range(120):
+            g[y * 160:y * 160 + 88] = v[y * 88:(y + 1) * 88]
+        px = Image.open(shots / name).convert("RGB").load()
+        diff = 0
+        for y in range(200):
+            for x in range(320):
+                b = g[y * 160 + x // 2]
+                want = GAMUT[pal[(b >> 4) if x % 2 == 0 else (b & 15)]]
+                if px[2 * x, TOP + y] != want:
+                    diff += 1
+        bad += diff != 0
+        print("n1check: %-14s cell %4d (x %2d, y %2d) facing %d: %s" % (
+            name, cell, cell & 31, cell >> 5, d, "the same" if diff == 0 else "%d pixels differ" % diff))
+    print("n1check: %d snapshots, %d differ from the baker's screen, %d moves off the rule" % (len(rows), bad, moves))
+    return 1 if bad or moves else 0
+
+
+def pokes(lv, k=40):
+    """`k` (cell, facing) pairs spread over the level's floor, for lua/n1.lua's N1_POKES"""
+    cells = nb.sample_cells(lv, k)
+    return " ".join("%d:%d" % (c, i % 4) for i, c in enumerate(cells))
+
+
+if __name__ == "__main__":
+    if sys.argv[1:2] == ["pokes"]:
+        print(pokes(nb.Level(1), int(sys.argv[2])))
+        sys.exit(0)
+    sys.exit(main(sys.argv))

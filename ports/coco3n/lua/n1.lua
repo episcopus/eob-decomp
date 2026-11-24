@@ -1,0 +1,84 @@
+-- n1.lua: step N1 in headless MAME (scripts/n1.sh check). Boots as a user would (Disk BASIC types
+-- LOADM"BOOT":EXEC), waits for the program's "N1", then presses each key of N1_KEYS, waits for the
+-- redraw it causes and saves a snapshot (NN-KEY.png in N1_OUT) with the party's cell and facing in
+-- N1_OUT/shots.txt. Every redraw is timed by two write taps: the program counts a draw's start at
+-- $F0 and its showing (after the flip at the vertical sync) at $F1 (src/kern/n1.asm).
+local m = manager.machine
+pcall(function() m.ioport.ports[":screen_config"].fields["Monitor Type"].user_value = 1 end)
+local sp = m.devices[":maincpu"].spaces["program"]
+local out = os.getenv("N1_OUT")
+local keys = os.getenv("N1_KEYS") or
+  "UP UP F2 UP UP UP F1 F1 UP UP DOWN LEFT RIGHT F2 F2 UP UP UP F1 UP UP UP UP F2 UP UP"
+local fields = {UP = {3, 0x08}, DOWN = {3, 0x10}, LEFT = {3, 0x20}, RIGHT = {3, 0x40}, F1 = {6, 0x20}, F2 = {6, 0x40}}
+local function field(row, mask)
+  for name, f in pairs(m.ioport.ports[":row" .. row].fields) do
+    if f.mask == mask and name ~= "Keyboard" then return f end
+  end
+  error("no field " .. mask .. " in row " .. row)
+end
+local log = assert(io.open(out .. "/shots.txt", "w"))
+local tstart, times = nil, {}
+local tap1 = sp:install_write_tap(0xF0, 0xF0, "n1start", function(o, d, mk) tstart = m.time:as_double() end)
+local tap2 = sp:install_write_tap(0xF1, 0xF1, "n1drawn", function(o, d, mk)
+  if tstart then times[#times + 1] = m.time:as_double() - tstart end
+end)
+local function state()
+  return (sp:read_u8(0xF2) << 8) | sp:read_u8(0xF3), sp:read_u8(0xF4)
+end
+emu.wait(4)
+m.natkeyboard:post('LOADM"BOOT":EXEC\r')
+local t0 = m.time:as_double()
+while not (sp:read_u8(0xFE) == 0x4E and sp:read_u8(0xFF) == 0x31) do
+  emu.wait(0.05)
+  if m.time:as_double() - t0 > 90 then print("n1: the program did not start"); m.screens[":screen"]:snapshot(out .. "/fail.png"); m:exit(); return end
+end
+print(string.format("n1: the first view shown %.2f s after the LOADM", m.time:as_double() - t0))
+times = {}                                    -- Disk BASIC writes $F0 and $F1 too: only the program's draws count
+emu.wait(0.2)
+local n = 0
+local c, d = state()
+m.screens[":screen"]:snapshot(string.format("%s/%02d-start.png", out, n))
+log:write(string.format("%02d-start.png %d %d\n", n, c, d))
+for k in string.gmatch(keys, "%S+") do
+  n = n + 1
+  local drawn = sp:read_u8(0xF1)
+  local f = field(fields[k][1], fields[k][2])
+  f:set_value(1)
+  emu.wait(0.05)
+  f:clear_value()
+  local w0 = m.time:as_double()
+  while sp:read_u8(0xF1) == drawn and m.time:as_double() - w0 < 2 do emu.wait(0.01) end
+  emu.wait(0.1)
+  c, d = state()
+  local name = string.format("%02d-%s.png", n, k)
+  m.screens[":screen"]:snapshot(out .. "/" .. name)
+  log:write(string.format("%s %d %d\n", name, c, d))
+end
+-- N1_POKES "cell:dir ...": the harness sets the party there (cell at $80, the facing at $82, one more
+-- than wanted) and presses F1, which turns it left and draws: views the walk cannot reach
+for c0, d0 in string.gmatch(os.getenv("N1_POKES") or "", "(%d+):(%d+)") do
+  n = n + 1
+  c0, d0 = tonumber(c0), tonumber(d0)
+  sp:write_u8(0x80, c0 >> 8)
+  sp:write_u8(0x81, c0 & 255)
+  sp:write_u8(0x82, (d0 + 1) & 3)
+  local drawn = sp:read_u8(0xF1)
+  local f = field(6, 0x20)
+  f:set_value(1)
+  emu.wait(0.05)
+  f:clear_value()
+  local w0 = m.time:as_double()
+  while sp:read_u8(0xF1) == drawn and m.time:as_double() - w0 < 2 do emu.wait(0.01) end
+  emu.wait(0.1)
+  c, d = state()
+  local name = string.format("%02d-POKE.png", n)
+  m.screens[":screen"]:snapshot(out .. "/" .. name)
+  log:write(string.format("%s %d %d\n", name, c, d))
+end
+log:close()
+local sum, lo, hi = 0, 1e9, 0
+for _, t in ipairs(times) do sum = sum + t; lo = math.min(lo, t); hi = math.max(hi, t) end
+print(string.format("n1: %d redraws, from the key's draw start to the flip: mean %.1f ms, min %.1f, max %.1f",
+  #times, 1000 * sum / #times, 1000 * lo, 1000 * hi))
+tap1, tap2 = nil, nil
+m:exit()

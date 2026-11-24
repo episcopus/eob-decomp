@@ -1,0 +1,557 @@
+* n1.asm: step N1 of the native port, the dungeon's view on its own (docs/PLAN.md). The party walks
+* level 1's maze; the view is drawn by the native renderer from the baker's tables (tools/nbake.py).
+* Nothing is computed that the baker could compute: the program builds a map of 330 block numbers
+* (the floor's parity picks one of two backgrounds, then each of BuildViewBlockMap's 25 placements
+* stores its run of blocks for the wall set it draws), and copies 330 blocks of 32 bytes to the
+* hidden screen, which is shown at the next vertical sync.
+*
+* Boot: boot1 (src/boot/boot1.asm, from ports/coco3) loads this program (GAME.BIN) and START.IMG,
+* whose blocks it puts in physical memory: the native blocks from $00, the level's tables at $20 and
+* $21, the piece runs at $22 to $24, the play screen in both screens ($30 to $33, $34 to $37).
+*
+* The CPU's map while the game runs:
+*   $0000-$00FF  direct page: variables (ide.asm keeps $78 to $7B), the harness's words at $F0 to $FF
+*   $0100-$0BFF  stack
+*   $0C00-$0FFF  the view's map: 330 block numbers (physical block, 32-byte slot)
+*   $1000-$1FFF  this program
+*   $2000-$5FFF  the level's tables (physical $20, $21)
+*   $6000-$7FFF  the window a native block is read through (one physical block of 256 blocks)
+*   $8000-$DFFF  the piece runs while the map is built, then the hidden screen's first 24 KB
+*   $E000-$FFFF  as boot1 left it ($3F, the vectors)
+* Keys: UP forward, DOWN back, LEFT and RIGHT step sideways, F1 and F2 turn (as the PC's arrows and
+* the port's turn keys).
+* Assemble: lwasm --6809 --format=decb -Ibuild/n1 -o GAME.BIN src/kern/n1.asm
+
+        INCLUDE level.inc               the baker's symbols (L_MAZE, L_PIECES0, START_CELL, ...)
+
+MAP             EQU     $0C00
+BWIN            EQU     $6000
+BWINREG         EQU     $FFA3
+SWIN            EQU     $8000
+
+* direct page
+cell            EQU     $80             word: the party's cell, 0 to 1023
+dir             EQU     $82             byte: its facing, 0 north to 3 west
+front           EQU     $83             the cell sides that face the party, are on its right, on its left
+right           EQU     $84
+left            EQU     $85
+parity          EQU     $86
+ptab            EQU     $87             word: L_PIECES0 or L_PIECES1
+curpg           EQU     $89             the physical block in the block window
+rowc            EQU     $8A
+colc            EQU     $8B
+tmp             EQU     $8C
+shown           EQU     $8D             the screen on view: 0 A, 1 B
+keys            EQU     $8E             the keys down: bit 0 UP, 1 DOWN, 2 LEFT, 3 RIGHT, 4 F1, 5 F2
+prev            EQU     $8F
+hold            EQU     $90
+level           EQU     $91
+k1              EQU     $92
+k2              EQU     $93
+vcell           EQU     $A0             18 words: the maze address of each view cell (to $C3)
+* the harness's words (lua/n1.lua): written for it, read by nothing here
+H_STARTED       EQU     $F0             a draw starts: the count
+H_DRAWN         EQU     $F1             a draw is on screen: the count
+H_CELL          EQU     $F2
+H_DIR           EQU     $F4
+H_FRAMES        EQU     $F6             word: vertical syncs seen
+H_MAGIC         EQU     $FE             "N1" once the first view is shown
+
+        ORG     $1000
+start   orcc    #$50
+        lds     #$0C00
+        clra
+        tfr     a,dp
+        ldx     #$0080                  the variables at zero (ide.asm's $78 to $7B are below)
+@z      clr     ,x+
+        cmpx    #$0100
+        bne     @z
+        lda     #PHYS_LEVEL             the level's tables
+        sta     $FFA1
+        inca
+        sta     $FFA2
+        lda     #$FF
+        sta     <curpg
+        lda     #$80                    graphics, one line a row
+        sta     $FF98
+        lda     #$3E                    200 lines, 160 bytes a line, 16 colours
+        sta     $FF99
+        clr     $FF9A                   border black
+        clr     $FF9C
+        clr     $FF9F
+        ldx     #L_PAL                  the level's 16 colours
+        ldu     #$FFB0
+@p      lda     ,x+
+        sta     ,u+
+        cmpu    #$FFC0
+        bne     @p
+        ldd     #PHYS_SCRA*$400         screen A on view
+        std     $FF9D
+        clr     <shown
+        ldd     #START_CELL
+        std     <cell
+        lda     #START_DIR
+        sta     <dir
+        lda     #LEVELN
+        sta     <level
+        lbsr    draw
+        ldd     #$4E31                  "N1"
+        std     <H_MAGIC
+
+* the loop: a frame at a time, a key acted on when it goes down, and again every 10 frames it is held
+loop    lbsr    vsync
+        lbsr    scan
+        lda     <keys
+        beq     @none
+        eora    <prev
+        anda    <keys                   the keys that went down
+        bne     @act
+        inc     <hold
+        lda     <hold
+        cmpa    #10
+        blo     @next
+        lda     <keys
+@act    clr     <hold
+        lbsr    act
+        lbsr    draw
+        bra     @next
+@none   clr     <hold
+@next   lda     <keys
+        sta     <prev
+        bra     loop
+
+* act: A = keys; the first of them moves or turns the party
+act     bita    #$10
+        beq     @a1
+        lda     <dir                    F1: turn left
+        deca
+        anda    #3
+        sta     <dir
+        rts
+@a1     bita    #$20
+        beq     @a2
+        lda     <dir                    F2: turn right
+        inca
+        anda    #3
+        sta     <dir
+        rts
+@a2     ldb     <dir
+        bita    #$01
+        bne     step                    UP: forward
+        addb    #2
+        bita    #$02
+        bne     step                    DOWN: back
+        addb    #1
+        bita    #$04
+        bne     step                    LEFT: dir + 3
+        addb    #2
+        bita    #$08
+        bne     step                    RIGHT: dir + 1 (+ 5)
+        rts
+
+* step: B = a heading (any multiple of 4 added): StepIfOpen (0D1C:0080) without the monsters: the
+* target cell's side that faces the mover must let the party through (flag bit 0)
+step    andb    #3
+        stb     <tmp
+        lslb
+        ldx     #L_DIROFF
+        ldd     b,x
+        addd    <cell
+        anda    #3                      & $3FF
+        std     <k1                     the target
+        lslb                            its maze address: L_MAZE + 4 * cell
+        rola
+        lslb
+        rola
+        addd    #L_MAZE
+        tfr     d,x
+        ldb     <tmp
+        addb    #2
+        andb    #3
+        lda     b,x                     the side that faces the mover
+        ldx     #L_FLAGS
+        lda     a,x
+        bita    #1
+        beq     @no
+        ldd     <k1
+        std     <cell
+@no     rts
+
+* vsync: wait for the next vertical sync (the PIA's field sync flag; interrupts stay off)
+vsync   lda     $FF02
+@w      lda     $FF03
+        bpl     @w
+        lda     $FF02
+        ldd     <H_FRAMES
+        addd    #1
+        std     <H_FRAMES
+        rts
+
+* scan: the keys this program uses, from the matrix, to `keys`
+scan    clrb
+        lda     #$F7                    column 3: UP (row 3)
+        sta     $FF02
+        lda     $FF00
+        bita    #$08
+        bne     @s1
+        orb     #$01
+@s1     lda     #$EF                    column 4: DOWN
+        sta     $FF02
+        lda     $FF00
+        bita    #$08
+        bne     @s2
+        orb     #$02
+@s2     lda     #$DF                    column 5: LEFT (row 3), F1 (row 6)
+        sta     $FF02
+        lda     $FF00
+        bita    #$08
+        bne     @s3
+        orb     #$04
+@s3     bita    #$40
+        bne     @s4
+        orb     #$10
+@s4     lda     #$BF                    column 6: RIGHT (row 3), F2 (row 6)
+        sta     $FF02
+        lda     $FF00
+        bita    #$08
+        bne     @s5
+        orb     #$08
+@s5     bita    #$40
+        bne     @s6
+        orb     #$20
+@s6     lda     #$FF
+        sta     $FF02
+        stb     <keys
+        rts
+
+* draw: the view at cell and dir into the hidden screen, then shown at the next vertical sync
+draw    inc     <H_STARTED
+        ldd     <cell
+        std     <H_CELL
+        lda     <dir
+        sta     <H_DIR
+        lbsr    build
+        lbsr    blit
+        lbsr    vsync
+        lda     <shown                  show the screen just drawn
+        eora    #1
+        sta     <shown
+        beq     @a
+        ldd     #PHYS_SCRB*$400
+        bra     @s
+@a      ldd     #PHYS_SCRA*$400
+@s      std     $FF9D
+        inc     <H_DRAWN
+        rts
+
+* build: the map of 330 block numbers (BuildViewBlockMap, src/EOV4.C:468, by the baker's pieces)
+build   lda     <dir
+        adda    #2
+        anda    #3
+        sta     <front
+        lda     <dir
+        inca
+        anda    #3
+        sta     <right
+        adda    #2
+        anda    #3
+        sta     <left
+        ldd     <cell                   the parity: (cell >> 5) + (cell & 31) + dir
+        lslb
+        rola
+        lslb
+        rola
+        lslb
+        rola                            A = cell >> 5
+        sta     <tmp
+        ldb     <cell+1
+        andb    #31
+        addb    <tmp
+        addb    <dir
+        andb    #1
+        stb     <parity
+        ldx     #L_BG0                  the background of the parity
+        ldy     #L_PIECES0
+        tstb
+        beq     @p0
+        ldx     #L_BG1
+        ldy     #L_PIECES1
+@p0     sty     <ptab
+        ldu     #MAP
+        ldy     #165                    660 bytes
+@bg     ldd     ,x++
+        std     ,u++
+        ldd     ,x++
+        std     ,u++
+        leay    -1,y
+        bne     @bg
+        ldx     #L_VIEWOFF              the 18 view cells (InitViewSlots, ovl4:0000)
+        lda     <dir
+        ldb     #18
+        mul
+        abx
+        ldu     #vcell
+        ldy     #18
+@vc     ldb     ,x+
+        sex
+        addd    <cell
+        anda    #3
+        lslb
+        rola
+        lslb
+        rola
+        addd    #L_MAZE
+        std     ,u++
+        leay    -1,y
+        bne     @vc
+        lda     #PHYS_PIECES            the piece runs in slots 4 to 6
+        sta     $FFA4
+        inca
+        sta     $FFA5
+        inca
+        sta     $FFA6
+* the placements, in BuildViewBlockMap's order
+W       MACRO                           A = the wall type on side \2 of view cell \1
+        ldx     <vcell+2*\1
+        ldb     <\2
+        lda     b,x
+        ENDM
+        W       0,right
+        beq     @o1
+        ldb     #0
+        lbsr    put
+@o1     W       6,left
+        beq     @o2
+        ldb     #1
+        lbsr    put
+@o2     W       2,front                 a door ahead on the right takes the jamb (slot 2's front)
+        sta     <k2
+        W       1,right
+        ldb     #2
+        lbsr    pair
+        W       4,front
+        sta     <k2
+        W       5,left
+        ldb     #3
+        lbsr    pair
+        W       2,right
+        beq     @o4
+        ldb     #4
+        lbsr    put
+@o4     W       4,left
+        beq     @o5
+        ldb     #5
+        lbsr    put
+@o5     W       1,front
+        ldb     #6
+        lbsr    putlive
+        W       5,front
+        ldb     #7
+        lbsr    putlive
+        W       2,front
+        ldb     #8
+        lbsr    putlive
+        W       4,front
+        ldb     #9
+        lbsr    putlive
+        W       3,front
+        beq     @o10
+        ldb     #10
+        lbsr    put
+@o10    W       7,right
+        beq     @o11
+        ldb     #11
+        lbsr    put
+@o11    W       11,left
+        beq     @o12
+        ldb     #12
+        lbsr    put
+@o12    W       8,right
+        beq     @o13
+        ldb     #13
+        lbsr    put
+@o13    W       10,left
+        beq     @o14
+        ldb     #14
+        lbsr    put
+@o14    W       8,front
+        ldb     #15
+        lbsr    putlive
+        W       10,front
+        ldb     #16
+        lbsr    putlive
+        W       9,front
+        beq     @o17
+        ldb     #17
+        lbsr    put
+@o17    W       12,right
+        beq     @o18
+        ldb     #18
+        lbsr    put
+@o18    W       14,left
+        beq     @o19
+        ldb     #19
+        lbsr    put
+@o19    W       12,front                drawn unless a door
+        ldb     #20
+        lbsr    putnodoor
+        W       14,front
+        ldb     #21
+        lbsr    putnodoor
+        W       13,front
+        beq     @o22
+        ldb     #22
+        lbsr    put
+@o22    W       17,left                 the sides of the party's own row, with the levels' rule
+        sta     <k2
+        W       15,right
+        sta     <k1
+        lda     <level
+        cmpa    #6
+        bls     @r1
+        cmpa    #10
+        bhs     @r1
+        lda     <k2                     levels 7 to 9: no left piece of type 17h or 18h
+        cmpa    #$17
+        beq     @r0
+        cmpa    #$18
+        bne     @r3
+@r0     clr     <k2
+        bra     @r3
+@r1     cmpa    #3
+        bls     @r3
+        lda     <k1                     levels 4 to 6, 10 to 12: no right 18h, no left 17h
+        cmpa    #$18
+        bne     @r2
+        clr     <k1
+@r2     lda     <k2
+        cmpa    #$17
+        bne     @r3
+        clr     <k2
+@r3     lda     <k1
+        beq     @o23
+        ldb     #23
+        lbsr    put
+@o23    lda     <k2
+        beq     @o24
+        ldb     #24
+        lbsr    put
+@o24    rts
+
+* putlive: A = a wall type, B = an op: put when the type is not 0 and not a door (IsSlotLive)
+putlive tsta
+        beq     pret
+* putnodoor: put unless the type is a door (flag bit 3)
+putnodoor
+        ldx     #L_FLAGS
+        pshs    b
+        ldb     a,x
+        bitb    #8
+        puls    b
+        bne     pret
+        bra     put
+* pair: A = the side's type, k2 = the front type of the cell beside, B = an op: nothing when A is 0;
+* the front type when it is a door (its jamb); else A unless A is a door
+pair    tsta
+        beq     pret
+        pshs    a,b
+        lda     <k2
+        ldx     #L_FLAGS
+        ldb     a,x
+        bitb    #8
+        puls    a,b
+        beq     putnodoor
+        lda     <k2
+* put: A = a wall type, B = an op: store the op's runs for the type's wall set into the map
+put     ldx     #L_VMPSET
+        lda     a,x
+        beq     pret
+        lsla                            the table's word: (op * 8 + set) * 2
+        sta     <tmp
+        lda     #16
+        mul
+        addb    <tmp
+        adca    #0
+        ldx     <ptab
+        ldx     d,x
+        beq     pret
+@run    ldb     ,x+                     a run: the count, the map offset, the blocks
+        beq     pret
+        ldu     ,x++
+        leau    MAP,u
+@cp     ldy     ,x++
+        sty     ,u++
+        decb
+        bne     @cp
+        bra     @run
+pret    rts
+
+* blit: the map's 330 blocks to the hidden screen's view (176 by 120 at the top left)
+blit    lda     <shown                  the hidden screen's first three blocks in slots 4 to 6
+        ldb     #PHYS_SCRB
+        tsta
+        beq     @b
+        ldb     #PHYS_SCRA
+@b      stb     $FFA4
+        incb
+        stb     $FFA5
+        incb
+        stb     $FFA6
+        ldx     #MAP
+        ldu     #SWIN
+        lda     #15
+        sta     <rowc
+@row    lda     #22
+        sta     <colc
+@col    ldd     ,x++                    A the physical block, B the slot
+        cmpa    <curpg
+        beq     @same
+        sta     BWINREG
+        sta     <curpg
+@same   pshs    x
+        lda     #32
+        mul
+        adda    #BWIN/256
+        tfr     d,x
+        ldd     ,x
+        std     ,u
+        ldd     2,x
+        std     2,u
+        ldd     4,x
+        std     160,u
+        ldd     6,x
+        std     162,u
+        ldd     8,x
+        std     320,u
+        ldd     10,x
+        std     322,u
+        ldd     12,x
+        std     480,u
+        ldd     14,x
+        std     482,u
+        ldd     16,x
+        std     640,u
+        ldd     18,x
+        std     642,u
+        ldd     20,x
+        std     800,u
+        ldd     22,x
+        std     802,u
+        ldd     24,x
+        std     960,u
+        ldd     26,x
+        std     962,u
+        ldd     28,x
+        std     1120,u
+        ldd     30,x
+        std     1122,u
+        puls    x
+        leau    4,u
+        dec     <colc
+        lbne    @col
+        leau    1280-88,u               the next row of blocks
+        dec     <rowc
+        lbne    @row
+        rts
+
+        END     start

@@ -1,0 +1,26 @@
+# ports/coco3n: the native CoCo 3 port (README.md, docs/PLAN.md). Every path is relative to this directory.
+PY := ../../.venv/bin/python -W ignore
+
+.PHONY: help n1 n1-check n1-play bake-check viewref
+
+help:
+	@echo "make n1          bake level 1, assemble, the boot disk and the card (build/n1)"
+	@echo "make n1-check    boot it in headless MAME, walk, time the redraws, every screen against the baker's"
+	@echo "make n1-play     the same in an XRoar window (UP, DOWN, LEFT, RIGHT, F1, F2)"
+	@echo "make bake-check  the baked tables against the decomp's view model, every cell and facing of level 1"
+	@echo "make viewref     the view model against the host port's walk playtest screenshots"
+
+n1:
+	scripts/n1.sh build
+
+n1-check:
+	scripts/n1.sh check
+
+n1-play:
+	scripts/n1.sh play
+
+bake-check:
+	$(PY) tools/nbake.py check 1
+
+viewref:
+	$(PY) tools/viewref.py 1 ../../build/port/playtest/walk/*.png --out build/n1/viewref

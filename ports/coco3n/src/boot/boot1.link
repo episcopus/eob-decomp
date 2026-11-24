@@ -1,0 +1,4 @@
+section start load 5000
+section code
+section bss,bss
+entry boot1

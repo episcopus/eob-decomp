@@ -1,0 +1,624 @@
+#!/usr/bin/env python3
+"""nbake.py: the native port's baker (step N1). Everything the CoCo would otherwise work out at run
+time is worked out here, once, from the game's own files in eob/ and the decomp's tables.
+
+  nbake.py level N OUT_DIR [--png]     bake level N's dungeon view: the native blocks, the piece tables,
+                                       the maze, the palette, the play screen (and pictures to look at)
+  nbake.py check N                     the proofs that need no emulator (below)
+
+The 3D view (whitepaper 5.12) is a 22 by 15 map of 8 by 8 blocks. `BuildViewBlockMap` (src/EOV4.C,
+ovl4:044B) fills it with block words from the level's .VMP through 25 placements, nearest last, and
+`DrawTile` (port/asm/E17A6.c, the MCGA branch L0ADA) turns each word into pixels: a block of the .VCN
+through plane table B, the background layer's block through table A, or a block drawn over the
+background with colour 0 transparent. `model_map` and `model_view` below are those two functions
+transcribed, and are the reference.
+
+The native view does the same work with nothing left to compute. A placement's rectangle always lands
+on the same blocks of the view, and the background under it depends only on the floor's parity, so
+for each placement, each of the six wall sets of a .VMP and each parity the baker writes the list of
+(position, native block) pairs the placement stores. A native block is the 8 by 8 pixels of a view
+position as the GIME shows them: already composed (a block over the background is one block),
+already mirrored, already dithered (the 2x2 pattern of the palette study; a block's origin is even, so
+its pattern's phase is the same at every position), four bits a pixel, 32 bytes, the GIME's own format.
+Equal blocks are stored once. The CoCo then fills a map of 330 block numbers (the background of the
+parity, then each placement's list) and copies 330 blocks of 32 bytes to the screen.
+
+`check` proves the piece tables equal the model: for every cell of the level, every facing, the
+native map's blocks, drawn, are the model's pixels through the dither, pixel for pixel. The model
+itself is checked against the host port's screenshots by `viewref.py`.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import struct
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parents[2]
+sys.path.insert(0, str(REPO / "tools" / "re"))
+sys.path.insert(0, str(REPO / "ports" / "coco3" / "tools"))
+import wwfmt  # noqa: E402
+import palset  # noqa: E402
+from gime import gime_rgb, vga_rgb  # noqa: E402
+
+EOB = str(REPO / "eob")
+
+# ---- the decomp's tables (src/D07C8.C), as the program's data image has them
+WALL_VMP_SET = [0, 1, 2, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 4, 5] + [0] * 45   # ds:1879
+WALL_FLAGS = [7, 0, 64, -88, -120, -120, -120, -97, -88, -120, -120, -120, -97, -86, -118, -118, -118, -97,
+              -86, -118, -118, -118, -97, 3, 3] + [0] * 45                                              # ds:194B
+VIEW_CELL_OFFSETS = [                                                                                   # ds:199D
+    -99, -98, -97, -96, -95, -94, -93, -66, -65, -64, -63, -62, -33, -32, -31, -1, 0, 1, -93, -61,
+    -29, 3, 35, 67, 99, -62, -30, 2, 34, 66, -31, 1, 33, -32, 0, 32, 99, 98, 97, 96, 95, 94, 93, 66,
+    65, 64, 63, 62, 33, 32, 31, 1, 0, -1, 93, 61, 29, -3, -35, -67, -99, 62, 30, -2, -34, -66, 31,
+    -1, -33, 32, 0, -32]
+DIR_CELL_OFFSET = [-32, 1, 32, -1]                                                                      # ds:1790
+
+# Which archive holds a level's files (eob/EOBDATAn.PAK, whitepaper 4.1)
+LEVEL_PAK = {1: 3, 2: 3, 3: 3, 4: 4, 5: 4, 6: 4, 7: 6, 8: 6, 9: 6, 10: 5, 11: 5, 12: 5}
+SET_PAK = {"BRICK": 3, "BLUE": 4, "DROW": 6, "GREEN": 5, "XANATHA": 5}
+
+# ---- BuildViewBlockMap's placements, in its order (src/EOV4.C:468): x, y, x2, width, height, mirrored.
+# The op number is the index; the background (op BG) goes to the second layer (rows 15 to 29).
+PLACE = [
+    (-2, 3, 0x66, 3, 5, 0), (0x15, 3, 0x66, 3, 5, 1), (2, 3, 0x66, 3, 5, 0), (0x11, 3, 0x66, 3, 5, 1),
+    (8, 3, 0x61, 1, 5, 0), (0xd, 3, 0x61, 1, 5, 1),
+    (-4, 3, 0x81, 6, 5, 0), (0x14, 3, 0x81, 6, 5, 0), (2, 3, 0x81, 6, 5, 0), (0xe, 3, 0x81, 6, 5, 0),
+    (8, 3, 0x81, 6, 5, 0),
+    (0, 3, 0x75, 2, 6, 0), (0x14, 3, 0x75, 2, 6, 1), (6, 2, 0x51, 2, 8, 0), (0xe, 2, 0x51, 2, 8, 1),
+    (-4, 2, 0x9f, 10, 8, 0), (0x10, 2, 0x9f, 10, 8, 0), (6, 2, 0x9f, 10, 8, 0),
+    (3, 1, 0x2d, 3, 12, 0), (0x10, 1, 0x2d, 3, 12, 1),
+    (-13, 1, 0xef, 16, 12, 0), (0x13, 1, 0xef, 16, 12, 0), (3, 1, 0xef, 16, 12, 0),
+    (0, 0, 0, 3, 15, 0), (0x13, 0, 0, 3, 15, 1),
+]
+NOPS = len(PLACE)
+BG = (0, 15, -330, 22, 15)   # CopyViewColumn(0, 0xf, 1, 0xfeb6, 0x16, 0xf): wall type 1 is set 1, the file's first 330 words
+
+
+def s8(v):
+    return v - 256 if v > 127 else v
+
+
+class Level:
+    """what LoadLevel (ovl3:0A7C) reads for the view: the maze, the wall types, the .VMP, .VCN, .PAL"""
+
+    def __init__(self, n: int):
+        self.n = n
+        pak = "EOBDATA%d.PAK" % LEVEL_PAK[n]
+        inf, _ = wwfmt.unpack(wwfmt.find("%s:LEVEL%d.INF" % (pak, n), EOB))
+        self.inf = inf
+        name = lambda off: inf[off:inf.index(b"\0", off)].decode("ascii")   # noqa: E731
+        self.maze_name, self.vmp_name, self.vcn_name = name(2), name(14), name(26)
+        self.vset = self.vmp_name.upper()
+        maze = wwfmt.maze(wwfmt.find("%s:%s" % (pak, self.maze_name), EOB))
+        self.maze = bytearray(maze["cells"])
+        spak = "EOBDATA%d.PAK" % SET_PAK[self.vset]
+        self.vmp = wwfmt.words(wwfmt.find("%s:%s.VMP" % (spak, self.vset), EOB))
+        vcn, _ = wwfmt.unpack(wwfmt.find("%s:%s.VCN" % (spak, self.vcn_name.upper()), EOB))
+        self.nblocks = struct.unpack_from("<H", vcn)[0]
+        self.table_a, self.table_b = list(vcn[2:18]), list(vcn[18:34])
+        self.blocks = vcn[34:]
+        pal = wwfmt.find("%s:%s.PAL" % (spak, self.vset), EOB)
+        self.cols = [tuple(vga_rgb(v & 0x3F) for v in pal[3 * i:3 * i + 3]) for i in range(256)]   # the DAC takes the low six bits (whitepaper 5.13.7)
+        self.vmp_set = list(WALL_VMP_SET)
+        self.flags = [f & 0xFF for f in WALL_FLAGS]
+        self.wall_types()
+
+    def wall_types(self):
+        """the INF's records after the header (LoadLevel): EC wall sets, else DefineWallType's five bytes"""
+        p = 2 + 12 + 0x18 + 4
+        p += 5          # timer mode, period, steps
+        p += 13 + 13    # the two monster shape loads
+        while self.inf[p] != 0xFF:
+            p += 2
+        p += 1
+        p += 0x1A4      # the 30 monster records (a new level: InitMonster)
+        count = struct.unpack_from("<H", self.inf, p)[0]
+        p += 2
+        self.defined = []
+        for _ in range(count):
+            op = self.inf[p]
+            p += 1
+            if op == 0xEC:
+                p += 0x18
+            else:
+                kind, vset, _rec, _hnd, flags = self.inf[p:p + 5]
+                self.vmp_set[kind] = vset
+                self.flags[kind] = flags ^ 4
+                self.defined.append(kind)
+                p += 5
+
+    def side(self, cell: int, s: int) -> int:
+        return self.maze[cell * 4 + s]
+
+
+# ---- the model: BuildViewBlockMap and DrawTile
+
+def model_map(lv: Level, cell: int, d: int, put=None):
+    """the 660 block words (wall layer, background layer) for the party at `cell` facing `d`; `put(op,
+    kind)` is told each placement that is drawn, with the wall type it draws"""
+    m = [0] * 660
+    front, right, left = (d + 2) & 3, (d + 1) & 3, (d + 3) & 3
+    parity = ((cell >> 5) + (cell & 31) + d) & 1
+
+    def copy(x, y, kind, x2, w, h, mirror):
+        vs = lv.vmp_set[kind]
+        if vs == 0:
+            return
+        base = (vs - 1) * 431 + x2 + 330
+        for r in range(h):
+            for c in range(w):
+                if not 0 <= x + c < 22:
+                    continue
+                if mirror:
+                    word = lv.vmp[base + w * r + (w - 1 - c)]
+                    if word == 0:
+                        continue
+                    word ^= 0x4000
+                else:
+                    word = lv.vmp[base + w * r + c]
+                    if word == 0:
+                        continue
+                m[(y + r) * 22 + x + c] = word
+
+    copy(BG[0], BG[1], 1, BG[2], BG[3], BG[4], parity)
+    cells = [(cell + VIEW_CELL_OFFSETS[d * 18 + i]) & 0x3FF for i in range(18)]
+    w = lambda i, s: lv.side(cells[i], s)   # noqa: E731
+    fl = lv.flags
+    live = lambda k: k != 0 and not (fl[k] & 8)   # noqa: E731
+
+    def op(n, kind):
+        x, y, x2, ww, h, mirror = PLACE[n]
+        if put:
+            put(n, kind)
+        copy(x, y, kind, x2, ww, h, mirror)
+
+    if w(0, right):
+        op(0, w(0, right))
+    if w(6, left):
+        op(1, w(6, left))
+    slot, slot2 = w(1, right), w(2, front)
+    if live(slot) and not (fl[slot2] & 8):
+        op(2, slot)
+    elif slot and (fl[slot2] & 8):
+        op(2, slot2)
+    slot, slot2 = w(5, left), w(4, front)
+    if live(slot) and not (fl[slot2] & 8):
+        op(3, slot)
+    elif slot and (fl[slot2] & 8):
+        op(3, slot2)
+    if w(2, right):
+        op(4, w(2, right))
+    if w(4, left):
+        op(5, w(4, left))
+    for n, i in ((6, 1), (7, 5), (8, 2), (9, 4)):
+        if live(w(i, front)):
+            op(n, w(i, front))
+    if w(3, front):
+        op(10, w(3, front))
+    if w(7, right):
+        op(11, w(7, right))
+    if w(11, left):
+        op(12, w(11, left))
+    if w(8, right):
+        op(13, w(8, right))
+    if w(10, left):
+        op(14, w(10, left))
+    if live(w(8, front)):
+        op(15, w(8, front))
+    if live(w(10, front)):
+        op(16, w(10, front))
+    if w(9, front):
+        op(17, w(9, front))
+    if w(12, right):
+        op(18, w(12, right))
+    if w(14, left):
+        op(19, w(14, left))
+    if not (fl[w(12, front)] & 8):
+        op(20, w(12, front))
+    if not (fl[w(14, front)] & 8):
+        op(21, w(14, front))
+    if w(13, front):
+        op(22, w(13, front))
+    slot, slot2 = w(15, right), w(17, left)
+    if 6 < lv.n < 10:
+        if slot2 in (0x17, 0x18):
+            slot2 = 0
+    elif lv.n > 3:
+        if slot == 0x18:
+            slot = 0
+        if slot2 == 0x17:
+            slot2 = 0
+    if slot:
+        op(23, slot)
+    if slot2:
+        op(24, slot2)
+    return m
+
+
+def block_pixels(lv: Level, n: int, mirror: bool, table) -> list[int]:
+    """an 8 by 8 block of the .VCN through a plane table, as palette indices, row by row"""
+    b = lv.blocks[n * 32:(n + 1) * 32]
+    out = []
+    for r in range(8):
+        row = []
+        for k in range(4):
+            v = b[r * 4 + k]
+            row += [v >> 4, v & 15]
+        if mirror:
+            row.reverse()
+        out += [table[p] for p in row]
+    return out
+
+
+def tile_pixels(lv: Level, word: int, bgword: int) -> tuple[int, ...]:
+    """DrawTile's MCGA branch for one map word over its background word (port/asm/E17A6.c, DrawTile_slow)"""
+    second = 0
+    if word >= 0x8000:
+        second = word - 0x8000
+        word = 0
+    mirror = bool(word & 0x4000)
+    n = word & 0x3FFF
+    table = lv.table_b
+    if n == 0:
+        table = lv.table_a
+        if bgword & 0x4000:
+            mirror = True
+        n = bgword & 0x3FFF
+    px = block_pixels(lv, n, mirror, table)
+    if second:
+        over = block_pixels(lv, second & 0x3FFF, bool(second & 0x4000), lv.table_b)
+        px = [o if o else p for p, o in zip(px, over)]
+    return tuple(px)
+
+
+def model_view(lv: Level, m) -> list[int]:
+    """the view's 176 by 120 palette indices from a 660-word map"""
+    out = [0] * (176 * 120)
+    for i in range(330):
+        px = tile_pixels(lv, m[i], m[330 + i])
+        by, bx = divmod(i, 22)
+        for r in range(8):
+            out[(by * 8 + r) * 176 + bx * 8:(by * 8 + r) * 176 + bx * 8 + 8] = px[r * 8:r * 8 + 8]
+    return out
+
+
+# ---- the native form
+
+class Native:
+    """native blocks (GIME nibbles, dithered), each stored once"""
+
+    def __init__(self, view_tables):
+        self.view = view_tables     # palset's 4 x 256: the dithered colour of each index at each 2x2 place
+        self.index = {}
+        self.data = []
+
+    def gime(self, px) -> bytes:
+        b = bytearray(32)
+        for r in range(8):
+            for k in range(4):
+                hi = self.view[(r & 1) * 2][px[r * 8 + 2 * k]]
+                lo = self.view[(r & 1) * 2 + 1][px[r * 8 + 2 * k + 1]]
+                b[r * 4 + k] = (hi << 4) | lo
+        return bytes(b)
+
+    def block(self, px) -> int:
+        g = self.gime(px)
+        if g not in self.index:
+            self.index[g] = len(self.data)
+            self.data.append(g)
+        return self.index[g]
+
+
+def bg_layer(lv: Level, parity: int) -> list[int]:
+    m = [0] * 660
+    vs = 1
+    x, y, x2, w, h = BG
+    base = (vs - 1) * 431 + x2 + 330
+    for r in range(h):
+        for c in range(w):
+            word = lv.vmp[base + w * r + (w - 1 - c)] if parity else lv.vmp[base + w * r + c]
+            if word == 0:
+                continue
+            if parity:
+                word ^= 0x4000
+            m[(y + r) * 22 + x + c] = word
+    return m[330:]
+
+
+def piece_words(lv: Level, op: int, vs: int) -> list[tuple[int, int]]:
+    """(position, word) that placement `op` stores for wall set `vs`, in the order CopyViewColumn stores them"""
+    x, y, x2, w, h, mirror = PLACE[op]
+    base = (vs - 1) * 431 + x2 + 330
+    out = []
+    for r in range(h):
+        for c in range(w):
+            if not 0 <= x + c < 22:
+                continue
+            word = lv.vmp[base + w * r + (w - 1 - c)] if mirror else lv.vmp[base + w * r + c]
+            if word == 0:
+                continue
+            if mirror:
+                word ^= 0x4000
+            out.append(((y + r) * 22 + x + c, word))
+    return out
+
+
+def bake_tables(lv: Level, nat: Native):
+    """bg[parity][330] and pieces[parity][op][vs] as native block numbers"""
+    bg = [[nat.block(tile_pixels(lv, 0, b)) for b in bg_layer(lv, p)] for p in (0, 1)]
+    pieces = [[[None] * 7 for _ in range(NOPS)] for _ in (0, 1)]
+    for p in (0, 1):
+        bgw = bg_layer(lv, p)
+        for op in range(NOPS):
+            for vs in range(1, 7):
+                pieces[p][op][vs] = [(pos, nat.block(tile_pixels(lv, word, bgw[pos])))
+                                     for pos, word in piece_words(lv, op, vs)]
+    return bg, pieces
+
+
+def native_map(lv: Level, bg, pieces, cell: int, d: int) -> list[int]:
+    """what the CoCo computes: the background's blocks, then each placement's list"""
+    parity = ((cell >> 5) + (cell & 31) + d) & 1
+    m = list(bg[parity])
+
+    def put(op, kind):
+        vs = lv.vmp_set[kind]
+        if vs:
+            for pos, blk in pieces[parity][op][vs]:
+                m[pos] = blk
+
+    model_map(lv, cell, d, put)
+    return m
+
+
+# ---- the palette and the play screen
+
+PLAYFIELD = "EOBDATA5.PAK:PLAYFLD.CPS"
+
+
+def playfield_page() -> bytes:
+    page, _ = wwfmt.unpack(wwfmt.find(PLAYFIELD, EOB))
+    return page[:64000]
+
+
+def compose(page: bytes, view: list[int]) -> bytes:
+    out = bytearray(page)
+    for y in range(120):
+        out[y * 320:y * 320 + 176] = bytes(view[y * 176:(y + 1) * 176])
+    return bytes(out)
+
+
+def sample_cells(lv: Level, k: int = 48):
+    """cells the party can stand in (all four sides' types known), spread over the map"""
+    out = []
+    for c in range(1024):
+        if lv.side(c, 0) or lv.side(c, 1) or lv.side(c, 2) or lv.side(c, 3):
+            if any(lv.flags[lv.side((c + DIR_CELL_OFFSET[h]) & 0x3FF, (h + 2) & 3)] & 1 for h in range(4)):
+                out.append(c)
+    step = max(1, len(out) // k)
+    return out[::step][:k]
+
+
+def choose_palette(lv: Level, play: bytes):
+    pages = [compose(play, model_view(lv, model_map(lv, c, d))) for c in sample_cells(lv, 24) for d in (0, 1)]
+    pal = palset.choose16(pages, lv.cols, palset.VIEW, palset.BACK, palset.MARGIN)
+    near, back, view, _ = palset.tables(lv.cols, pal, palset.MARGIN)
+    pset = palset.pack(pal, near, back, view, palset.VIEW, palset.BACK)
+    return pal, view, pset
+
+
+def gime_png(gime: bytes, pal: list[int], path: Path, w=320, h=200):
+    from PIL import Image
+    im = Image.new("RGB", (w, h))
+    px = im.load()
+    for y in range(h):
+        for x in range(w):
+            v = gime[y * (w // 2) + x // 2]
+            v = (v >> 4) if x % 2 == 0 else (v & 15)
+            px[x, y] = gime_rgb(pal[v])
+    im.save(path)
+
+
+def native_view_gime(nat: Native, m: list[int]) -> bytes:
+    """88 by 120 bytes: the view as the CoCo draws it from a native map"""
+    out = bytearray(88 * 120)
+    for i in range(330):
+        by, bx = divmod(i, 22)
+        b = nat.data[m[i]]
+        for r in range(8):
+            out[(by * 8 + r) * 88 + bx * 4:(by * 8 + r) * 88 + bx * 4 + 4] = b[r * 4:r * 4 + 4]
+    return bytes(out)
+
+
+def model_view_gime(view_tables, v: list[int]) -> bytes:
+    out = bytearray(88 * 120)
+    for y in range(120):
+        for x in range(0, 176, 2):
+            hi = view_tables[(y & 1) * 2][v[y * 176 + x]]
+            lo = view_tables[(y & 1) * 2 + 1][v[y * 176 + x + 1]]
+            out[y * 88 + x // 2] = (hi << 4) | lo
+    return bytes(out)
+
+
+# ---- the CoCo's images
+
+PAGE = 8192
+BLOCKS_PER_PAGE = PAGE // 32
+LEVEL_BASE = 0x2000          # the level's tables in the CPU map (slots 1 and 2), src/kern/n1.asm
+LEVEL_SIZE = 0x4000
+PIECE_BASE = 0x8000          # the piece runs, mapped into slots 4 to 6 while the map is built
+PIECE_SIZE = 0x6000
+PHYS_BLOCKS = 0x00           # the native blocks' first physical block
+PHYS_LEVEL = 0x20            # the level's tables, two blocks
+PHYS_PIECES = 0x22           # the piece runs, three blocks
+PHYS_SCR = (0x30, 0x34)      # the two screens
+
+
+def blk_id(n: int) -> int:
+    """a native block as the CoCo names it: the physical block in the high byte, its 32-byte slot in the low"""
+    page, k = divmod(n, BLOCKS_PER_PAGE)
+    return ((PHYS_BLOCKS + page) << 8) | k
+
+
+def runs(lst):
+    """a piece's (position, block) pairs as runs of neighbours: count, the map offset, the blocks; 0 ends"""
+    out, i = bytearray(), 0
+    while i < len(lst):
+        j = i
+        while j + 1 < len(lst) and lst[j + 1][0] == lst[j][0] + 1 and j + 1 - i < 255:
+            j += 1
+        out += bytes([j - i + 1]) + struct.pack(">H", 2 * lst[i][0])
+        out += b"".join(struct.pack(">H", blk_id(n)) for _, n in lst[i:j + 1])
+        i = j + 1
+    return bytes(out + b"\0")
+
+
+def level_image(lv: Level, bg, pieces, start_cell: int, start_dir: int, pal: list[int]):
+    """the 16 KB the program maps at $2000 (tables) and the 24 KB of piece runs it maps at $8000 while it
+    builds the map; and the assembler's symbols"""
+    img, pimg = bytearray(LEVEL_SIZE), bytearray()
+    sym = {}
+    at = 0
+
+    def put(name, data, align=1):
+        nonlocal at
+        at = (at + align - 1) // align * align
+        sym[name] = LEVEL_BASE + at
+        img[at:at + len(data)] = data
+        at += len(data)
+
+    put("L_MAZE", bytes(lv.maze), 256)
+    put("L_VMPSET", bytes(lv.vmp_set))
+    put("L_FLAGS", bytes(lv.flags))
+    put("L_VIEWOFF", bytes(v & 0xFF for v in VIEW_CELL_OFFSETS))
+    put("L_DIROFF", struct.pack(">4h", *DIR_CELL_OFFSET))
+    put("L_PAL", bytes(pal))
+    put("L_BG0", b"".join(struct.pack(">H", blk_id(n)) for n in bg[0]))
+    put("L_BG1", b"".join(struct.pack(">H", blk_id(n)) for n in bg[1]))
+    # per parity, per op, per wall set 0..7, a word: the runs' address in the piece window (0: nothing)
+    put("L_PIECES0", bytes(2 * NOPS * 8))
+    put("L_PIECES1", bytes(2 * NOPS * 8))
+    lists = {}
+    for p in (0, 1):
+        for op in range(NOPS):
+            for vs in range(1, 7):
+                lst = pieces[p][op][vs]
+                if not lst:
+                    continue
+                key = tuple(lst)
+                if key not in lists:
+                    lists[key] = PIECE_BASE + len(pimg)
+                    pimg += runs(lst)
+                o = sym["L_PIECES%d" % p] - LEVEL_BASE + 2 * (op * 8 + vs)
+                struct.pack_into(">H", img, o, lists[key])
+    sym["L_END"] = LEVEL_BASE + at
+    sym["START_CELL"] = start_cell
+    sym["START_DIR"] = start_dir
+    sym["NOPS"] = NOPS
+    sym["LEVELN"] = lv.n
+    sym["PHYS_PIECES"] = PHYS_PIECES
+    sym["PHYS_LEVEL"] = PHYS_LEVEL
+    sym["PHYS_SCRA"], sym["PHYS_SCRB"] = PHYS_SCR
+    if at > LEVEL_SIZE:
+        raise SystemExit("nbake: the level's tables are %d bytes, more than %d" % (at, LEVEL_SIZE))
+    if len(pimg) > PIECE_SIZE:
+        raise SystemExit("nbake: the piece runs are %d bytes, more than %d" % (len(pimg), PIECE_SIZE))
+    return bytes(img), bytes(pimg).ljust(PIECE_SIZE, b"\0"), sym, len(lists)
+
+
+def start_image(blocks: list[bytes], level: bytes, pieces: bytes, screen: bytes) -> bytes:
+    """START.IMG for boot1 (src/boot/boot1.asm): a header sector (the count, each block's physical
+    block), then 16 sectors a block"""
+    out, phys = [], []
+    data = b"".join(blocks)
+    for k in range(0, len(data), PAGE):
+        out.append(data[k:k + PAGE].ljust(PAGE, b"\0"))
+        phys.append(PHYS_BLOCKS + k // PAGE)
+    if phys[-1] >= PHYS_LEVEL:
+        raise SystemExit("nbake: the blocks need %d pages, more than %d" % (len(phys), PHYS_LEVEL - PHYS_BLOCKS))
+    for k in range(2):
+        out.append(level[k * PAGE:(k + 1) * PAGE])
+        phys.append(PHYS_LEVEL + k)
+    for k in range(3):
+        out.append(pieces[k * PAGE:(k + 1) * PAGE])
+        phys.append(PHYS_PIECES + k)
+    scr = screen.ljust(4 * PAGE, b"\0")
+    for base in PHYS_SCR:
+        for k in range(4):
+            out.append(scr[k * PAGE:(k + 1) * PAGE])
+            phys.append(base + k)
+    hdr = bytes([len(phys)] + phys).ljust(512, b"\0")
+    return hdr + b"".join(out)
+
+
+def cmd_level(a) -> int:
+    out = Path(a.out)
+    out.mkdir(parents=True, exist_ok=True)
+    lv = Level(a.n)
+    play = playfield_page()
+    pal, view, pset = choose_palette(lv, play)
+    nat = Native(view)
+    bg, pieces = bake_tables(lv, nat)
+    cell, d = 490, 0          # ResetMapScreen: a new game starts at cell 0x1EA facing north (whitepaper 5.3.4)
+    level, pimg, sym, nlists = level_image(lv, bg, pieces, cell, d, pal)
+    screen = palset.convert(pset, play)
+    (out / "START.IMG").write_bytes(start_image(nat.data, level, pimg, screen))
+    (out / "level.bin").write_bytes(level)
+    (out / "pset.bin").write_bytes(pset)
+    with open(out / "level.inc", "w") as f:
+        f.write("* level %d's symbols, from tools/nbake.py (do not edit)\n" % lv.n)
+        for k, v in sym.items():
+            f.write("%-15s EQU     $%04X\n" % (k, v & 0xFFFF))
+    stats = {"level": lv.n, "wall_set": lv.vset, "vcn_blocks": lv.nblocks, "native_blocks": len(nat.data),
+             "native_bytes": 32 * len(nat.data), "pages": (len(nat.data) + BLOCKS_PER_PAGE - 1) // BLOCKS_PER_PAGE,
+             "piece_lists": nlists, "piece_bytes": len(pimg.rstrip(b"\0")), "level_bytes": sym["L_END"] - LEVEL_BASE,
+             "palette": [hex(v) for v in pal]}
+    (out / "stats.json").write_text(json.dumps(stats, indent=1) + "\n")
+    print(json.dumps(stats))
+    if a.png:
+        m = native_map(lv, bg, pieces, cell, d)
+        shot = bytearray(screen)
+        g = native_view_gime(nat, m)
+        for y in range(120):
+            shot[y * 160:y * 160 + 88] = g[y * 88:(y + 1) * 88]
+        gime_png(bytes(shot), pal, out / "start.png")
+    return 0
+
+
+def cmd_check(a) -> int:
+    lv = Level(a.n)
+    pal, view, _ = choose_palette(lv, playfield_page())
+    nat = Native(view)
+    bg, pieces = bake_tables(lv, nat)
+    bad = 0
+    for cell in range(1024):
+        for d in range(4):
+            want = model_view_gime(view, model_view(lv, model_map(lv, cell, d)))
+            got = native_view_gime(nat, native_map(lv, bg, pieces, cell, d))
+            if want != got:
+                bad += 1
+                if bad < 5:
+                    print("nbake check: cell %d facing %d: the native view differs from the model" % (cell, d))
+    print("nbake check: level %d, %d views (1,024 cells by 4 facings): %d differ; %d native blocks"
+          % (lv.n, 4096, bad, len(nat.data)))
+    return 1 if bad else 0
+
+
+def main(argv) -> int:
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = p.add_subparsers(dest="cmd", required=True)
+    s = sub.add_parser("level")
+    s.add_argument("n", type=int)
+    s.add_argument("out")
+    s.add_argument("--png", action="store_true")
+    s = sub.add_parser("check")
+    s.add_argument("n", type=int)
+    a = p.parse_args(argv[1:])
+    return {"level": cmd_level, "check": cmd_check}[a.cmd](a)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

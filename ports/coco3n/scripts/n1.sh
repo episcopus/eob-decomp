@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+# Step N1: the dungeon's view, native (docs/PLAN.md).
+#   scripts/n1.sh build     bake level 1 (tools/nbake.py), assemble the program and the loader, the boot disk and the card
+#   scripts/n1.sh check     build, then boot it in headless MAME as a user would (Disk BASIC, LOADM"BOOT":EXEC), walk
+#                           (lua/n1.lua), time every redraw, and compare every screen with the baker's (tools/n1check.py)
+#   scripts/n1.sh play      build, then an XRoar window (UP forward, DOWN back, LEFT and RIGHT sideways, F1 and F2 turn)
+# KEYS="UP F2 ..." for check: the keys pressed, one redraw each (default: a walk of level 1's first corridors);
+# then POKES (default 40) places over the level where the harness sets the party and redraws.
+source "$(dirname "$0")/lib.sh"
+cd "$ROOT"
+O=build/n1
+what=${1:-build}
+
+build() {
+  mkdir -p $O
+  "$PY" tools/nbake.py level 1 $O --png > $O/bake.log
+  docker_run sh -c "set -e
+    lwasm --6809 --format=decb -I$O -o $O/GAME.BIN --list=$O/n1.lst --symbols src/kern/n1.asm
+    lwasm --6809 -fobj -Isrc/kern -o $O/boot1.o src/boot/boot1.asm
+    lwasm --6809 -fobj -Isrc/kern -o $O/ide.o src/kern/ide.asm
+    lwlink --format=decb --script=src/boot/boot1.link --map=$O/boot1.map -o $O/BOOT1.BIN $O/boot1.o $O/ide.o
+    rm -f $O/BOOT.DSK
+    decb dskini $O/BOOT.DSK
+    decb copy -2 -b $O/BOOT1.BIN $O/BOOT.DSK,BOOT.BIN"
+  "$PY" tools/card.py image $O/CARD.IMG --file GAME.BIN=$O/GAME.BIN --file START.IMG=$O/START.IMG --chs $O/chs.txt
+  echo "n1: $(cat $O/bake.log)"
+  echo "n1: GAME.BIN $(wc -c < $O/GAME.BIN) bytes, START.IMG $(wc -c < $O/START.IMG) bytes"
+}
+
+case $what in
+  build) build ;;
+  check)
+    build
+    docker_run sh -c "chdman createhd -f -c none -i $O/CARD.IMG -o $O/CARD.chd -chs \$(cat $O/chs.txt) -ss 512 > /dev/null"
+    rm -rf $O/shots && mkdir -p $O/shots
+    pokes=$("$PY" tools/n1check.py pokes ${POKES:-40})
+    docker_run env N1_OUT=/work/$O/shots ${KEYS:+N1_KEYS="$KEYS"} N1_POKES="$pokes" \
+      mame coco3 -rompath /work/roms -ramsize 512K -ext multi -ext:multi:slot1 ide -ext:multi:slot4 fdc \
+        -flop1 /work/$O/BOOT.DSK -hard3 /work/$O/CARD.chd -video none -sound none -nothrottle -skip_gameinfo -window \
+        -nvram_directory /tmp/mame -cfg_directory /tmp/mame -homepath /tmp/mame -diff_directory /tmp/mamediff \
+        -seconds_to_run 240 -autoboot_script /work/lua/n1.lua 2>&1 | grep -v -E "^Average|^ALSA" | tee $O/mame.log
+    "$PY" tools/n1check.py $O/shots
+    ;;
+  play)
+    build
+    exec xroar -m coco3 -rompath "$(rom_dir):$(rom_dir)/coco_fdc" -ram 512 -ram-init clear -tv-input rgb \
+      -cart mpi -mpi-load-cart 0=ide -mpi-load-cart 3=rsdos -mpi-slot 3 \
+      -load-fd0 $O/BOOT.DSK -no-disk-write-back -load-hd0 $O/CARD.IMG -type 'LOADM"BOOT":EXEC\r'
+    ;;
+  *) echo "n1.sh: build, check or play" >&2; exit 2 ;;
+esac

@@ -1,0 +1,174 @@
+# The native CoCo 3 port: assessment and plan
+
+2026-11-24. `ports/coco3` runs the decompiled game on the CoCo 3 by translating the PC program (its C through
+`tc2c --profile coco`, its memory through an arena, its screen through a converter). Thirteen steps made it playable
+and then faster: a turn went from 26 to 34 s (C10) to 7.4 to 7.8 s (C13), the load from 790 s to 173 s. the host asked
+whether the path has reached diminishing returns and whether the game should instead be rewritten for the CoCo 3, as
+the C64 port rewrote it for the C64 (`../coco3/docs/C64-STUDY.md`). This document is the answer, the approach, and the
+plan; step N1 (below) is its first piece and its first measurement.
+
+## 1. Assessment: why the translated port stops paying
+
+Each optimisation step since C10 found a real hot spot and removed most of it, and each gave 10 to 30 %:
+
+| Step | What it removed | Turn | Load |
+|---|---|---:|---:|
+| C10 | the C64 study's A to F: tiles by blocks, baked files, ten code slots | 26/34 s to 11/21 s | 251 to 201 s |
+| C11 | dirty bits, shapes by rows, the screen copy in 6809 | to 9/11 s | to 182 s |
+| C13 | tiles' and shapes' pixel pairs in 6809, CMOC's multiplies, word copies, the pager's clock | to 7.8/7.4 s | to 173 s |
+
+What is left is not a hot spot; it is the design. The profile of a turn after C13 (`../coco3/docs/PHASE-C13.md`)
+spreads over everything the translation carries:
+
+- **The PC's memory model.** Every pixel and every far pointer goes through the arena's accessors (`rt.asm`), the PC's
+  1 MB mapped onto 8 KB blocks. The dungeon's heap is 320 KB, so 512 KB cannot hold it and the heap pages to the card
+  (C8e); page faults are 13 % of a turn and the redraw's working set does not fit the pool (C13, "Not done").
+- **The PC's pixel format.** The game composes the view at 8 bits a pixel on a 64,000-byte page, and the CoCo then
+  converts it to the GIME's 4 bits (C6e2, C11). Every pixel is written twice, at twice the size the screen needs.
+- **The PC's work done at run time.** The view is rebuilt from `.VMP` words and `.VCN` blocks through two plane tables
+  every frame; monsters are scaled every frame; the LCW unpacker and the encoder run on the 6809 (the save takes six
+  minutes).
+- **The code.** 269 KB of CMOC output (2.1 times the x86) in 27 banks with a 250-cycle trampoline, and a compiler that
+  calls a library routine for any constant multiply and miscompiles some byte arithmetic (C6b, C11, C13).
+
+None of these can be optimised away inside the translation, because the translation's whole point is to keep them:
+the same C, the same data, the same memory. To reach what the C64 port reaches (a step in 9 frames, 0.18 s, on a
+slower CPU) the CoCo port needs about 40 times more, and the curve above flattens long before that.
+
+## 2. Measured: what native buys (step N1)
+
+Step N1 rebuilt only the 3D view's walls and the party's walk on level 1, natively, to measure the difference before
+committing to it (`scripts/n1.sh check`, the numbers from headless MAME):
+
+| | `ports/coco3` (C13) | native N1 |
+|---|---:|---:|
+| a turn or a step, key to new view on screen | 7.4 to 7.8 s | 67 to 83 ms (80 ms on average, vertical-sync wait included) |
+| boot to the first view | about 175 s | 6.4 s after `LOADM` (all of level 1's view data read from the card) |
+| the view's program | `EOV4.C`, `E17A6`, the drivers, the converter: tens of KB in banks | 1,146 bytes, all of the program |
+
+About a hundred times faster, on the same screens: the native views are the decomp's views, pixel for pixel in the
+model, and the same through the GIME's 16 colours (section 5).
+
+## 3. The approach
+
+The C64 port is "a new 6502 engine that keeps Westwood's data" (C64-STUDY.md section 1): what the machine shows and
+how the game plays are Westwood's, how it is done is the C64's. The native CoCo port does the same, with the decomp in
+place of reverse engineering the PC's behaviour: the decomp's source and whitepaper are the specification of every
+rule, table and picture, and its host build is the oracle every native piece is proven against.
+
+### 3.1 Bake everything that does not depend on play
+
+A host tool (`tools/nbake.py`, Python) reads the game's own files in `eob/` and the decomp's tables, and writes what the
+CoCo shows in the form the CoCo shows it. Nothing is unpacked, converted, scaled, mirrored or dithered on the 6809.
+
+- Pictures are GIME nibbles (4 bits a pixel, two pixels a byte), already in the level's 16 colours, already dithered
+  where the host chose dithering (the 3D view, the marble; nearest colours for the panels: decisions of 2026-11-15 and
+  2026-11-17, `../coco3/docs/PALETTE-STUDY.md`), with the colour choice of `../coco3/tools/palset.py`.
+- The 3D view is stored as the C64 stores it, already composed for each place it can appear (section 4).
+- Everything else the PC computes from data alone becomes a table: monster pictures at each of their three distances
+  and each facing, door leaves at each step of their animation, decorations at each of their ten faces, item pictures
+  at each depth.
+- A level is a pack on the card: its blocks of memory, written as the CoCo will hold them. Changing level is a read of
+  about 150 to 250 KB at the card's 190 KB/s: one to two seconds, against minutes today.
+
+### 3.2 An engine in 6809 assembly
+
+The kernel, the renderer, the blitters, the card, the keyboard, joystick and mouse, the clock and sound are assembly
+(LWASM), written for the GIME: the MMU as the bank switch (one store, as the C64's `$DE00`), physical memory as the
+store of baked data, a block window to read it in place, two screens flipped at the vertical sync.
+
+### 3.3 The rules: C written for the 6809, proven against the decomp
+
+The rules (party, characters, items, combat, spells, monsters, the level scripts' bytecode, camp, saves) are written
+anew from the decomp's C, for the 6809: 8 and 16 bit values, native structures (the maze as `LEVELn.MAZ`'s four bytes
+a cell, as the C64 keeps it), no far pointers, no PC memory. Proposed (decision D2 below): in C, compiled by CMOC for
+the CoCo and by clang for the host, so that the host build can be run beside the decomp's port and compared, state by
+state; and moved to assembly where a measurement says so. They run in 8 KB code banks called by plain MMU stores
+(C64-STUDY.md D), with each bank's constants in its own bank (E).
+
+### 3.4 Memory (512 KB)
+
+| Use | Size |
+|---|---:|
+| two screens, 320 by 200 by 16 colours | 64 KB |
+| the level's pack: view blocks and pieces (N1: 80 + 19 KB), decorations, doors, its two or three monster kinds, its tables | 200 to 250 KB |
+| art shared by every level: items, portraits, fonts, the panels | about 60 KB |
+| code: the engine resident, the rules in banks | about 64 KB |
+| game state: the party, 500 items, 12 levels' changes, monsters | about 30 KB (the C64's save is 22 KB) |
+
+About 450 KB in the worst case, with no heap and no swap: what a level does not use stays on the card.
+
+## 4. The renderer (what N1 built)
+
+`BuildViewBlockMap` (src/EOV4.C:468) fills a 22 by 15 map of block words through 25 placements, and `DrawTile`
+(E17A6, MCGA branch) draws each word as a block of the `.VCN`, the background's block, or one over the other with
+colour 0 transparent. A placement's rectangle always lands on the same positions, and what is under a transparent word
+depends only on the floor's parity, so the baker turns each (placement, wall set, parity) into a list of runs of native
+block numbers. A native block is the 32 bytes the GIME shows at that place: composed, mirrored and dithered (a block
+starts at an even pixel and line, so the 2x2 pattern has the same phase everywhere). Level 1's 1,575 `.VCN` blocks
+become 2,510 native blocks (80 KB, ten 8 KB pages); its 199 distinct piece lists take 18.6 KB.
+
+On the CoCo (`src/kern/n1.asm`) a redraw is: copy the parity's 330-entry background, run the decomp's 25 conditions
+on the 18 view cells, store each chosen placement's runs, then copy 330 blocks to the hidden screen (the block's page in
+the window by one MMU store, eight rows of four bytes), and show it at the next vertical sync. The copy is about 255
+cycles a block; nothing else is per pixel.
+
+Not done in N1, in order of the plan: decorations, doors' leaves, items, monsters, the compass, the pointer; the other
+eleven levels; only changed blocks redrawn; the copy by stack moves (about half the cycles).
+
+## 5. How each piece is proven
+
+The project's rule holds here: evidence or it did not happen, and tools write the verdicts.
+
+| Level | What | Tool |
+|---|---|---|
+| A | the baker's model of a screen equals the host port's screenshot | `tools/viewref.py` (walls: three of the walk playtest's shots the same pixel for pixel, six more differ only by the 93 to 98 pixels of the pointer) |
+| B | the baked tables draw the model, everywhere | `tools/nbake.py check` (level 1: all 4,096 views, every cell and facing, the same) |
+| C | the CoCo draws the baked screen | `scripts/n1.sh check`: booted from Disk BASIC in headless MAME; every snapshot compared with the baker's screen pixel for pixel (67 of 67 the same: a walk of 26 keys and 40 places over the level) and every move with the decomp's rule (`StepIfOpen`) |
+| D | the rules: the native rules' host build beside the decomp's port, on the playtests and goldens, state compared at checkpoints (party, maze, monsters, items) | to build (N5) |
+| E | play: the host playtests' scripts played on the CoCo build (as `ports/coco3`'s `playtl.py` does), screens against the baker's model | to build (N4 on) |
+
+## 6. Milestones
+
+| Step | What | Done when |
+|---|---|---|
+| N1 | the 3D view's walls, natively; walking level 1 | done (this step) |
+| N2 | the whole view: decorations, doors and their animation, items on the floor, the compass; all twelve levels baked (five wall sets); the level pack read from the card on a level change; stairs | every view of every level equals the model; the model equals the host's shots (decorations, doors, items included) |
+| N3 | monsters in the view: pictures pre-scaled and pre-mirrored, masked blits; their records and movement | views with monsters against the host's |
+| N4 | the interface: portraits, panels, text and fonts, the pointer (save-under on two screens), the mouse and joystick, the inventory and character screens | the playtests' menus and screens on the CoCo against the host's |
+| N5 | the rules: characters, items, combat, spells, monsters' turns, in native C, with the host build beside the decomp's port | level D passes on the goldens and playtests |
+| N6 | the level scripts (Westwood's bytecode, 26 opcodes), timers, level state | the scripts' effects equal the decomp's on every level |
+| N7 | camp, rest, saves (native; a host tool imports a PC `EOBDATA.SAV`), character generation | a save from the PC loads and plays the same |
+| N8 | sound (the speaker effects on the DAC, `../coco3/docs/SOUND-STUDY.md`), the intro and the ending (cold, packed) | listened to by the host |
+| N9 | real hardware: HDB-DOS on the SuperIDE, XRoar's and the CoCo's GIME revisions | played on the host's CoCo 3 |
+
+## 7. What carries over from ports/coco3, and what does not
+
+Carried over: the boot loader (`src/boot/boot1.asm`: Disk BASIC loads it, it reads `GAME.BIN` and `START.IMG` from the
+card into physical memory), the IDE driver (`src/kern/ide.asm`), the card image (`tools/card.py`), the colour work
+(`tools/palset.py`, `tools/gime.py`, the palette decisions), the input driver (`src/engine/input.asm`: keys, joystick,
+the vertical border's clock; N4), the MAME and XRoar workflow, the playtest harness's approach, the C64 study, and every
+lesson about CMOC (`tools/bytecheck.py`, `tools/cmoccheck.py`).
+
+Left behind: `tc2c --profile coco`, the arena and its accessors, the code banks' trampoline and pool, the pager, the
+PC's drivers and the converter. `ports/coco3` stays as it is: it is the proof that the decompiled game runs on the
+CoCo unchanged, and the reference for anything the native port gets wrong.
+
+## 8. Decisions for the host
+
+- **D1, the rewrite.** Proposed: go native, as above. `ports/coco3` stays playable and frozen after C13.
+- **D2, the rules' language.** Proposed: C for CMOC with a host build, proven against the decomp's port; assembly for
+  what a profile says is hot. The alternative is all assembly, as the C64 port, with a 6809 core on the host to prove each
+  routine against the decomp's C: faster and smaller code, slower to write and to prove.
+- **D3, saves.** Proposed: a native save format, and a host tool that converts a PC save both ways.
+- **D4, the art.** Proposed: the VGA art through the GIME's 16 colours, as `ports/coco3` (the C64 redrew its art; not
+  planned here).
+
+## 9. Risks
+
+- The rules are the bulk of the work (the game's 43 C units are 128 KB of x86 code, `../coco3/docs/PHASE-C5.md`). The host build and the decomp's
+  port side by side make each rule provable on its own, which is what keeps this tractable.
+- Memory: monsters at three distances and two facings, pre-scaled, are the largest unknown in a level's pack. N3
+  measures it before anything depends on it; a mirror table at blit time (nibble swap) halves it if needed.
+- The pointer on a double-buffered screen needs its save-under on both screens.
+- The GIME timing differences (1986 and 1987 chips) matter only if a mid-frame palette split is used; none is planned.
