@@ -58,13 +58,21 @@ def main(argv) -> int:
         print("n1check: no snapshots")
         return 1
     prev = None
-    for name, cell, d, n in rows:
+    mazes = {}
+    for row in rows:
+        name, cell, d, n = row[:4]
         cell, d, n = int(cell), int(d), int(n)
         if n not in levels:
             levels[n] = nb.Baked(n, play)
+            mazes[n] = bytes(levels[n].lv.maze)
         b = levels[n]
+        if prev is not None and prev[0] != n:
+            b.lv.maze[:] = mazes[n]           # a level's pack read again: its maze as the file has it
+        for e in row[4:]:                     # a DOOR shot: the harness set a wall type in the maze
+            dc, ds, k = (int(v) for v in e.split(":"))
+            b.lv.maze[dc * 4 + ds] = k
         lv, top, bottom = b.lv, b.top, b.bottom
-        if prev is not None and not name.endswith("POKE.png"):
+        if prev is not None and not name.endswith(("POKE.png", "DOOR.png")):
             key = name[3:-4]
             want = expect_move(levels[prev[0]].lv, prev[1], prev[2], key)
             if want != (n, cell, d):
@@ -91,6 +99,23 @@ def main(argv) -> int:
     return 1 if bad or moves else 0
 
 
+def door_spec(n):
+    """a place on level n with a door straight ahead (view slot 13's front side), and its family's five
+    states, for lua/n1.lua's N1_DOORS: level:cell:dir:door cell:door side:k1,k2,..."""
+    import nslots
+    lv = nb.Level(n)
+    t = nslots.tables()
+    for cell in nb.sample_cells(lv, 400):
+        for d in range(4):
+            dc = nslots.view_cells(cell, d)[13]
+            side = (d + 2) & 3
+            k = lv.side(dc, side)
+            if k < len(lv.flags) and lv.flags[k] & 8 and 3 <= k <= 22:
+                base = t.step_base[k]
+                return "%d:%d:%d:%d:%d:%s" % (n, cell, d, dc, side, ",".join(str(base + i) for i in (1, 2, 3, 4, 0)))
+    return None
+
+
 def pokes(lv, k=40):
     """`k` (cell, facing) pairs spread over the level's floor, for lua/n1.lua's N1_POKES"""
     cells = nb.sample_cells(lv, k)
@@ -100,5 +125,8 @@ def pokes(lv, k=40):
 if __name__ == "__main__":
     if sys.argv[1:2] == ["pokes"]:
         print(pokes(nb.Level(1), int(sys.argv[2])))
+        sys.exit(0)
+    if sys.argv[1:2] == ["doors"]:
+        print(" ".join(x for x in (door_spec(int(n)) for n in sys.argv[2:]) if x))
         sys.exit(0)
     sys.exit(main(sys.argv))

@@ -39,7 +39,8 @@
 
 MAP             EQU     $0C00
 BUF             EQU     $0400           a sector: the card's directory, LEVELS.PAK's index, a pack's header
-OLIST           EQU     $0200           the overlays of the frame: screen address, overlay block; 0 ends
+OLIST           EQU     $0200           what the slots draw this frame, in order: an overlay (its screen address,
+*                                       its block) or a sprite ($0001, then its command, 11 bytes); 0 ends
 OLIST_END       EQU     $0800           (384 entries; BUF is used only while a level loads)
 BWIN            EQU     $6000
 BWINREG         EQU     $FFA3
@@ -68,14 +69,26 @@ flipto          EQU     $94             word: the screen draw asks irq to show (
 optr            EQU     $96             word: the next free entry of OLIST
 swp             EQU     $98             word: the slot's 18 span adjustments (L_SPANW)
 sdp             EQU     $9A             word: the slot's 18 span bounds (L_SPAND)
-dtab            EQU     $9C             word: L_DEC0 or L_DEC1, by the parity
+sface           EQU     $9C             the slot pass: the slot's first list, slot * NFACE
 oi              EQU     $9E             the slot pass: the place in the draw order
 oslot           EQU     $9F             the slot
-ofi             EQU     $EC             its face: 0 the first drawn (B), 1 the second (A)
+ofi             EQU     $EC             its list: 0 the first face drawn (B), 1 the second (A), 2 its door
 sdone           EQU     $ED             the slot's span is computed
 sleft           EQU     $EE             the span: its columns, sleft to sright - 1
 sright          EQU     $EF
 si              EQU     rowc            span: the view cell
+* spr's, over the slot pass's (it runs after the map is built and blitted)
+sx              EQU     $96             word: the sprite's first byte column (x / 2, signed)
+sy              EQU     $98             word: its first line
+sca             EQU     $9A             word: the first byte column drawn
+scb             EQU     $9C             word: the column after the last
+sra             EQU     $9E             word: the first line drawn
+srb             EQU     $EC             word: the line after the last
+stmp            EQU     $EE             word
+swb             EQU     $8A             its width in bytes
+srows           EQU     $8B
+sn              EQU     $8C
+sstr            EQU     $92
 shead           EQU     colc            span: its front wall type
 vcell           EQU     $A0             18 words: the maze address of each view cell (to $C3)
 palt            EQU     $C4             16: the registers above the split (irq), from L_PALTOP
@@ -336,12 +349,12 @@ vsync   ldd     <H_FRAMES
 SPLIT_LINES     EQU     180
 irq     lda     $FF92                   acknowledge
         ldd     <flipto
-        beq     @nf
+        lbeq    @nf
         std     $FF9D                   the screen asked for
         clr     <flipto
         clr     <flipto+1
         tst     <newpal
-        beq     @nf
+        lbeq    @nf
         clr     <newpal                 with it, the new level's colours
         ldx     #L_PALTOP
         ldu     #palt
@@ -488,14 +501,11 @@ build   lda     <dir
         stb     <parity
         ldx     #L_BG0                  the background of the parity
         ldy     #L_PIECES0
-        ldu     #L_DEC0
         tstb
         beq     @p0
         ldx     #L_BG1
         ldy     #L_PIECES1
-        ldu     #L_DEC1
 @p0     sty     <ptab
-        stu     <dtab
         ldu     #MAP
         ldy     #165                    660 bytes
 @bg     ldd     ,x++
@@ -661,25 +671,34 @@ W       MACRO                           A = the wall type on side \2 of view cel
         lbsr    put
 @o24    lbra    slots
 
-* slots: DrawViewSlots (ovl4:1E18), the decorations: for each slot in the draw order, each face's
-* overlay list for the wall type on the face's side (the baker's, tools/nbake.py bake_decor), the
-* entries whose column is in the slot's span, into OLIST
-slots   ldd     #OLIST
+* slots: DrawViewSlots (ovl4:1E18), the decorations and the doors: for each slot in the draw order,
+* its three overlay lists (its two faces' decorations, its door) for the wall type on each one's side
+* (the baker's, tools/nbake.py bake_decor), the entries whose column is in the slot's span, into OLIST
+slots   lda     #PHYS_LISTS             the overlay lists in slots 3 to 6, where the piece runs were
+        sta     $FFA3
+        inca
+        sta     $FFA4
+        inca
+        sta     $FFA5
+        inca
+        sta     $FFA6
+        ldd     #OLIST
         std     <optr
         clr     <oi
 @s      ldx     #L_ORDER
         ldb     <oi
         lda     b,x
         sta     <oslot
+        ldb     #NFACE
+        mul
+        stb     <sface
         clr     <sdone
         clr     <ofi
-@f      lda     <oslot                  the face: slot * 2 + 1 - ofi
-        lsla
-        inca
-        suba    <ofi
+@f      lda     <sface                  the list: slot * NFACE + ofi
+        adda    <ofi
         ldx     #L_FACES
         ldb     a,x                     the direct page byte that holds its side, 0: none
-        beq     @nf
+        lbeq    @nf
         ldx     #0
         abx
         lda     ,x                      the side
@@ -691,10 +710,9 @@ slots   ldd     #OLIST
         ldx     #L_DECK
         abx
         ldb     ,x                      its row, 0: no decorations
-        beq     @nf
+        lbeq    @nf
         stb     <tmp
-        lda     <oslot
-        lsla
+        lda     <sface
         adda    <ofi
         ldb     #DK_ROW
         mul
@@ -702,9 +720,9 @@ slots   ldd     #OLIST
         adca    #0
         lslb
         rola
-        ldx     <dtab
+        ldx     #L_DEC
         ldx     d,x                     the list
-        beq     @nf
+        lbeq    @nf
         tst     <sdone
         bne     @have
         pshs    x
@@ -714,28 +732,63 @@ slots   ldd     #OLIST
         puls    x
 @have   lda     <sright
         cmpa    <sleft
-        blt     @ns                     nothing of the slot is seen
+        lblt    @ns                     nothing of the slot is seen
+        lda     <ofi
+        cmpa    #2
+        beq     @door
         ldu     <optr
 @e      lda     ,x+                     the entry's column, $FF ends
         cmpa    #$FF
-        beq     @ed
+        lbeq    @ed
         cmpa    <sleft
-        blo     @sk
+        lblo    @sk
         cmpa    <sright
-        bhs     @sk
+        lbhs    @sk
         cmpu    #OLIST_END-4
-        bhs     @sk
+        lbhs    @sk
         ldd     ,x
         std     ,u++
         ldd     2,x
         std     ,u++
 @sk     leax    4,x
-        bra     @e
+        lbra    @e
 @ed     stu     <optr
+        lbra    @nf
+@door   ldb     ,x+                     a door: its draws (DrawSlotDoor), each a sprite with its clip
+        stb     <tmp
+        ldu     <optr
+@dc     cmpu    #OLIST_END-15
+        bhs     @dd
+        ldd     #1                      a sprite's marker
+        std     ,u++
+        lda     ,x                      its physical block, its address
+        sta     ,u+
+        ldd     1,x
+        std     ,u++
+        ldd     3,x                     x, y
+        std     ,u++
+        ldd     5,x
+        std     ,u++
+        lda     7,x                     the clip's columns, within the slot's span
+        cmpa    <sleft
+        bhs     @x0
+        lda     <sleft
+@x0     sta     ,u+
+        lda     8,x
+        cmpa    <sright
+        bls     @x1
+        lda     <sright
+@x1     sta     ,u+
+        ldd     9,x                     its lines
+        std     ,u++
+        leax    11,x
+        dec     <tmp
+        lbne    @dc
+@dd     stu     <optr
 @nf     inc     <ofi
         lda     <ofi
-        cmpa    #2
-        blo     @f
+        cmpa    #NFACE
+        lblo    @f
 @ns     inc     <oi
         lda     <oi
         cmpa    #18
@@ -943,8 +996,14 @@ blit    lda     <shown                  the hidden screen's first three blocks i
 * ovl: OLIST's overlays onto the hidden screen (still in slots 4 to 6 after blit), in order: each 8 by 8
 * block's pixels where its mask is 0, the screen's where it is F
 ovl     ldy     #OLIST
-@o      ldu     ,y++                    the block's address in the screen window, 0 ends
+@o      ldu     ,y++                    the block's address in the screen window, 1 a sprite, 0 ends
         lbeq    @x
+        cmpu    #1
+        bne     @ov
+        lbsr    spr
+        leay    11,y
+        bra     @o
+@ov
         ldd     ,y++                    the overlay block: A its physical block, B its 64-byte slot
         cmpa    <curpg
         beq     @s
@@ -1084,5 +1143,109 @@ ovl     ldy     #OLIST
         sta     1123,u
         lbra    @o
 @x      rts
+
+* spr: Y -> a sprite command (its physical block, its address in the block window, x and y as signed
+* words, the clip's columns x0 and x1 in 8-pixel columns, its lines y0 and y1): the sprite onto the hidden
+* screen inside the clip, each byte (screen AND mask) OR pixels (tools/nbake.py blit_sprite). Keeps Y
+spr     pshs    y
+        lda     ,y
+        cmpa    <curpg
+        beq     @p
+        sta     BWINREG
+        sta     <curpg
+@p      ldx     1,y                     the sprite: its width in bytes, its height, its rows
+        ldd     3,y
+        asra
+        rorb
+        std     <sx
+        ldd     5,y
+        std     <sy
+        ldb     ,x
+        stb     <swb
+        lda     7,y                     the first column: x0 * 4 or the sprite's
+        lsla
+        lsla
+        tfr     a,b
+        clra
+        cmpd    <sx
+        bge     @a
+        ldd     <sx
+@a      std     <sca
+        lda     8,y                     the column after the last: x1 * 4 or the sprite's
+        lsla
+        lsla
+        tfr     a,b
+        clra
+        std     <scb
+        ldb     <swb
+        clra
+        addd    <sx
+        cmpd    <scb
+        bge     @b
+        std     <scb
+@b      ldd     <scb
+        cmpd    <sca
+        ble     @none
+        lda     9,y                     the first line: y0 or the sprite's
+        tfr     a,b
+        clra
+        cmpd    <sy
+        bge     @c
+        ldd     <sy
+@c      std     <sra
+        lda     10,y                    the line after the last: y1 or the sprite's
+        tfr     a,b
+        clra
+        std     <srb
+        ldb     1,x
+        clra
+        addd    <sy
+        cmpd    <srb
+        bge     @d
+        std     <srb
+@d      ldd     <srb
+        cmpd    <sra
+        ble     @none
+        subd    <sra
+        stb     <srows
+        ldd     <scb
+        subd    <sca
+        stb     <sn
+        ldd     <sra                    the first byte pair: 2 + ((y0 - y) * w + (x0 - x)) * 2
+        subd    <sy
+        lda     <swb
+        mul
+        std     <stmp
+        ldd     <sca
+        subd    <sx
+        addd    <stmp
+        lslb
+        rola
+        addd    #2
+        leax    d,x
+        lda     <sra+1                  the screen: $8000 + y0 * 160 + x0
+        ldb     #160
+        mul
+        addd    <sca
+        addd    #$8000
+        tfr     d,u
+        ldb     <swb
+        lslb
+        stb     <sstr
+@row    pshs    x,u
+        ldb     <sn
+@byte   lda     ,u
+        anda    ,x+
+        ora     ,x+
+        sta     ,u+
+        decb
+        bne     @byte
+        puls    x,u
+        ldb     <sstr
+        abx
+        leau    160,u
+        dec     <srows
+        bne     @row
+@none   puls    y,pc
 
         ENDSECTION

@@ -122,3 +122,24 @@ The redraw is 88 ms on average (75 to 157 with the rubble's big overlay); a leve
 being about 200 KB with their decorations.
 
 ![The rubble at the start, in MAME](docs/img/n2-decor-mame.png)
+
+## N2c: doors, and a sprite blitter (2026-11-24)
+
+A door is a wall type (its frame is in the walls) plus a leaf that `DrawSlotDoor` draws in one of four ways,
+one for each group of levels: the brick doors lift, the blue ones slide apart in two mirrored halves, the drow
+ones lift in front of a back panel (a web, with its spider), the green ones split like jaws. A door opens by its
+wall type stepping through five values. The model transcribes it with its clips and its quirks (the second door
+style reads the first's button places; on level 12 the row clip reads one byte past its table), and it matches
+the host's door-lever playtest: the closed door the party walks up to, pixel for pixel, and the open one after
+the lever.
+
+The first try baked the doors like the decorations, as overlay blocks, and the packs grew by up to 115 KB: the
+leaf moves by a few lines at each step, so nothing repeats. Level 2 no longer fitted in memory, and monsters
+are still to come. So doors became sprites: each shape stored once, masked and dithered, and drawn at run time
+by a clipped blitter, from commands the baker writes for each slot and door type (which sprite, where, inside
+which clip). The commands go into the same ordered list as the overlays, so everything is drawn in the decomp's
+order. All views of the twelve levels equal the model; a planted fault (the door's row clip ignored) makes 35
+of 2,048 views differ. In MAME the harness sets a door through its five states on levels 1, 4, 8 and 10: 127
+screens, all the baker's.
+
+![The four kinds of door, closed and open, in MAME](docs/img/n2-doors-mame.png)

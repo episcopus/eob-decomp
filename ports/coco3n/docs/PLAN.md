@@ -175,7 +175,25 @@ first.
 | overlay blocks (64 bytes) | 1,065 to 1,152 | 768 to 1,539 | 832 to 887 | 879 to 919 | 851 |
 | the pack (walls, decorations, tables, lists) | about 200 KB | up to 240 KB | about 180 KB | about 190 KB | about 180 KB |
 
-The redraw with decorations averages 88 ms in MAME (75 to 157), a level change 1.27 s.
+**Doors (N2c) are sprites, not overlay blocks.** Baked as overlay blocks, a door's five states (each shifting
+the leaf by a few lines, so almost nothing dedupes) cost up to 115 KB a level and level 2 no longer fitted. A
+door is instead drawn at run time from masked sprites: each shape the level's doors use (the three leaves,
+back panels and buttons of its one or two styles, `LoadDoorShapes`) stored once, dithered at the line parity
+it is drawn at, mirrored where `DrawSlotDoor` mirrors it. For each slot and door type the baker writes
+`DrawSlotDoor`'s draws as commands (sprite, x, y, the clip's columns and lines: the decomp's per-level row
+clip and, on levels 4 to 6, its column range), the program narrows the columns to the slot's span and draws
+them with a clipped masked blit (`spr`), in the same ordered list as the overlays so that `DrawViewSlots`'
+order is kept. This is the blitter monsters and items need (N3).
+
+| Per level, after N2c | pages of 8 KB (of 32 below the tables) |
+|---|---|
+| walls' blocks | 10 to 12 |
+| decorations' overlay blocks | 6 to 13 |
+| door sprites | 1 to 2 |
+| the pack on the card | 200 to 272 KB |
+
+The redraw averages 93 ms in MAME (74 to 156), a level change 1.41 s. The program is 3 KB with the IDE
+driver, close to the 4 KB it has at $1000: the code is reorganised before N3.
 
 Not done in N1, in order of the plan: decorations, doors' leaves, items, monsters, the compass, the pointer; the other
 eleven levels; only changed blocks redrawn; the copy by stack moves (about half the cycles).
@@ -197,7 +215,7 @@ The project's rule holds here: evidence or it did not happen, and tools write th
 | Step | What | Done when |
 |---|---|---|
 | N1 | the 3D view's walls, natively; walking level 1; the two palettes and the split (section 4.1) | done |
-| N2 | the whole view: decorations, doors and their animation, items on the floor, the compass; all twelve levels baked (five wall sets); the level pack read from the card on a level change; stairs | every view of every level equals the model; the model equals the host's shots (decorations, doors, items included). Done so far: N2a, the walls of all twelve levels (4,096 views each against the model), `LEVELS.PAK` and the engine's loader, N and P for the stairs until the scripts (N6); N2b, the wall decorations as overlay blocks (section 4.2), every view of every level against the model, the model against the host's shots |
+| N2 | the whole view: decorations, doors and their animation, items on the floor, the compass; all twelve levels baked (five wall sets); the level pack read from the card on a level change; stairs | every view of every level equals the model; the model equals the host's shots (decorations, doors, items included). Done so far: N2a, the walls of all twelve levels (4,096 views each against the model), `LEVELS.PAK` and the engine's loader, N and P for the stairs until the scripts (N6); N2b, the wall decorations as overlay blocks (section 4.2), every view of every level against the model, the model against the host's shots; N2c, the doors as sprites in all their states, the same proofs and the door states in MAME on levels 1, 4, 8 and 10. Left: items on the floor, the compass, a key to open the door ahead |
 | N3 | monsters in the view: pictures pre-scaled and pre-mirrored, masked blits; their records and movement | views with monsters against the host's |
 | N4 | the interface: portraits, panels, text and fonts, the pointer (save-under on two screens), the mouse and joystick, the inventory and character screens | the playtests' menus and screens on the CoCo against the host's |
 | N5 | the rules: characters, items, combat, spells, monsters' turns, in native C, with the host build beside the decomp's port | level D passes on the goldens and playtests |

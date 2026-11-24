@@ -39,7 +39,9 @@ case $what in
     docker_run sh -c "chdman createhd -f -c none -i $O/CARD.IMG -o $O/CARD.chd -chs \$(cat $O/chs.txt) -ss 512 > /dev/null"
     rm -rf $O/shots && mkdir -p $O/shots
     pokes=$("$PY" tools/n1check.py pokes ${POKES:-40})
-    docker_run env N1_OUT=/work/$O/shots ${KEYS:+N1_KEYS="$KEYS"} N1_POKES="$pokes" \
+    doors=$("$PY" tools/n1check.py doors ${DOORS:-1 4 8 10})
+    maze=$(awk '/^L_MAZE/ {sub(/\$/, "0x", $3); print $3}' $O/level.inc)
+    docker_run env N1_OUT=/work/$O/shots ${KEYS:+N1_KEYS="$KEYS"} N1_POKES="$pokes" N1_DOORS="$doors" N1_MAZE="$maze" \
       mame coco3 -rompath /work/roms -ramsize 512K -ext multi -ext:multi:slot1 ide -ext:multi:slot4 fdc \
         -flop1 /work/$O/BOOT.DSK -hard3 /work/$O/CARD.chd -video none -sound none -nothrottle -skip_gameinfo -window \
         -nvram_directory /tmp/mame -cfg_directory /tmp/mame -homepath /tmp/mame -diff_directory /tmp/mamediff \

@@ -67,6 +67,24 @@ class Tables:
         self.xbias = swords(0x70CC, 18)            # gWallXBias
         self.posx = swords(0x1D61, 18 * 5 * 2)[0::2]   # gViewPosX, interleaved with gViewPosY
         self.draw_order = list(dg()[0x7278:0x7278 + 18])   # gViewDrawOrder
+        self.decor_head = sbytes(0x18BF, 70) + [0] * 186   # gWallDecorHead as the program starts (70 wall types)
+        # DrawSlotDoor's (ovl4:1411)
+        self.slot_row = list(dg()[0x1A09:0x1A09 + 18])     # gViewSlotRow
+        self.door_set = sbytes(0x716E, 256)        # gDoorShapeSet (32 entries)
+        self.step_base = sbytes(0x714E, 256)       # gDoorStepBase (32 entries)
+        self.y13, self.y46, self.y79 = sbytes(0x70F0, 4), sbytes(0x70F4, 4), sbytes(0x70F8, 4)
+        self.y1011, self.yb1011, self.y12 = sbytes(0x70FC, 3), sbytes(0x70FF, 3), sbytes(0x7102, 4)
+        self.clip_lx = [swords(0x7106 + 4 * k, 1)[0] for k in range(18)]   # gDoorClipLeftX[slot * 2]
+        self.clip_rx = [swords(0x7108 + 4 * k, 1)[0] for k in range(18)]   # gDoorClipRightX[slot * 2]
+        self.lift, self.lift30 = sbytes(0x718E, 4), sbytes(0x7192, 4)
+        self.slide, self.slide30 = sbytes(0x7196, 4), sbytes(0x719A, 4)
+        self.split, self.split30 = sbytes(0x719E, 4), sbytes(0x71A2, 4)
+        self.clip_y = sbytes(0x6F4E, 31)           # gDoorClipY
+        self.clip_top = sbytes(0x6F6D, 13)         # gDoorClipTopRow, indexed by the level 1 to 12 (QUIRK: 12 reads the next)
+        self.clip_bottom = sbytes(0x6F79, 13)      # gDoorClipBottomRow
+        self.door_rects = list(dg()[0x6840:0x6840 + 96])   # gDoorRects, 12 bytes a style
+        self.button_rects = list(dg()[0x68A0:0x68A0 + 96])  # gDoorButtonRects
+        self.button_pos = list(dg()[0x6900:0x6900 + 48])   # gDoorButtonPos, 6 bytes a style
 
 
 T = None
@@ -109,7 +127,7 @@ def find(name: str, lv) -> bytes:
     for pak in ["EOBDATA%d.PAK" % nb.LEVEL_PAK[lv.n]] + ["EOBDATA%d.PAK" % k for k in range(1, 7)]:
         try:
             return wwfmt.find("%s:%s" % (pak, name.upper()), nb.EOB)
-        except Exception:
+        except (Exception, SystemExit):
             continue
     raise SystemExit("nslots: %s is in no PAK" % name)
 
@@ -126,7 +144,7 @@ class Decor:
         count = struct.unpack_from("<H", inf, p)[0]
         p += 2
         self.walls: list[WallRec] = []
-        self.head = [0] * 256
+        self.head = list(tables().decor_head)
         self.shapes: dict[int, Shape] = {}
         page = dat = None
         for _ in range(count):
@@ -163,6 +181,92 @@ class Decor:
                     w.next = len(self.walls) + 1
                 else:
                     rec = -1
+
+
+class Doors:
+    """LoadDoorShapes (ovl3:03A2): the level's door styles (the INF's four bytes at 38) cut from DOOR:
+    three leaves (one per row of distance) and three buttons with their places, at dstA and dstB"""
+
+    def __init__(self, lv):
+        t = tables()
+        a, da, b, db = [v - 256 if v > 127 else v for v in lv.inf[38:42]]
+        page, _ = wwfmt.unpack(find("DOOR.CPS", lv))
+        self.shapes, self.buttons = [None] * 6, [None] * 6
+        for src, dst in ((a, da), (b, db)):
+            if src == -1:
+                continue
+            for i in range(3):
+                j = src * 12 + i * 4
+                self.shapes[dst + i] = Shape(page, *t.door_rects[j:j + 4])
+                k = a * 6 + i * 2          # QUIRK ovl3:0597: the second style reads the first's places
+                self.buttons[dst + i] = (Shape(page, *t.button_rects[j:j + 4]), t.button_pos[k], t.button_pos[k + 1])
+
+
+def door_draws(lv, doors: Doors, dec: Decor, kind: int, slot: int, span=(0, 22)):
+    """DrawSlotDoor for a door of wall type `kind` in `slot`: the (shape, x, y, flipped, clip) it draws, clip
+    being columns [x0, x1) and lines [y0, y1)"""
+    t = tables()
+    n = lv.n
+    idx = t.slot_row[slot]
+    col = t.door_set[kind] + 2 - idx
+    rec = doors.shapes[col]
+    if rec is None:
+        return []
+    xbase = t.posx[slot * 5 + 4]
+    x = xbase + 0x58
+    left, right = span
+    top, bottom = 0, 120
+
+    def colext():
+        return t.clip_y[t.clip_top[n] + idx], t.clip_y[t.clip_bottom[n] + idx]
+
+    if n < 7 or n > 9:
+        top, bottom = colext()
+    lift = (kind - t.step_base[kind]) if kind < 0x1E else None
+    out = []
+    button = doors.buttons[col] if dec.head[kind] == -1 else None
+    if n in (1, 2, 3, 12):
+        y = (t.y12 if n == 12 else t.y13)[idx] - rec.h
+        x -= rec.w >> 1
+        y -= lift * t.lift[idx] if lift is not None else t.lift30[idx]
+        clip = (left, right, top, bottom)
+        out.append((rec, x, y, False, clip))
+        if button:
+            out.append((button[0], button[1] + xbase, button[2], False, clip))
+    elif n in (4, 5, 6):
+        y = t.y46[idx] - rec.h
+        l, r = max(t.clip_lx[slot] >> 3, left), min(t.clip_rx[slot] >> 3, right)
+        clip = (l, r, top, bottom)
+        shift = -(lift * t.slide[idx]) if lift is not None else -t.slide30[idx]
+        shift -= rec.w
+        out.append((rec, x + shift, y, False, clip))
+        shift += rec.w
+        out.append((rec, x - shift, y, True, clip))
+        if button:
+            out.append((button[0], button[1] + xbase - shift, button[2], False, clip))
+    elif n in (7, 8, 9):
+        back = doors.shapes[col + 3]
+        y = t.y79[idx]
+        bx = x - (back.w >> 1)
+        x -= rec.w >> 1
+        out.append((back, bx, y - back.h, False, (left, right, 0, 120)))
+        top, bottom = colext()
+        clip = (left, right, top, bottom)
+        y = t.y79[idx]
+        y -= lift * t.lift[idx] if lift is not None else t.lift30[idx]
+        out.append((rec, x, y, False, clip))
+        if button:
+            out.append((button[0], button[1] + xbase, button[2], False, clip))
+    elif n in (10, 11):
+        sh = -(lift * t.split[idx]) if lift is not None else -t.split30[idx]
+        x -= rec.w >> 1
+        clip = (left, right, top, bottom)
+        out.append((rec, x, t.y1011[idx] + sh, False, clip))
+        sh = (sh >> 2) + (sh >> 3)
+        out.append((doors.shapes[col + 3], x, t.yb1011[idx] - sh, False, clip))
+        if button:
+            out.append((button[0], button[1] + xbase, button[2], False, clip))
+    return out
 
 
 def view_cells(cell: int, d: int):
@@ -202,9 +306,10 @@ def draw_shape(view, shape: Shape, x, y, clip, flipped=False, out=None):
     out, when given, collects (x, y, index) of every pixel drawn"""
     x &= -2
     x0, x1 = clip[0] * 8, clip[1] * 8
+    y0, y1 = (clip[2], clip[3]) if len(clip) == 4 else (0, 120)
     for r in range(shape.h):
         yy = y + r
-        if not 0 <= yy < 120:
+        if not (y0 <= yy < y1 and 0 <= yy < 120):
             continue
         for c in range(shape.w):
             v = shape.px[r * shape.w + (shape.w - 1 - c if flipped else c)]
@@ -258,9 +363,9 @@ def face_draws(lv, dec: Decor, kind, slot, face, parity):
     return out
 
 
-def model_slots(lv, dec: Decor, cell: int, d: int, view: list[int], record=None):
-    """DrawViewSlots over a view the walls are drawn in (nbake.model_view): the decorations, in place.
-    record(slot, clip, draws), when given, is told each slot drawn"""
+def model_slots(lv, dec: Decor, cell: int, d: int, view: list[int], record=None, doors: Doors | None = None):
+    """DrawViewSlots over a view the walls are drawn in (nbake.model_view): the decorations and, with
+    doors, the doors' leaves, in place. record(slot, clip, draws), when given, is told each slot drawn"""
     t = tables()
     cells = view_cells(cell, d)
     sides = {"front": (d + 2) & 3, "right": (d + 1) & 3, "left": (d + 3) & 3}
@@ -273,14 +378,18 @@ def model_slots(lv, dec: Decor, cell: int, d: int, view: list[int], record=None)
         draws = decorations(lv, dec, cells, sides, parity, slot)
         for sh, x, y, fl in draws:
             draw_shape(view, sh, x, y, clip, fl)
+        heading = lv.side(cells[slot], sides["front"])
+        if doors and slot < 15 and lv.flags[heading] & 8:
+            for sh, x, y, fl, dclip in door_draws(lv, doors, dec, heading, slot, clip):
+                draw_shape(view, sh, x, y, dclip, fl)
         if record:
             record(slot, clip, draws)
     return view
 
 
-def full_view(lv, dec, cell, d):
+def full_view(lv, dec, cell, d, doors=None):
     v = nb.model_view(lv, nb.model_map(lv, cell, d))
-    return model_slots(lv, dec, cell, d, v)
+    return model_slots(lv, dec, cell, d, v, doors=doors)
 
 
 if __name__ == "__main__":

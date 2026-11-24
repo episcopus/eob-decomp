@@ -105,6 +105,41 @@ for c0, d0 in string.gmatch(os.getenv("N1_POKES") or "", "(%d+):(%d+)") do
   m.screens[":screen"]:snapshot(out .. "/" .. name)
   log:write(string.format("%s %d %d %d\n", name, c, d, lv))
 end
+-- N1_DOORS "level:cell:dir:door cell:door side:k1,k2,...": N to the level, then for each wall type k the
+-- harness writes k into the level's maze in memory (N1_MAZE, the level's L_MAZE: 4 bytes a cell), sets the
+-- party at the cell and facing and redraws: a door's leaf in each state of its family (NN-DOOR.png, the
+-- edit logged as door cell:side:k)
+local maze = tonumber(os.getenv("N1_MAZE") or "0x2000")
+local function press(row, mask)
+  local drawn = sp:read_u8(0xF1)
+  local f = field(row, mask)
+  f:set_value(1)
+  emu.wait(0.05)
+  f:clear_value()
+  local w0 = m.time:as_double()
+  while sp:read_u8(0xF1) == drawn and m.time:as_double() - w0 < 5 do emu.wait(0.01) end
+  emu.wait(0.1)
+end
+for lvl, c0, d0, dc, ds, ks in string.gmatch(os.getenv("N1_DOORS") or "", "(%d+):(%d+):(%d+):(%d+):(%d+):([%d,]+)") do
+  lvl, c0, d0, dc, ds = tonumber(lvl), tonumber(c0), tonumber(d0), tonumber(dc), tonumber(ds)
+  local tries = 0
+  while sp:read_u8(0x91) ~= lvl and tries < 12 do
+    press(1, 0x40)
+    tries = tries + 1
+  end
+  for k in string.gmatch(ks, "%d+") do
+    n = n + 1
+    sp:write_u8(maze + dc * 4 + ds, tonumber(k))
+    sp:write_u8(0x80, c0 >> 8)
+    sp:write_u8(0x81, c0 & 255)
+    sp:write_u8(0x82, (d0 + 1) & 3)
+    press(6, 0x20)
+    c, d, lv = state()
+    local name = string.format("%02d-DOOR.png", n)
+    m.screens[":screen"]:snapshot(out .. "/" .. name)
+    log:write(string.format("%s %d %d %d %d:%d:%s\n", name, c, d, lv, dc, ds, k))
+  end
+end
 log:close()
 if splitlog then splitlog:close() end
 local sum, lo, hi = 0, 1e9, 0
