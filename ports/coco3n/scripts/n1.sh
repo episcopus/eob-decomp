@@ -22,12 +22,14 @@ build() {
     lwasm --6809 -fobj -Isrc/kern -o $O/ide.o src/kern/ide.asm
     lwasm --6809 -fobj -I$O -Isrc/kern -o $O/n1.o --list=$O/n1.lst --symbols src/kern/n1.asm
     lwasm --6809 -fobj -I$O -Isrc/kern -o $O/ui.o --list=$O/ui.lst --symbols src/kern/ui.asm
-    lwlink --format=decb --script=src/kern/n1.link --map=$O/n1.map -o $O/GAME.BIN $O/n1.o $O/ui.o $O/ide.o
+    lwasm --6809 -fobj -I$O -Isrc/kern -o $O/text.o --list=$O/text.lst --symbols src/kern/text.asm
+    lwlink --format=decb --script=src/kern/n1.link --map=$O/n1.map -o $O/GAME.BIN $O/n1.o $O/ui.o $O/text.o $O/ide.o
     lwasm --6809 -fobj -Isrc/kern -o $O/boot1.o src/boot/boot1.asm
     lwlink --format=decb --script=src/boot/boot1.link --map=$O/boot1.map -o $O/BOOT1.BIN $O/boot1.o $O/ide.o
     rm -f $O/BOOT.DSK
     decb dskini $O/BOOT.DSK
     decb copy -2 -b $O/BOOT1.BIN $O/BOOT.DSK,BOOT.BIN"
+  "$PY" tools/bank.py $O/GAME.BIN $O/START.IMG
   "$PY" tools/card.py image $O/CARD.IMG --file GAME.BIN=$O/GAME.BIN --file START.IMG=$O/START.IMG --file LEVELS.PAK=$O/LEVELS.PAK --chs $O/chs.txt
   echo "n1: $(cat $O/bake.log)"
   echo "n1: GAME.BIN $(wc -c < $O/GAME.BIN) bytes, START.IMG $(wc -c < $O/START.IMG) bytes"
@@ -45,7 +47,8 @@ case $what in
     monsat=$(awk '/^L_MONS/ {sub(/\$/, "0x", $3); print $3}' $O/level.inc)
     mons=$("$PY" tools/n1check.py mons)
     party=$("$PY" tools/n1check.py party)
-    docker_run env N1_OUT=/work/$O/shots ${N1_DEBUG:+N1_DEBUG=1} ${KEYS:+N1_KEYS="$KEYS"} N1_POKES="$pokes" N1_DOORS="$doors" N1_MAZE="$maze" N1_MONS="$mons" N1_MONSAT="$monsat" N1_PARTY="$party" \
+    text=$("$PY" tools/n1check.py text)
+    docker_run env N1_OUT=/work/$O/shots ${N1_DEBUG:+N1_DEBUG=1} ${KEYS:+N1_KEYS="$KEYS"} N1_POKES="$pokes" N1_DOORS="$doors" N1_MAZE="$maze" N1_MONS="$mons" N1_MONSAT="$monsat" N1_PARTY="$party" N1_TEXT="$text" \
       mame coco3 -rompath /work/roms -ramsize 512K -ext multi -ext:multi:slot1 ide -ext:multi:slot4 fdc \
         -flop1 /work/$O/BOOT.DSK -hard3 /work/$O/CARD.chd -video none -sound none -nothrottle -skip_gameinfo -window \
         -nvram_directory /tmp/mame -cfg_directory /tmp/mame -homepath /tmp/mame -diff_directory /tmp/mamediff \

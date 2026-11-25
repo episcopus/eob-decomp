@@ -17,7 +17,8 @@
         INCLUDE ui.inc
 
         SECTION code
-        EXPORT  uion,uioff,uilevel,uiinit,uparty,ucopyp
+        EXPORT  uion,uioff,uilevel,uiinit,uparty,ucopyp,umsg,utext,fillr
+        IMPORT  tinit,tdraw
 
 R_DTOP          EQU     $1200           the level's dither table (4 by 256)
 R_STOP          EQU     $1600           the level's solid table above the split
@@ -141,7 +142,13 @@ uiinit  ldx     #U_PINIT
         std     ,u++
         cmpu    #PARTY+196
         blo     @c
-        rts
+        lbra    tinit                   and the message window's state (text.asm)
+
+* umsg: X = a message, DrawText into the message window on both screens (text.asm, in the data page);
+* the level's tables mapped after it, the screens' window left as it was not
+umsg    lbsr    uion
+        lbsr    tdraw
+        lbra    uioff
 
 * uband: B = a line; X = its dither table, Y = its solid table
 uband   lda     #0
@@ -210,17 +217,19 @@ ufill   ldd     u_x1
         ldb     #$11
         mul
         stb     u_t
-        ldd     u_g
-@f      cmpd    #2
-        blo     @last
-        pshs    d
+        ldd     u_g                     the whole bytes: u_g / 2
+        lsra
+        rorb
+        tfr     d,x
         lda     u_t
-        sta     ,u+
-        puls    d
-        subd    #2
-        bra     @f
-@last   cmpd    #1
-        bne     @nl
+        cmpx    #0
+        beq     @last
+@f      sta     ,u+
+        leax    -1,x
+        bne     @f
+@last   lda     u_g+1                   an odd count: one pixel left
+        bita    #1
+        beq     @nl
         lda     u_s1                    one pixel left: the high nibble
         lsla
         lsla

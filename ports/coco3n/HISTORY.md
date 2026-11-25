@@ -258,3 +258,23 @@ frames of spells, a third row of members across the palette split), and every sc
 Drawing four blocks takes half a second, so a level change draws them once and copies them to the other screen.
 
 ![The PC game's screen, the CoCo's on level 1, and on level 8](docs/img/n4a-party.png)
+
+## N4b: the message window (2026-11-25)
+
+The strip of text under the view is where the game talks: "You can't go that way.", what was picked up, what hit
+whom. The PC draws it with a small text console: word wrap, a few control codes for colours and columns, and a
+scroll of one line when the third line is full. Every step the party takes prints an empty line, so the window
+scrolls as you walk, which is why the PC's message window empties itself after a few steps.
+
+The console was transcribed into the model first and proven against the PC game itself: the host port walked the
+same 26 keys the CoCo's test walks, by clicking the arrow buttons, and the model's window equals the PC's after
+every one of them, scrolls included. On the CoCo the same two routines draw the text on both screens, and the
+MAME check now compares the message window on all 153 of its screens, plus seven test strings the harness has the
+program print: a long message wrapped, the colour codes, a word too wide for the window, columns and padding.
+
+The program at $E000 was nearly full, so this code is the first to live elsewhere: in the last 2 KB of the
+interface's data page, which is mapped whenever the interface draws anyway. The build moves it there from the
+program file. A step's scroll takes 33 ms; a blocked step's message about 80 to 110. Making it fast showed that
+the fill routine under every panel spent 40 cycles a byte; it now spends 14.
+
+![The PC's message window and the CoCo's after the same walk, then the CoCo's after the test strings](docs/img/n4b-messages.png)

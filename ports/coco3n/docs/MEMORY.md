@@ -131,7 +131,11 @@ and to use the extra memory as a cache when the machine has it (detected at boot
   scripts (N6) need the level's bytecode (2 to 6 KB). `L_DEC` (6.9 KB, read only while the slots are drawn) can
   move into the window to make room. They go in the
   level's windows' pages, read while the rules run, or the tables move to three pages.
-- The program has 1.4 KB left at $E000; the compass's 1.9 KB and the level loader move to a bank first.
+- The program has 0.9 KB left at $E000 (6.7 KB of 7.5 since N4b). The compass's data moved to the interface's
+  pages in N4a, and since N4b the interface's code can be banked: `src/kern/text.asm` runs from the last 2 KB of
+  the interface's data page ($3800 to $3FFF while the interface draws; 670 bytes used), put there by
+  `tools/bank.py`. The rest of the interface (N4c to N4f) goes there or into a second code page mapped at $4000,
+  the shapes' slot, which the text and the menus do not use.
 
 ## 8. M2 done: what A, B and C gave (2026-11-24)
 

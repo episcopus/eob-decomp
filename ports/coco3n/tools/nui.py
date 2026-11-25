@@ -53,6 +53,8 @@ Each pixel's `kind` says what drew it last: 0 the play screen picture (PLAYFLD),
   nui.py check [SHOT.png] [--out DIR]   the model against the host port's play screen for the fixture
                                         save (default: the inventory playtest's first shot), every pixel
                                         but the 3D view's; the mouse pointer is found and counted apart
+  nui.py walk [DIR]                      the message window (TextWindow, step N4b) against the host's walk
+                                        (tools/hostshots.py walk; default build/hostshots), after each key
 
 The host port (`make port`, tools/port/playtest.py) is the decomp itself, compiled: a block the model
 draws as the host does is the original's.
@@ -595,11 +597,160 @@ def party_page(lv, save_bytes: bytes, facing: int | None = None, game: Game | No
     return bytes(screen.pix), screen.kind
 
 
+# ---- the message window (step N4b): the text console, src/E1DE7.C
+
+# gRegions[7] (ds:009F + 7 * 16, EOB.EXE file offset 23BEFh): left 1 (8-pixel columns), top 179, width 34,
+# height 18, textAttr1 0Fh, textAttr2 0Ch, cursor (0, 0). EnterMapScreen (0ACD:0F72) ends with
+# SetTextWindow(7), and the game never clears it: PLAYFLD has colour 0Ch inside it (4,896 of 4,896 pixels)
+MSG_REGION = (1, 179, 34, 18, 0x0F, 0x0C)
+WALK_BLOCKED = b"You can't go that way.\r"      # MoveBlocked (0ACD:0008)
+WALK_STEP = b"\r"                               # MoveParty (122E:0001): every step, ds:5AB5
+
+
+class TextWindow:
+    """a text window's live state (SetTextWindow's globals) and the console's two routines, DrawText
+    (1DE7:060A) and DrawTextLine (1DE7:03B2), transcribed, on a Page; the font is the 6 by 6 one
+    (EnterMapScreen's SetFont(gFont6x6)). gScrollOn is 0 outside overlay 5, so the scroll hook never runs"""
+
+    def __init__(self, pg: Page, region=MSG_REGION, font: Font | None = None):
+        self.pg = pg
+        self.left, self.top, self.width, self.height, self.attr1, self.attr2 = region
+        self.col = self.row = 0
+        self.f = font or font6()
+
+    def line(self, s: bytes, newline: int):
+        """DrawTextLine: the text at the cursor, or on the bottom line after a scroll of one line (a copy of
+        the window one font height up and a fill of its last line); the scroll draws at the window's left"""
+        fw, fh = self.f.w, self.f.h
+        y, x = fh * self.row, fw * self.col
+        if self.height - fh < y:
+            bottom = (self.height // fh - 1) * fh
+            copy_region(self.pg, self.left, self.top + fh, self.pg, self.left, self.top, self.width, bottom)
+            fill(self.pg, self.left * 8, self.top + bottom, (self.left + self.width) * 8 - 1,
+                 self.top + bottom + fh - 1, self.attr2)
+            text(self.pg, self.f, s, self.left * 8, self.top + bottom, self.attr1, self.attr2)
+            if not newline:
+                self.row = bottom // fh
+        else:
+            text(self.pg, self.f, s, self.left * 8 + x, y + self.top, self.attr1, self.attr2)
+        if newline:
+            self.col, self.row = 0, self.row + 1
+        else:
+            self.col += len(s)
+            if self.width * 8 - fw < fw * self.col:
+                self.col, self.row = 0, self.row + 1
+
+    def draw(self, s: bytes):
+        """DrawText: word wrap, the control codes 0Dh (end of line), 02h and 06h (the next byte the fill or
+        the text colour), 09h (the next a column), 13h (the next a column to pad to), and bit 7 (the last
+        byte)"""
+        fw, wpx = self.f.w, self.width * 8
+        line, word = b"", bytearray()
+        col, pos, stop = self.col, 0, False
+
+        def commit(newline):
+            """a control code's flush: the line and the word, or the line and then the word on the next"""
+            nonlocal line
+            if (len(word) + col) * fw <= wpx:
+                self.line(line + bytes(word), newline)
+            else:
+                self.line(line, 1)
+                self.line(bytes(word), newline)
+            line = b""
+            word.clear()
+
+        while pos < len(s) and not stop:
+            ch = s[pos]
+            pos += 1
+            if ch == 0:
+                break
+            if ch & 0x80:
+                ch &= 0x7F
+                stop = True
+            if ch == 0x0D:
+                commit(1)
+                col = 0
+            elif ch in (0x02, 0x06):
+                commit(0)
+                col = self.col
+                v = s[pos] if pos < len(s) else 0
+                pos += 1
+                if ch == 0x02:
+                    self.attr2 = v
+                else:
+                    self.attr1 = v
+            elif ch == 0x09:
+                commit(0)
+                col = self.col = s[pos]
+                pos += 1
+                if (col + 1) * fw >= wpx:
+                    col = self.col = 0
+            elif ch == 0x13:
+                n = s[pos]
+                pos += 1
+                if self.col < n:
+                    while self.col < n:     # the original's loop: n counts down while gTextCol stays
+                        word.append(0x20)
+                        n -= 1
+                    line += bytes(word)
+                    col += len(word)
+                    word.clear()
+            elif ch == 0x20:
+                if (len(word) + col) * fw <= wpx:
+                    if (len(word) + col + 1) * fw <= wpx and len(word) + col != 0:
+                        word.append(0x20)
+                    line += bytes(word)
+                else:
+                    if (len(word) + 1) * fw <= wpx and len(word) != 0:
+                        word.append(0x20)
+                    self.line(line, 1)
+                    col = 0
+                    line = bytes(word)
+                col += len(word)
+                word.clear()
+            else:
+                if len(word) * fw >= wpx:   # a word as wide as the window: the line, then the word, alone
+                    if line:
+                        self.line(line, 1)
+                    self.line(bytes(word), 1)
+                    line = b""
+                    col = 0
+                    word.clear()
+                word.append(ch)
+        if word or line:
+            if wpx - fw >= (len(word) + col) * fw:
+                self.line(line + bytes(word), 0)
+            else:
+                self.line(line, 1)
+                self.line(bytes(word), 0)
+
+
+def walk_messages(lv, cell: int, d: int, keys):
+    """the messages a walk prints (MoveForward and the other movement keys, 0ACD:04F8 to 05FF, over
+    StepIfOpen without the monsters, as src/kern/n1.asm's step): for each key, the party after it and
+    the string DrawText was given (b"" for a turn); `keys` UP DOWN LEFT RIGHT (the steps) F1 F2 (the turns)"""
+    out = []
+    for k in keys:
+        if k in ("F1", "F2"):
+            d = (d + (3 if k == "F1" else 1)) & 3
+            out.append((cell, d, b""))
+            continue
+        h = (d + {"UP": 0, "DOWN": 2, "LEFT": 3, "RIGHT": 1}[k]) & 3
+        t = (cell + nb.DIR_CELL_OFFSET[h]) & 0x3FF
+        if lv.flags[lv.side(t, (h + 2) & 3)] & 1:
+            cell = t
+            out.append((cell, d, WALK_STEP))
+        else:
+            out.append((cell, d, WALK_BLOCKED))
+    return out
+
+
 # ---- the CoCo's interface data (step N4a): what START.IMG loads into PHYS_UI and the five blocks after it
 
 PHYS_UI = 0x2A
 UI_BASE = 0x2000             # the data page, in the CPU's slot 1 while the interface draws (src/kern/ui.asm)
 SHAPE_BASE = 0x4000          # a shape's page, in slot 2
+CODE_AT = 0x3800             # the data page's last 2 KB: the interface's banked code (src/kern/text.asm, tools/bank.py)
 MEMBER = 32                  # a member's record in the program's party table (src/kern/ui.asm P_ fields)
 NO_ITEM = 0xFF
 
@@ -689,8 +840,8 @@ def ui_bake(lv, save: bytes, top, bottom, view, play: bytes):
     put("U_PORTS", b"".join(place(sh, 4, 4) if sh else b"\0\0\0" for sh in pics.portraits))
     put("U_PINIT", b"".join(member_record(g, w) for w in range(6))
         + bytes([g.spell_flags, g.bar_graphs_on, g.moving_member & 0xFF, 0]))
-    if at > 8192:
-        raise SystemExit("nui: the interface's data page is %d bytes" % at)
+    if at > CODE_AT - UI_BASE:
+        raise SystemExit("nui: the interface's data page is %d bytes; its code starts at $%04X" % (at, CODE_AT))
     return [bytes(data)] + [bytes(pg).ljust(8192, b"\0") for pg in pages], sym
 
 
@@ -785,14 +936,44 @@ def cmd_check(a) -> int:
     return 0 if total == 0 else 1
 
 
+MSG_AREA = (0, 170, 288, 200)               # the message window and its frame: x0, y0, x1, y1 (exclusive)
+
+
+def cmd_walk(a) -> int:
+    """the model's message window against the host's walk (tools/hostshots.py walk): after each key, every
+    pixel of MSG_AREA"""
+    import json
+    from PIL import Image
+    lv = nb.Level(1)
+    g = Game(lv, (REPO / "eob" / "EOBDATA.SAV").read_bytes())
+    d = Path(a.dir)
+    keys = json.loads((d / "walk.json").read_text())["keys"]
+    pg = Page(nb.playfield_page(), KIND_PICTURE)
+    tw = TextWindow(pg)
+    steps = [(g.cell, g.facing, b"")] + walk_messages(lv, g.cell, g.facing, keys)
+    bad = 0
+    x0, y0, x1, y1 = MSG_AREA
+    for i, (cell, facing, msg) in enumerate(steps):
+        tw.draw(msg)
+        im = Image.open(d / ("walk-%02d.png" % i)).convert("RGB").load()
+        diff = sum(1 for y in range(y0, y1) for x in range(x0, x1) if im[x, y] != lv.cols[pg.pix[y * W + x]])
+        bad += diff != 0
+        print("nui walk: %02d %-5s cell %4d facing %d %-26r cursor (%d, %d): %s" % (
+            i, (["start"] + keys)[i], cell, facing, msg, tw.col, tw.row, "the same" if not diff else "%d pixels differ" % diff))
+    print("nui walk: %d shots, %d differ" % (len(steps), bad))
+    return 1 if bad else 0
+
+
 def main(argv) -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
     c = sub.add_parser("check")
     c.add_argument("shot", nargs="?", default=str(SHOT))
     c.add_argument("--out")
+    c = sub.add_parser("walk")
+    c.add_argument("dir", nargs="?", default=str(HERE.parent / "build" / "hostshots"))
     a = p.parse_args(argv[1:])
-    return cmd_check(a)
+    return cmd_walk(a) if a.cmd == "walk" else cmd_check(a)
 
 
 if __name__ == "__main__":

@@ -13,8 +13,12 @@
 *   $0000-$00FF  direct page: variables (ide.asm keeps $78 to $7B), the harness's words at $F0 to $FF
 *   $0100-$0BFF  stack
 *   $0C00-$0FFF  the view's map: 330 block numbers (physical block, 32-byte slot)
-*   $1000-$1FFF  free
-*   $2000-$5FFF  the level's tables (physical $20, $21)
+*   $1000-$10FF  variables (ui.asm's from $1030, the harness's flags at $10F0 to $10F6)
+*   $1100-$11FF  SWAP, the nibble-swap table; $1200-$16FF the level's interface tables (ui.asm)
+*   $1700-$17C3  the party's table (ui.asm); $1800-$190F the message window's state (text.asm)
+*   $1A00-$1AFF  the harness's message (H_TBUF); the rest free
+*   $2000-$5FFF  the level's tables (physical $20, $21); while the interface draws, $2000 the interface's
+*                data page (PHYS_UI) with its banked code at $3800 (text.asm), $4000 a shape's page
 *   $6000-$7FFF  the window a native block or a sprite is read through
 *   $6000-$DFFF  while the map is built: the window (tools/nbake.py level_image), the draw lists from
 *                PHYS_WIN, then the piece runs from L_PWIN; then the hidden screen's first 24 KB at $8000
@@ -39,9 +43,12 @@
         SECTION code
         EXPORT  start
         IMPORT  ide_read
-        IMPORT  uion,uioff,uilevel,uiinit,uparty,ucopyp
+        IMPORT  uion,uioff,uilevel,uiinit,uparty,ucopyp,umsg,m_block,m_step
 u_scr           EQU     $103D           ui.asm's: the screen the interface draws on
 u_from          EQU     $1088           and the one ucopyp copies from
+H_TXT           EQU     $10F4           the harness's: 1, the message at H_TBUF to be printed at the next key
+H_TBUF          EQU     $1A00           (to $1AFF)
+H_MSG           EQU     $10F6           written for the harness: 1 while a message is printed, then 0
 uidirty         EQU     $10F0           a level change: 2, the party blocks to draw on the hidden screen before
 *                                       it is shown; 1, to copy from it to the other once it is
 
@@ -184,6 +191,7 @@ start   orcc    #$50
         lbsr    loadlvl
         lbsr    uilevel
         clr     uidirty
+        clr     H_TXT
         lda     #PHYS_SCRA              the party's state, then its blocks on both screens (step N4a)
         sta     u_scr
         lbsr    uion
@@ -279,22 +287,30 @@ loop    lbsr    vsync
         sta     <prev
         bra     loop
 
-* act: A = keys; the first of them moves or turns the party, or changes the level
-act     bita    #$40
+* act: A = keys; the first of them moves or turns the party, or changes the level (a message the harness
+* asked for printed first)
+act     tst     H_TXT
+        beq     @k
+        clr     H_TXT
+        pshs    a
+        ldx     #H_TBUF
+        lbsr    say
+        puls    a
+@k      bita    #$40
         beq     @l1
         lda     <level                  N: the next level
         inca
         cmpa    #13
-        blo     newlvl
+        lblo    newlvl
         lda     #1
-        bra     newlvl
+        lbra    newlvl
 @l1     bita    #$80
         beq     @l2
         lda     <level                  P: the previous level
         deca
-        bne     newlvl
+        lbne    newlvl
         lda     #12
-        bra     newlvl
+        lbra    newlvl
 @l2     bita    #$10
         beq     @a1
         lda     <dir                    F1: turn left
@@ -324,7 +340,8 @@ act     bita    #$40
         rts
 
 * step: B = a heading (any multiple of 4 added): StepIfOpen (0D1C:0080) without the monsters: the
-* target cell's side that faces the mover must let the party through (flag bit 0)
+* target cell's side that faces the mover must let the party through (flag bit 0); MoveParty's new line
+* or MoveBlocked's message after it (step N4b)
 step    andb    #3
         stb     <tmp
         lslb
@@ -349,7 +366,16 @@ step    andb    #3
         beq     @no
         ldd     <k1
         std     <cell
-@no     rts
+        ldx     #m_step                 MoveParty's new line
+        bra     say
+@no     ldx     #m_block                MoveBlocked's message
+* say: X = a message to the message window (ui.asm umsg); the block window then holds nothing known
+say     inc     H_MSG
+        lbsr    umsg
+        clr     H_MSG
+        lda     #$FF
+        sta     <curpg
+        rts
 
 * newlvl: A = a level, 1 to 12: its pack read, the party where it starts there, its colours shown
 * with its first view

@@ -24,6 +24,7 @@ from gime import GAMUT  # noqa: E402
 from PIL import Image  # noqa: E402
 
 TOP = 22
+MSG_LINES, MSG_BYTES = range(176, 200), 144     # the message window and its frame: x 0 to 287 (nui.MSG_AREA)
 
 
 def door_key(lv, cell, d):
@@ -86,6 +87,10 @@ def main(argv) -> int:
         print("n1check: no snapshots")
         return 1
     prev = None
+    import nui
+    msg = nui.Page(play, nui.KIND_PICTURE)      # the message window (step N4b): the model's, along the session
+    tw = nui.TextWindow(msg)
+    msg_gime, msg_ver, ver = None, -1, 0
     mazes = {}
     monsters = {}
     screens = {}
@@ -102,6 +107,10 @@ def main(argv) -> int:
             b.decor.mons.recs = list(monsters[n])
         game = None
         for e in row[4:]:
+            if e.startswith("T="):            # a TEXT shot: the harness had the program print a string
+                tw.draw(bytes.fromhex(e[2:]))
+                ver += 1
+                continue
             if e.startswith("P="):            # a PARTY shot: the harness set the program's party table
                 import nui
                 game = nui.Game(b.lv, (nb.REPO / "eob" / "EOBDATA.SAV").read_bytes()).from_table(bytes.fromhex(e[2:]))
@@ -112,13 +121,16 @@ def main(argv) -> int:
             dc, ds, k = (int(v) for v in e.split(":"))   # a DOOR shot: the harness set a wall type in the maze
             b.lv.maze[dc * 4 + ds] = k
         lv, top, bottom = b.lv, b.top, b.bottom
-        if prev is not None and not name.endswith(("POKE.png", "DOOR.png", "MONS.png", "PARTY.png")):
+        if prev is not None and not name.endswith(("POKE.png", "DOOR.png", "MONS.png", "PARTY.png", "TEXT.png")):
             key = name.split("-", 1)[1][:-4]
             want = expect_move(levels[prev[0]].lv, prev[1], prev[2], key)
             if want != (n, cell, d):
                 moves += 1
                 print("n1check: %s: the party is on level %d at %d facing %d, the rule says %d, %d, %d"
                       % (name, n, cell, d, *want))
+            if key in ("UP", "DOWN", "LEFT", "RIGHT"):   # MoveParty's new line, or MoveBlocked's message
+                tw.draw(nui.WALK_STEP if want[1] != prev[1] else nui.WALK_BLOCKED)
+                ver += 1
         prev = (n, cell, d)
         if game is not None:
             g = bytearray(ui_screen(b, d, game))
@@ -126,6 +138,11 @@ def main(argv) -> int:
             if (n, d) not in screens:        # the play screen, the party's blocks and the compass of the facing
                 screens[n, d] = ui_screen(b, d)
             g = bytearray(screens[n, d])
+        if msg_ver != ver:
+            msg_gime = npal.convert_ui(msg.pix, msg.kind, lv.cols, top, bottom, b.view, lines=MSG_LINES)
+            msg_ver = ver
+        for y in MSG_LINES:
+            g[y * 160:y * 160 + MSG_BYTES] = msg_gime[y * 160:y * 160 + MSG_BYTES]
         v = b.native_gime(cell, d)
         for y in range(120):
             g[y * 160:y * 160 + 88] = v[y * 88:(y + 1) * 88]
@@ -233,6 +250,23 @@ def party_specs():
     return " ".join(t.hex() for t in out)
 
 
+def text_specs():
+    """strings for lua/n1.lua's N1_TEXT (hex, 0-ended by the harness), each a branch of DrawText and
+    DrawTextLine: word wrap at the window's width, a word wider than the window, the colour codes (02h the
+    fill, 06h the text), a column (09h) and a pad to one (13h), a last byte marked by bit 7, text left on the
+    line (no 0Dh) and the next string after it, and enough lines to scroll"""
+    out = [
+        b"The party is hit with a psychic mind blast! The minions of evil will be able to carry out their plans.\r",
+        b"\x06\x0eText in colour 14, \x06\x0fin 15, \x02\x04on 4\x02\x0c and back.\r",
+        b"ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZ end\r",
+        b"Left\x09\x14at twenty\x13\x1epadded to thirty\r",
+        b"Not ended",
+        b" then more text that has to wrap onto the next line of the window, and thi\xf3 is cut",
+        b"\r\r",
+    ]
+    return " ".join(t.hex() for t in out)
+
+
 def pokes(lv, k=40):
     """`k` (cell, facing) pairs spread over the level's floor, for lua/n1.lua's N1_POKES"""
     cells = nb.sample_cells(lv, k)
@@ -245,6 +279,9 @@ if __name__ == "__main__":
         sys.exit(0)
     if sys.argv[1:2] == ["party"]:
         print(party_specs())
+        sys.exit(0)
+    if sys.argv[1:2] == ["text"]:
+        print(text_specs())
         sys.exit(0)
     if sys.argv[1:2] == ["mons"]:
         print(mon_specs())

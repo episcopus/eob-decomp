@@ -8,6 +8,8 @@ not move or change phase before the shot), loads each in the headless host port 
 a screenshot. tools/monref.py compares the model with them.
 
   hostshots.py [OUT_DIR]      (default build/hostshots; needs build/port/eob-port-headless, `make port`)
+  hostshots.py walk [OUT_DIR] the fixture save and lua/n1.lua's walk as clicks on the arrow buttons, a shot after
+                              each (walk-NN.png, walk.json): the message window's reference (step N4b, nui.py walk)
 
 The save's layout is whitepaper 5.11.1: the header at 05B2h (the level, the party's cell, its facing), the
 level states from 214Ah, 2,040 bytes each, the monsters at +4B0h, 30 records of 28 bytes (struct Monster).
@@ -58,9 +60,38 @@ def make_save(base: bytes, scene) -> tuple[bytes, list[bytes]]:
     return bytes(s), recs
 
 
+# the walk of lua/n1.lua's default keys up to its first level change, as the play screen's arrow buttons
+# (tests/playtest/walk.play: turn left, forward, turn right above; step left, back, step right below)
+WALK = ("UP UP F2 UP UP UP F1 F1 UP UP DOWN LEFT RIGHT F2 F2 UP UP UP F1 UP UP UP UP F2 UP UP").split()
+BUTTON = {"F1": (11, 134), "UP": (35, 134), "F2": (57, 134), "LEFT": (11, 152), "DOWN": (35, 152), "RIGHT": (57, 152)}
+
+
+def walk(out: Path) -> int:
+    """the fixture save, the walk's buttons clicked, a shot after each (walk-NN.png): the message window's
+    reference for tools/nui.py's TextWindow (step N4b)"""
+    from port import playtest
+    from port.replay import game_dir
+    out.mkdir(parents=True, exist_ok=True)
+    gd = game_dir(out / "walk-game", REPO / "eob" / "EOBDATA.SAV")
+    script = "save walk\nwait 40000\nkey ENTER\nwait 6000\nshot start\n" + "".join(
+        "click %d %d\nwait 1200\nshot %02d-%s\n" % (*BUTTON[k], i + 1, k) for i, k in enumerate(WALK))
+    res = playtest.play("hostshots-walk", playtest.parse(script), REPO / "build" / "port" / "eob-port-headless",
+                        {"walk": gd}, {})
+    if res.problems or len(res.shots) != len(WALK) + 1:
+        print("hostshots: walk: %s" % ("; ".join(res.problems) or "%d shots" % len(res.shots)))
+        return 1
+    for i, s in enumerate(res.shots):
+        (out / ("walk-%02d.png" % i)).write_bytes(s.read_bytes())
+    (out / "walk.json").write_text(json.dumps({"keys": WALK}) + "\n")
+    print("hostshots: walk: %d shots in %s" % (len(res.shots), out))
+    return 0
+
+
 def main(argv) -> int:
     from port import playtest
     from port.replay import game_dir
+    if argv[1:2] == ["walk"]:
+        return walk(Path(argv[2]) if len(argv) > 2 else HERE.parent / "build" / "hostshots")
     out = Path(argv[1]) if len(argv) > 1 else HERE.parent / "build" / "hostshots"
     out.mkdir(parents=True, exist_ok=True)
     base = (REPO / "eob" / "EOBDATA.SAV").read_bytes()

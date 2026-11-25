@@ -201,12 +201,12 @@ def picture_slot(cols, top, bottom, vtab, x, y, idx):
     return dither_slot(cols[idx], bottom, x, y)
 
 
-def convert_ui(page: bytes, kind, cols, top, bottom, vtab, rule="shared") -> bytes:
+def convert_ui(page: bytes, kind, cols, top, bottom, vtab, rule="shared", lines=range(200)) -> bytes:
     """a screen the program has drawn on, in the GIME's form: each pixel by what drew it (kind: 0 the play
     screen's picture, convert_play's rule; 1 a solid interface colour, solid_slot; 2 a picture,
-    picture_slot); the view's pixels through the view's tables"""
+    picture_slot); the view's pixels through the view's tables. Only `lines` are converted (the others 0)"""
     out = bytearray(32000)
-    for y in range(200):
+    for y in lines:
         for x in range(0, 320, 2):
             px = []
             for xx in (x, x + 1):

@@ -321,6 +321,36 @@ Not done in N4a: the states' model is proven against the host only for the fixtu
 are the decomp's code transcribed, then the CoCo against that); `DrawItemIcon`'s remapped icons
 (`gPartySpellFlags` bit 0) and the mouse-less cursor frame (N4c).
 
+**N4b, done (2026-11-25).** The message window. The play screen's messages go to text window 7 (`gRegions[7]`:
+x 8 to 279, lines 179 to 196, three lines of the 6 by 6 font, 45 characters a line, colour 0Fh on 0Ch;
+`EnterMapScreen` selects it and never clears it). The model (`tools/nui.py` `TextWindow`) transcribes the
+text console of `src/E1DE7.C`: `DrawText` (the word wrap, the control codes 0Dh, 02h and 06h for the fill and
+the text colour, 09h a column, 13h a pad to a column, bit 7 for the last byte) and `DrawTextLine` (a line at
+the cursor, or past the third a scroll: the window copied one font height up, its last line filled, the text
+drawn there). Walking prints: every step `MoveParty`'s new line (so the window scrolls as the party walks), a
+closed way `MoveBlocked`'s "You can't go that way.". The host port walked the MAME check's 26 keys as clicks on
+the arrow buttons (`tools/hostshots.py walk`), and the model's window equals each of its 27 shots
+(`nui.py walk`, scrolls included).
+
+On the CoCo (`src/kern/text.asm`) the same two routines draw on both screens through `ui.asm`'s text and fill;
+their state (the cursor and the two colours, the line and the word) is in RAM at $1800 to $190F. The code is
+the first of the interface's banked code: it is linked at $3800 and lives in the interface's data page
+(PHYS_UI, its last 2 KB, mapped whenever the interface draws), moved there from GAME.BIN by `tools/bank.py`,
+so the program at $E000 grew 50 bytes for it (the wrapper and the calls). Proofs: every MAME screen now
+includes the message window, the model's after the same keys (153 screens); the walk's messages match the
+decomp's rule; seven strings the harness has the program print cover the rest (a long message wrapped, the
+colour codes, a word wider than the window, a column and a pad, text left on a line and the next string after
+it, a last byte marked by bit 7, empty lines). A quirk of the original kept: a word of 46 letters is drawn as
+one line 276 pixels wide, so its last letter covers 4 pixels of the window's frame, and a scroll (which copies
+the window only) leaves them; no string of the game has such a word.
+
+Cost: a step's scroll takes 33 ms on both screens, a blocked step's message 76 ms (108 when it scrolls). On
+the way `ufill`'s inner loop went from about 40 cycles a byte to 14, which took a party block from 130 to 125
+ms. The interface's data page has 1.4 KB of code room left; the program 0.9 KB.
+
+Not done in N4b: the windows other than 7 (the menus' and the event panels', N4f and N7); the scroll hook
+(`gScrollOn`, overlay 5 only); the strings of the rules (N5), which will use `umsg`.
+
 Not done in N1, in order of the plan: decorations, doors' leaves, items, monsters, the compass, the pointer; the other
 eleven levels; only changed blocks redrawn; the copy by stack moves (about half the cycles).
 
@@ -344,7 +374,7 @@ The project's rule holds here: evidence or it did not happen, and tools write th
 | N2 | the whole view: decorations, doors and their animation, items on the floor, the compass; all twelve levels baked (five wall sets); the level pack read from the card on a level change; stairs | every view of every level equals the model; the model equals the host's shots (decorations, doors, items included). Done so far: N2a, the walls of all twelve levels (4,096 views each against the model), `LEVELS.PAK` and the engine's loader, N and P for the stairs until the scripts (N6); N2b, the wall decorations as overlay blocks (section 4.2), every view of every level against the model, the model against the host's shots; N2c, the doors as sprites in all their states, the same proofs and the door states in MAME on levels 1, 4, 8 and 10. N2d, the compass (DrawCompass's icons baked per facing, drawn when a screen shows another) and SPACE to open or close the door ahead through its five states; the program moved to $E000 (7.5 KB). N2e, the items on the floor (DrawSlotItems: the cell rings in item order, the places, sizes, jitter and the door clip) as sprites, from a new game's ITEM.DAT, the model equal to the host's shots with the save's items. N2 is done but for the stairs (N6) |
 | N3 | monsters in the view: pictures pre-scaled and pre-mirrored, masked blits; their records and movement | views with monsters against the host's. Done (section 4.3) but the movement, which is the rules' (N5) |
 | M2 | the memory plan's view changes (`docs/MEMORY.md`): decorations as sprites, monsters mirrored while drawn, one window | done: every level at most 34 pages, the same proofs |
-| N4 | the interface: portraits, panels, text and fonts, the pointer (save-under on two screens), the mouse and joystick, the inventory and character screens | the playtests' menus and screens on the CoCo against the host's. Done so far: N4a, the party blocks (section 4.4) |
+| N4 | the interface: portraits, panels, text and fonts, the pointer (save-under on two screens), the mouse and joystick, the inventory and character screens | the playtests' menus and screens on the CoCo against the host's. Done so far: N4a, the party blocks; N4b, the message window (section 4.4) |
 | N5 | the rules: characters, items, combat, spells, monsters' turns, in native C, with the host build beside the decomp's port | level D passes on the goldens and playtests |
 | N6 | the level scripts (Westwood's bytecode, 26 opcodes), timers, level state | the scripts' effects equal the decomp's on every level |
 | N7 | camp, rest, saves (native; a host tool imports a PC `EOBDATA.SAV`), character generation | a save from the PC loads and plays the same |

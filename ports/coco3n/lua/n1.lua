@@ -54,6 +54,10 @@ local tap5 = sp:install_write_tap(0x10F2, 0x10F2, "n1ui", function(o, d, mk)
   if uilast then uisum[uilast[1]] = (uisum[uilast[1]] or 0) + t - uilast[2]; uit[uilast[1]] = (uit[uilast[1]] or 0) + 1 end
   uilast = (d ~= 0xFF) and {d, t} or nil
 end)
+local msgt, msgs = nil, {}
+local tap6 = sp:install_write_tap(0x10F6, 0x10F6, "n1msg", function(o, d, mk)
+  if d ~= 0 then msgt = m.time:as_double() elseif msgt then msgs[#msgs + 1] = m.time:as_double() - msgt; msgt = nil end
+end)
 local tap3 = sp:install_write_tap(0xFFB5, 0xFFB5, "n1top", splittap("irq top"))
 local tap4 = sp:install_write_tap(0xFFBF, 0xFFBF, "n1bot", splittap("firq bottom"))
 local function state()
@@ -87,6 +91,11 @@ for k in string.gmatch(keys, "%S+") do
   if k == "N" or k == "P" then lchange[#lchange + 1] = m.time:as_double() - w0 + 0.05 end
   emu.wait(0.1)
   c, d, lv = state()
+  if os.getenv("N1_DEBUG") then
+    local b = {}
+    for a = 0x1800, 0x180F do b[#b + 1] = string.format("%02x", sp:read_u8(a)) end
+    print(string.format("key %s: text state %s", k, table.concat(b, " ")))
+  end
   local name = string.format("%02d-%s.png", n, k)
   m.screens[":screen"]:snapshot(out .. "/" .. name)
   log:write(string.format("%s %d %d %d\n", name, c, d, lv))
@@ -117,6 +126,7 @@ end
 -- party at the cell and facing and redraws: a door's leaf in each state of its family (NN-DOOR.png, the
 -- edit logged as door cell:side:k)
 local maze = tonumber(os.getenv("N1_MAZE") or "0x2000")
+local texts = {}
 local function press(row, mask)
   local drawn = sp:read_u8(0xF1)
   local f = field(row, mask)
@@ -179,6 +189,21 @@ for c0, d0, hx in string.gmatch(os.getenv("N1_MONS") or "", "(%d+):(%d+):(%x+)")
   m.screens[":screen"]:snapshot(out .. "/" .. name)
   log:write(string.format("%s %d %d %d M=%s\n", name, c, d, lv, hx))
 end
+-- N1_TEXT "hex ...": the harness writes a string (0-ended) at $1A00, asks for it to be printed ($10F4 = 1:
+-- src/kern/n1.asm act prints it before the key) and turns left: NN-TEXT.png, the string logged as T=hex
+for hx in string.gmatch(os.getenv("N1_TEXT") or "", "(%x+)") do
+  for i = 0, #hx / 2 - 1 do sp:write_u8(0x1A00 + i, tonumber(hx:sub(2 * i + 1, 2 * i + 2), 16)) end
+  sp:write_u8(0x1A00 + #hx / 2, 0)
+  sp:write_u8(0x10F4, 1)
+  n = n + 1
+  local t0 = m.time:as_double()
+  press(6, 0x20)
+  texts[#texts + 1] = m.time:as_double() - t0
+  c, d, lv = state()
+  local name = string.format("%02d-TEXT.png", n)
+  m.screens[":screen"]:snapshot(out .. "/" .. name)
+  log:write(string.format("%s %d %d %d T=%s\n", name, c, d, lv, hx))
+end
 -- N1_PARTY "hex ...": on the level the party is on, the harness writes the program's party table (196
 -- bytes at $1700, src/kern/ui.asm), asks for the blocks to be drawn again ($10F0 = 2, as a level change does)
 -- and turns right: NN-PARTY.png, the table logged as P=hex
@@ -207,5 +232,15 @@ end
 for k = 0, 5 do
   if uit[k] then print(string.format("n1: party block %d: %d draws, mean %.1f ms", k, uit[k], 1000 * uisum[k] / uit[k])) end
 end
-tap1, tap2, tap5 = nil, nil, nil
+if #msgs > 0 then
+  local sm, hm = 0, 0
+  for _, t in ipairs(msgs) do sm = sm + t; hm = math.max(hm, t) end
+  print(string.format("n1: %d messages printed (both screens): mean %.1f ms, max %.1f", #msgs, 1000 * sm / #msgs, 1000 * hm))
+  if os.getenv("N1_DEBUG") then
+    local l = {}
+    for _, t in ipairs(msgs) do l[#l + 1] = string.format("%.0f", 1000 * t) end
+    print("n1: each message (ms): " .. table.concat(l, " "))
+  end
+end
+tap1, tap2, tap5, tap6 = nil, nil, nil, nil
 m:exit()
