@@ -19,6 +19,17 @@ local function field(row, mask)
   error("no field " .. mask .. " in row " .. row)
 end
 local log = assert(io.open(out .. "/shots.txt", "w"))
+-- every shot is logged with the pointer's place as the program has it (src/kern/ptr.asm p_x, p_y): A=x,y
+local function logw(line)
+  local px, py = (sp:read_u8(0x1B00) << 8) | sp:read_u8(0x1B01), sp:read_u8(0x1B02)
+  log:write(line:gsub("\n$", "") .. string.format(" A=%d,%d\n", px, py))
+end
+-- the mouse: the right joystick port (step N4c). A reading j (0 to 63) is the stick at 16 * j + 8 of
+-- MAME's 0 to 1023; the stick parked at (63, 63) until the clicks, the pointer at (315, 196)
+local stx = m.ioport.ports[":joystick_rx"].fields["AD Stick X"]
+local sty = m.ioport.ports[":joystick_ry"].fields["AD Stick Y"]
+local function stick(jx, jy) stx:set_value(16 * jx + 8); sty:set_value(16 * jy + 8) end
+stick(63, 63)
 local lchange = {}
 local tstart, times = nil, {}
 local tap1 = sp:install_write_tap(0xF0, 0xF0, "n1start", function(o, d, mk) tstart = m.time:as_double()
@@ -58,6 +69,15 @@ local msgt, msgs = nil, {}
 local tap6 = sp:install_write_tap(0x10F6, 0x10F6, "n1msg", function(o, d, mk)
   if d ~= 0 then msgt = m.time:as_double() elseif msgt then msgs[#msgs + 1] = m.time:as_double() - msgt; msgt = nil end
 end)
+local ptt, pts = nil, {}
+local tap7 = sp:install_write_tap(0x10F7, 0x10F7, "n1ptr", function(o, d, mk)
+  if d ~= 0 then ptt = m.time:as_double() elseif ptt then pts[#pts + 1] = m.time:as_double() - ptt; ptt = nil end
+end)
+local pft, pfs = nil, {}
+local tap8 = sp:install_write_tap(0x10F8, 0x10F8, "n1pf", function(o, d, mk)
+  if d ~= 0 then pft = m.time:as_double() elseif pft then
+    pfs[#pfs + 1] = {m.time:as_double() - pft, (sp:read_u8(0x1B00) << 8) | sp:read_u8(0x1B01), sp:read_u8(0x1B02)}; pft = nil end
+end)
 local tap3 = sp:install_write_tap(0xFFB5, 0xFFB5, "n1top", splittap("irq top"))
 local tap4 = sp:install_write_tap(0xFFBF, 0xFFBF, "n1bot", splittap("firq bottom"))
 local function state()
@@ -78,7 +98,7 @@ emu.wait(0.2)
 local n = 0
 local c, d, lv = state()
 m.screens[":screen"]:snapshot(string.format("%s/%02d-start.png", out, n))
-log:write(string.format("%02d-start.png %d %d %d\n", n, c, d, lv))
+logw(string.format("%02d-start.png %d %d %d\n", n, c, d, lv))
 for k in string.gmatch(keys, "%S+") do
   n = n + 1
   local drawn = sp:read_u8(0xF1)
@@ -98,7 +118,7 @@ for k in string.gmatch(keys, "%S+") do
   end
   local name = string.format("%02d-%s.png", n, k)
   m.screens[":screen"]:snapshot(out .. "/" .. name)
-  log:write(string.format("%s %d %d %d\n", name, c, d, lv))
+  logw(string.format("%s %d %d %d\n", name, c, d, lv))
 end
 -- N1_POKES "cell:dir ...": the harness sets the party there (cell at $80, the facing at $82, one more
 -- than wanted) and presses F1, which turns it left and draws: views the walk cannot reach
@@ -119,13 +139,21 @@ for c0, d0 in string.gmatch(os.getenv("N1_POKES") or "", "(%d+):(%d+)") do
   c, d, lv = state()
   local name = string.format("%02d-POKE.png", n)
   m.screens[":screen"]:snapshot(out .. "/" .. name)
-  log:write(string.format("%s %d %d %d\n", name, c, d, lv))
+  logw(string.format("%s %d %d %d\n", name, c, d, lv))
 end
 -- N1_DOORS "level:cell:dir:door cell:door side:k1,k2,...": N to the level, then for each wall type k the
 -- harness writes k into the level's maze in memory (N1_MAZE, the level's L_MAZE: 4 bytes a cell), sets the
 -- party at the cell and facing and redraws: a door's leaf in each state of its family (NN-DOOR.png, the
 -- edit logged as door cell:side:k)
 local maze = tonumber(os.getenv("N1_MAZE") or "0x2000")
+-- the level's tables are at $2000 to $5FFF only while the interface is not drawing: the program maps its own
+-- page there for a moment every frame (src/kern/ptr.asm's stick, step N4c). The CPU waits while this runs,
+-- so a write is made once the GIME's MMU register reads the level's block ($20, PHYS_LEVEL) again
+local function settle()
+  local w0 = m.time:as_double()
+  while (sp:read_u8(0xFFA1) & 0x3F) ~= 0x20 and m.time:as_double() - w0 < 2 do emu.wait(0.001) end
+  if (sp:read_u8(0xFFA1) & 0x3F) ~= 0x20 then print("n1: the level's tables are not mapped") end
+end
 local texts = {}
 local function press(row, mask)
   local drawn = sp:read_u8(0xF1)
@@ -149,6 +177,7 @@ for lvl, c0, d0, dc, ds, ks in string.gmatch(os.getenv("N1_DOORS") or "", "(%d+)
   end
   for k in string.gmatch(ks, "%d+") do
     n = n + 1
+    settle()
     sp:write_u8(maze + dc * 4 + ds, tonumber(k))
     sp:write_u8(0x80, c0 >> 8)
     sp:write_u8(0x81, c0 & 255)
@@ -157,7 +186,7 @@ for lvl, c0, d0, dc, ds, ks in string.gmatch(os.getenv("N1_DOORS") or "", "(%d+)
     c, d, lv = state()
     local name = string.format("%02d-DOOR.png", n)
     m.screens[":screen"]:snapshot(out .. "/" .. name)
-    log:write(string.format("%s %d %d %d %d:%d:%s\n", name, c, d, lv, dc, ds, k))
+    logw(string.format("%s %d %d %d %d:%d:%s\n", name, c, d, lv, dc, ds, k))
   end
   for _ = 1, 2 do                       -- SPACE: the door opens, then closes, a view at each step
     n = n + 1
@@ -165,7 +194,7 @@ for lvl, c0, d0, dc, ds, ks in string.gmatch(os.getenv("N1_DOORS") or "", "(%d+)
     c, d, lv = state()
     local name = string.format("%02d-SPACE.png", n)
     m.screens[":screen"]:snapshot(out .. "/" .. name)
-    log:write(string.format("%s %d %d %d\n", name, c, d, lv))
+    logw(string.format("%s %d %d %d\n", name, c, d, lv))
   end
 end
 -- N1_MONS "cell:dir:hex ...": on level 1 the harness writes the level's 30 monsters (N1_MONSAT, L_MONS: 300
@@ -178,6 +207,7 @@ for c0, d0, hx in string.gmatch(os.getenv("N1_MONS") or "", "(%d+):(%d+):(%x+)")
     tries = tries + 1
   end
   c0, d0 = tonumber(c0), tonumber(d0)
+  settle()
   for i = 0, #hx / 2 - 1 do sp:write_u8(monsat + i, tonumber(hx:sub(2 * i + 1, 2 * i + 2), 16)) end
   sp:write_u8(0x80, c0 >> 8)
   sp:write_u8(0x81, c0 & 255)
@@ -187,7 +217,7 @@ for c0, d0, hx in string.gmatch(os.getenv("N1_MONS") or "", "(%d+):(%d+):(%x+)")
   c, d, lv = state()
   local name = string.format("%02d-MONS.png", n)
   m.screens[":screen"]:snapshot(out .. "/" .. name)
-  log:write(string.format("%s %d %d %d M=%s\n", name, c, d, lv, hx))
+  logw(string.format("%s %d %d %d M=%s\n", name, c, d, lv, hx))
 end
 -- N1_TEXT "hex ...": the harness writes a string (0-ended) at $1A00, asks for it to be printed ($10F4 = 1:
 -- src/kern/n1.asm act prints it before the key) and turns left: NN-TEXT.png, the string logged as T=hex
@@ -202,7 +232,36 @@ for hx in string.gmatch(os.getenv("N1_TEXT") or "", "(%x+)") do
   c, d, lv = state()
   local name = string.format("%02d-TEXT.png", n)
   m.screens[":screen"]:snapshot(out .. "/" .. name)
-  log:write(string.format("%s %d %d %d T=%s\n", name, c, d, lv, hx))
+  logw(string.format("%s %d %d %d T=%s\n", name, c, d, lv, hx))
+end
+-- N1_CLICKS "jx,jy,b ...": the stick to (jx, jy), then button b (1 the left, 2 the right) pressed: the program
+-- offers it to the map screen's nodes (src/kern/ptr.asm pdisp). NN-CLICK.png, logged with J=jx,jy and
+-- C=b:member:nodes (gInventoryMember after it, the nodes it called)
+for jx, jy, b in string.gmatch(os.getenv("N1_CLICKS") or "", "(%d+),(%d+),(%d)") do
+  jx, jy, b = tonumber(jx), tonumber(jy), tonumber(b)
+  stick(jx, jy)
+  local w0 = m.time:as_double()
+  while not (sp:read_u8(0x1B06) == jx and sp:read_u8(0x1B07) == jy) and m.time:as_double() - w0 < 2 do emu.wait(0.02) end
+  emu.wait(0.1)
+  local clk, drawn = sp:read_u8(0x1B09), sp:read_u8(0xF1)
+  local f = m.ioport.ports[":joystick_buttons"].fields["Right Button " .. b]
+  f:set_value(1)
+  emu.wait(0.05)
+  f:clear_value()
+  w0 = m.time:as_double()
+  while sp:read_u8(0x1B09) == clk and m.time:as_double() - w0 < 2 do emu.wait(0.01) end
+  repeat
+    drawn = sp:read_u8(0xF1)
+    emu.wait(0.2)
+  until sp:read_u8(0xF1) == drawn
+  n = n + 1
+  c, d, lv = state()
+  local calls = {}
+  for i = 0, math.min(sp:read_u8(0x1B0A), 8) - 1 do calls[#calls + 1] = tostring(sp:read_u8(0x1B0B + i)) end
+  local name = string.format("%02d-CLICK.png", n)
+  m.screens[":screen"]:snapshot(out .. "/" .. name)
+  logw(string.format("%s %d %d %d J=%d,%d C=%d:%d:%s\n", name, c, d, lv, jx, jy, b, sp:read_u8(0x1B08),
+    table.concat(calls, ".")))
 end
 -- N1_PARTY "hex ...": on the level the party is on, the harness writes the program's party table (196
 -- bytes at $1700, src/kern/ui.asm), asks for the blocks to be drawn again ($10F0 = 2, as a level change does)
@@ -215,7 +274,7 @@ for hx in string.gmatch(os.getenv("N1_PARTY") or "", "(%x+)") do
   c, d, lv = state()
   local name = string.format("%02d-PARTY.png", n)
   m.screens[":screen"]:snapshot(out .. "/" .. name)
-  log:write(string.format("%s %d %d %d P=%s\n", name, c, d, lv, hx))
+  logw(string.format("%s %d %d %d P=%s\n", name, c, d, lv, hx))
 end
 log:close()
 if splitlog then splitlog:close() end
@@ -242,5 +301,22 @@ if #msgs > 0 then
     print("n1: each message (ms): " .. table.concat(l, " "))
   end
 end
-tap1, tap2, tap5, tap6 = nil, nil, nil, nil
+if #pts > 0 then
+  table.sort(pts)
+  local big = {}
+  for _, t in ipairs(pts) do if t > 0.002 then big[#big + 1] = t end end
+  local sb = 0
+  for _, t in ipairs(big) do sb = sb + t end
+  print(string.format("n1: the pointer's frame work: %d frames, median %.2f ms; %d over 2 ms (a move or a press), mean %.1f ms, max %.1f",
+    #pts, 1000 * pts[(#pts + 1) // 2], #big, #big > 0 and 1000 * sb / #big or 0, 1000 * pts[#pts]))
+end
+if #pfs > 0 then
+  local sw, nw, sp2, np = 0, 0, 0, 0
+  for _, e in ipairs(pfs) do
+    if e[2] <= 304 and e[3] <= 184 then sw = sw + e[1]; nw = nw + 1 else sp2 = sp2 + e[1]; np = np + 1 end
+  end
+  print(string.format("n1: the pointer onto the screen drawn (draw): %d times whole, mean %.1f ms; %d at the edge, mean %.1f ms",
+    nw, nw > 0 and 1000 * sw / nw or 0, np, np > 0 and 1000 * sp2 / np or 0))
+end
+tap1, tap2, tap5, tap6, tap7, tap8 = nil, nil, nil, nil, nil, nil
 m:exit()

@@ -351,7 +351,51 @@ ms. The interface's data page has 1.4 KB of code room left; the program 0.9 KB.
 Not done in N4b: the windows other than 7 (the menus' and the event panels', N4f and N7); the scroll hook
 (`gScrollOn`, overlay 5 only); the strings of the rules (N5), which will use `umsg`.
 
-Not done in N1, in order of the plan: decorations, doors' leaves, items, monsters, the compass, the pointer; the other
+**N4c, done (2026-11-25).** The pointer and the mouse. The PC's pointer is the game's own (`ShowPointer`,
+1BBE:00ED): with nothing carried, `gItemIcons[0]`, 16 by 16, hot spot (0, 0), in four colours (0Ch to 0Fh),
+drawn over everything and clipped by the screen. The model (`tools/nui.py` `draw_pointer`) equals the host port's
+shots after clicks at seven places where no node is, the screen's right and bottom edges included
+(`tools/hostshots.py pointer`, `nui.py pointer`), and the pointer left on the button in each of the walk's 26
+shots (`nui.py walk`). A press goes to the screen's nodes (whitepaper 5.10.2): the map screen's list 1b is 38
+records of the data image (`gTable1b`, ds:506A), each a box, its flags and a callback (`nui.py map_nodes`), and
+`DispatchNodeEvent` offers the press to each node in order whose box holds the point and whose flags take that
+button (1100h either, 1000h the right only: every node of list 1b reacts to a press, none to a hold, a release
+or a hover); a callback's nonzero result ends the walk (`dispatch_click`). Only two let it go on:
+`SelectClickedMember`, which sets `gInventoryMember` when the slot holds a character, and `ClickWallAhead`,
+whose result is `DispatchWallHandler`'s, 0 before a wall with no handler; `ClickHandSlot` and `ClickFloorItem`
+return 1 and the others their record's key. So a click on a face selects the member, then opens the inventory;
+on the view's upper half, the view's callback runs, then the throw's.
+
+On the CoCo (`src/kern/ptr.asm`, banked beside `text.asm`) the mouse is the right joystick port, a joystick or
+the Color Mouse, read as the translated port read it (6 bits an axis by the DAC and the comparator, a value
+taken when two readings agree): the pointer at x 5 * jx (0 to 315), y 25 * jy / 8 (0 to 196), button 1 the left
+button, button 2 the right. The pointer is on the screen on view, with what it covers saved; `draw` puts it on
+the screen just drawn before the flip and takes it off the other after, so the screen being drawn never holds
+it, and what draws on the screen on view (a message, the blocks' copy after a level change) takes it off first,
+as the PC's `LockHidePointer` does. Its four colours are each one slot at every place of the dither in each band,
+on every level (the baker checks it), so the picture rule comes to a mask and a pair of colours per screen byte,
+cut once for each parity of x, and 25 bytes per band made at a level change. The nodes are the program's copy
+of list 1b (`U_NODES`, 342 bytes in the interface's data page). Done so far: the six arrows (they walk and turn
+through `act`, with the messages), a member's select, the view's (it goes on; the wall handlers are N6's); the
+others end the walk and do nothing yet (the inventory, the hands, the floor spots, the camp, the swap, the
+throw: N4d on). The joystick's button 2 holds the keyboard's row 2 low, so P is read only while it is up.
+
+Proofs: every MAME screen (197) now includes the pointer, drawn by the model where the program says it is (the
+harness logs it), and is the same to the pixel; 44 clicks by the stick and the buttons (one inside each of the
+38 boxes, at the reachable point nearest its centre; the right button on a face and on an arrow; four places
+with no node) each call the nodes the decomp's rule calls, select the member it selects and make its move. The
+harness now writes the level's tables in memory only while they are mapped, since the program maps its own page
+at $2000 for a moment each frame. Cost: 0.6 ms a frame while the pointer is still, 7.8 ms a move, 5.7 ms to put
+it on a screen just drawn (1.5 at the edge where it is parked); through `ushape` these were 16 and 12.7. The
+banked code is 1,577 bytes of 2,048; the program 6.8 KB (0.8 KB left).
+
+Not done in N4c: the item carried on the pointer (`SetMouseItem`: the item's icon, hot spot (8, 8); its 16
+colours need the general rule, N4d with the inventory); the keyboard's hand cursor when there is no mouse
+(`gMouseDisabled`); the hold, release and pressed-node modes and the other lists (none of list 1b uses them);
+keys matched through the nodes (the keys go straight to `act`, the same commands); a finer pointer through the
+Hi-Res Joystick Interface.
+
+Not done in N1, in order of the plan: decorations, doors' leaves, items, monsters, the compass, the pointer (N4c); the other
 eleven levels; only changed blocks redrawn; the copy by stack moves (about half the cycles).
 
 ## 5. How each piece is proven
@@ -374,7 +418,7 @@ The project's rule holds here: evidence or it did not happen, and tools write th
 | N2 | the whole view: decorations, doors and their animation, items on the floor, the compass; all twelve levels baked (five wall sets); the level pack read from the card on a level change; stairs | every view of every level equals the model; the model equals the host's shots (decorations, doors, items included). Done so far: N2a, the walls of all twelve levels (4,096 views each against the model), `LEVELS.PAK` and the engine's loader, N and P for the stairs until the scripts (N6); N2b, the wall decorations as overlay blocks (section 4.2), every view of every level against the model, the model against the host's shots; N2c, the doors as sprites in all their states, the same proofs and the door states in MAME on levels 1, 4, 8 and 10. N2d, the compass (DrawCompass's icons baked per facing, drawn when a screen shows another) and SPACE to open or close the door ahead through its five states; the program moved to $E000 (7.5 KB). N2e, the items on the floor (DrawSlotItems: the cell rings in item order, the places, sizes, jitter and the door clip) as sprites, from a new game's ITEM.DAT, the model equal to the host's shots with the save's items. N2 is done but for the stairs (N6) |
 | N3 | monsters in the view: pictures pre-scaled and pre-mirrored, masked blits; their records and movement | views with monsters against the host's. Done (section 4.3) but the movement, which is the rules' (N5) |
 | M2 | the memory plan's view changes (`docs/MEMORY.md`): decorations as sprites, monsters mirrored while drawn, one window | done: every level at most 34 pages, the same proofs |
-| N4 | the interface: portraits, panels, text and fonts, the pointer (save-under on two screens), the mouse and joystick, the inventory and character screens | the playtests' menus and screens on the CoCo against the host's. Done so far: N4a, the party blocks; N4b, the message window (section 4.4) |
+| N4 | the interface: portraits, panels, text and fonts, the pointer (save-under on two screens), the mouse and joystick, the inventory and character screens | the playtests' menus and screens on the CoCo against the host's. Done so far: N4a, the party blocks; N4b, the message window; N4c, the pointer and the mouse (section 4.4) |
 | N5 | the rules: characters, items, combat, spells, monsters' turns, in native C, with the host build beside the decomp's port | level D passes on the goldens and playtests |
 | N6 | the level scripts (Westwood's bytecode, 26 opcodes), timers, level state | the scripts' effects equal the decomp's on every level |
 | N7 | camp, rest, saves (native; a host tool imports a PC `EOBDATA.SAV`), character generation | a save from the PC loads and plays the same |

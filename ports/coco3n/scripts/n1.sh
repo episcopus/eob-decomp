@@ -3,7 +3,8 @@
 #   scripts/n1.sh build     bake level 1 (tools/nbake.py), assemble the program and the loader, the boot disk and the card
 #   scripts/n1.sh check     build, then boot it in headless MAME as a user would (Disk BASIC, LOADM"BOOT":EXEC), walk
 #                           (lua/n1.lua), time every redraw, and compare every screen with the baker's (tools/n1check.py)
-#   scripts/n1.sh play      build, then an XRoar window (UP forward, DOWN back, LEFT and RIGHT sideways, F1 and F2 turn)
+#   scripts/n1.sh play      build, then an XRoar window (UP forward, DOWN back, LEFT and RIGHT sideways, F1 and F2 turn;
+#                           the host's mouse is the right joystick port: the pointer, and a click on the arrows walks)
 # KEYS="UP F2 ..." for check: the keys pressed, one redraw each (default: a walk of level 1's first corridors,
 # then N through the other eleven levels and P back to level 1, a step and a turn on each);
 # then POKES (default 40) places over the level where the harness sets the party and redraws.
@@ -23,7 +24,8 @@ build() {
     lwasm --6809 -fobj -I$O -Isrc/kern -o $O/n1.o --list=$O/n1.lst --symbols src/kern/n1.asm
     lwasm --6809 -fobj -I$O -Isrc/kern -o $O/ui.o --list=$O/ui.lst --symbols src/kern/ui.asm
     lwasm --6809 -fobj -I$O -Isrc/kern -o $O/text.o --list=$O/text.lst --symbols src/kern/text.asm
-    lwlink --format=decb --script=src/kern/n1.link --map=$O/n1.map -o $O/GAME.BIN $O/n1.o $O/ui.o $O/text.o $O/ide.o
+    lwasm --6809 -fobj -I$O -Isrc/kern -o $O/ptr.o --list=$O/ptr.lst --symbols src/kern/ptr.asm
+    lwlink --format=decb --script=src/kern/n1.link --map=$O/n1.map -o $O/GAME.BIN $O/n1.o $O/ui.o $O/text.o $O/ptr.o $O/ide.o
     lwasm --6809 -fobj -Isrc/kern -o $O/boot1.o src/boot/boot1.asm
     lwlink --format=decb --script=src/boot/boot1.link --map=$O/boot1.map -o $O/BOOT1.BIN $O/boot1.o $O/ide.o
     rm -f $O/BOOT.DSK
@@ -48,7 +50,8 @@ case $what in
     mons=$("$PY" tools/n1check.py mons)
     party=$("$PY" tools/n1check.py party)
     text=$("$PY" tools/n1check.py text)
-    docker_run env N1_OUT=/work/$O/shots ${N1_DEBUG:+N1_DEBUG=1} ${KEYS:+N1_KEYS="$KEYS"} N1_POKES="$pokes" N1_DOORS="$doors" N1_MAZE="$maze" N1_MONS="$mons" N1_MONSAT="$monsat" N1_PARTY="$party" N1_TEXT="$text" \
+    clicks=$("$PY" tools/n1check.py clicks)
+    docker_run env N1_OUT=/work/$O/shots ${N1_DEBUG:+N1_DEBUG=1} ${KEYS:+N1_KEYS="$KEYS"} N1_POKES="$pokes" N1_DOORS="$doors" N1_MAZE="$maze" N1_MONS="$mons" N1_MONSAT="$monsat" N1_PARTY="$party" N1_TEXT="$text" N1_CLICKS="$clicks" \
       mame coco3 -rompath /work/roms -ramsize 512K -ext multi -ext:multi:slot1 ide -ext:multi:slot4 fdc \
         -flop1 /work/$O/BOOT.DSK -hard3 /work/$O/CARD.chd -video none -sound none -nothrottle -skip_gameinfo -window \
         -nvram_directory /tmp/mame -cfg_directory /tmp/mame -homepath /tmp/mame -diff_directory /tmp/mamediff \
@@ -57,7 +60,7 @@ case $what in
     ;;
   play)
     build
-    exec xroar -m coco3 -rompath "$(rom_dir):$(rom_dir)/coco_fdc" -ram 512 -ram-init clear -tv-input rgb \
+    exec xroar -m coco3 -rompath "$(rom_dir):$(rom_dir)/coco_fdc" -ram 512 -ram-init clear -tv-input rgb -joy-right mjoy0 \
       -cart mpi -mpi-load-cart 0=ide -mpi-load-cart 3=rsdos -mpi-slot 3 \
       -load-fd0 $O/BOOT.DSK -no-disk-write-back -load-hd0 $O/CARD.IMG -type 'LOADM"BOOT":EXEC\r'
     ;;

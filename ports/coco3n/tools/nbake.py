@@ -50,6 +50,7 @@ EOB = str(REPO / "eob")
 
 # ---- the decomp's tables (src/D07C8.C), as the program's data image has them
 WALL_VMP_SET = [0, 1, 2, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 4, 5] + [0] * 45   # ds:1879
+WALL_HANDLER = [0, 0, 0, 1, 1, 1, 1, 1, 6, 0, 0, 0, 0, 1, 1, 1, 1, 1, 6] + [0] * 51                           # ds:1905
 WALL_FLAGS = [7, 0, 64, -88, -120, -120, -120, -97, -88, -120, -120, -120, -97, -86, -118, -118, -118, -97,
               -86, -118, -118, -118, -97, 3, 3] + [0] * 45                                              # ds:194B
 VIEW_CELL_OFFSETS = [                                                                                   # ds:199D
@@ -107,6 +108,7 @@ class Level:
         self.cols = [tuple(vga_rgb(v & 0x3F) for v in pal[3 * i:3 * i + 3]) for i in range(256)]   # the DAC takes the low six bits (whitepaper 5.13.7)
         self.vmp_set = list(WALL_VMP_SET)
         self.flags = [f & 0xFF for f in WALL_FLAGS]
+        self.handler = list(WALL_HANDLER)          # gWallHandlerIndex (DispatchWallHandler, step N4c's view click)
         self.wall_types()
 
     def wall_types(self):
@@ -127,8 +129,9 @@ class Level:
             if op == 0xEC:
                 p += 0x18
             else:
-                kind, vset, _rec, _hnd, flags = self.inf[p:p + 5]
+                kind, vset, _rec, hnd, flags = self.inf[p:p + 5]
                 self.vmp_set[kind] = vset
+                self.handler[kind] = hnd
                 self.flags[kind] = flags ^ 4
                 self.defined.append(kind)
                 p += 5
@@ -776,6 +779,10 @@ def level_image(lv: Level, bg, pieces, start_cell: int, start_dir: int, top: lis
     # the interface's tables of the level (step N4, src/kern/ui.asm uilevel copies them to RAM): a picture's
     # slot at each place of the dither pattern above the split (the view's tables), a solid colour's slot
     put("L_DTOP", b"".join(bytes(t) for t in view) if view else bytes(1024))
+    if view:                              # the pointer's four colours (src/kern/ptr.asm ptab): one slot each, at every place
+        for v in range(0x0C, 0x10):
+            if len({view[p][v] for p in range(4)}) != 1:
+                raise SystemExit("nbake: level %d: the pointer's colour %02Xh dithers above the split" % (lv.n, v))
     put("L_STOP", bytes(npal.solid_slot(lv.cols, top, bottom, 0, v) for v in range(256)))
     put("L_BG0", b"".join(struct.pack(">H", blk_id(n)) for n in bg[0]))
     put("L_BG1", b"".join(struct.pack(">H", blk_id(n)) for n in bg[1]))

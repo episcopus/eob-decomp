@@ -55,6 +55,8 @@ Each pixel's `kind` says what drew it last: 0 the play screen picture (PLAYFLD),
                                         but the 3D view's; the mouse pointer is found and counted apart
   nui.py walk [DIR]                      the message window (TextWindow, step N4b) against the host's walk
                                         (tools/hostshots.py walk; default build/hostshots), after each key
+  nui.py pointer [DIR]                   the pointer (draw_pointer, step N4c) against the host's shots after clicks
+                                         where no node is (tools/hostshots.py pointer), the screen's edges included
 
 The host port (`make port`, tools/port/playtest.py) is the decomp itself, compiled: a block the model
 draws as the host does is the original's.
@@ -745,6 +747,119 @@ def walk_messages(lv, cell: int, d: int, keys):
     return out
 
 
+# ---- the pointer and the map screen's nodes (step N4c)
+
+# The callbacks of list 1b's nodes (gTable1b, ds:506A, src/E0CF7.C), by their code address
+CALLBACKS = {(0x122E, 0x0933): "view", (0x0ACD, 0x078C): "select", (0x2102, 0x0020): "camp",
+             (0x0ACD, 0x0644): "floor", (0x0ACD, 0x0034): "inventory", (0x0ACD, 0x0415): "hand",
+             (0x0ACD, 0x0264): "swap", (0x0ACD, 0x0494): "throw",
+             (0x0ACD, 0x04F8): "UP", (0x0ACD, 0x0529): "DOWN", (0x0ACD, 0x05BA): "LEFT",
+             (0x0ACD, 0x05FF): "RIGHT", (0x0ACD, 0x056C): "F1", (0x0ACD, 0x0593): "F2"}
+MOVE_BITS = {"UP": 0x01, "DOWN": 0x02, "LEFT": 0x04, "RIGHT": 0x08, "F1": 0x10, "F2": 0x20}   # src/kern/n1.asm's keys
+NODE_INACTIVE, NODE_LEFT_PRESS, NODE_RIGHT_PRESS = 0x0008, 0x0100, 0x1000   # src/EOB.H (NODE_FLAG_OFF_5E1C, 5E1E)
+
+
+class Node:
+    """a 60-byte node record (struct Node, src/EOB.H) as the data image has it: the sort key, which the
+    callbacks return (struct Action's result, +4), the flags, the box in screen pixels (region 0 for
+    every node of list 1b), the callback, the party slot (+38h, struct Action's slot)"""
+
+    def __init__(self, r: bytes):
+        self.key, self.key06, self.key08 = struct.unpack_from("<3H", r, 4)
+        self.flags = struct.unpack_from("<H", r, 0x0E)[0]
+        self.region, self.x, self.y, self.w, self.h = struct.unpack_from("<hhhHH", r, 0x1C)
+        off, seg = struct.unpack_from("<HH", r, 0x30)
+        self.callback = CALLBACKS[(seg - 0x1000, off)]     # the data image is loaded at segment 1000h
+        self.slot = struct.unpack_from("<h", r, 0x38)[0]
+
+    def hit(self, x, y) -> bool:
+        """DispatchNodeEvent's box test (src/E16A5.C: x <= hit < x + width, the same for y)"""
+        return self.x <= x < self.x + self.w and self.y <= y < self.y + self.h
+
+
+def map_nodes():
+    """list 1b, the map screen's 38 nodes in gTable1b's order (BuildList1 with gFlag clear)"""
+    dg = nslots.dg()
+    out = []
+    for i in range(38):
+        off = struct.unpack_from("<H", dg, 0x506A + 4 * i)[0]
+        n = Node(dg[off:off + 60])
+        if n.region != 0:
+            raise SystemExit("nui: node %d is in region %d" % (i, n.region))
+        out.append(n)
+    return out
+
+
+def wall_ahead_handler(lv, cell: int, d: int) -> int:
+    """gWallHandlerIndex of the wall ClickWallAhead (122E:0933) hands DispatchWallHandler: the cell ahead's
+    side that faces the party"""
+    t = (cell + nb.DIR_CELL_OFFSET[d]) & 0x3FF
+    return lv.handler[lv.side(t, (d + 2) & 3)]
+
+
+def dispatch_click(nodes, g: Game, x: int, y: int, button: int, handler: int = 0):
+    """a press of the left (1) or right (2) button at (x, y) through DispatchNodeEvent (16A5:00BD) on list
+    1b: each node in order whose flags allow the press and whose box holds the point runs its callback; a
+    nonzero result ends the walk. Returns (the nodes called, the move or turn a callback made, None for
+    none). The callbacks' results: ClickWallAhead is DispatchWallHandler's, 0 when the wall ahead has no
+    handler (`handler`, its gWallHandlerIndex; the handlers are step N6's, so a click with one is
+    refused here); SelectClickedMember 0 when MemberIs(slot, 1) accepts the slot (it then sets
+    gInventoryMember) and 1 when not; ClickHandSlot and ClickFloorItem 1; the others their record's key
+    (nonzero for every node of list 1b). The flags of list 1b are 1100h and 1000h only: a press, never
+    a hold, a release or a hover"""
+    bit = NODE_LEFT_PRESS if button == 1 else NODE_RIGHT_PRESS
+    calls, move = [], None
+    for i, n in enumerate(nodes):
+        if n.flags & NODE_INACTIVE or not n.flags & bit or not n.hit(x, y):
+            continue
+        calls.append(i)
+        cb = n.callback
+        if cb == "view":
+            if handler:
+                raise SystemExit("nui: a click on the view before a wall with handler %d (step N6's)" % handler)
+            r = 0
+        elif cb == "select":
+            r = 0 if member_is(g, n.slot, 1) else 1
+            if not r:
+                g.inventory_member = n.slot
+        elif cb in ("hand", "floor"):
+            r = 1
+        else:
+            r = n.key
+            if cb in MOVE_BITS:
+                move = cb
+        if r:
+            break
+    return calls, move
+
+
+def draw_pointer(pg: Page, pics, x: int, y: int):
+    """ShowPointer (1BBE:00ED): the pointer's shape (gItemIcons[0] with no item on the pointer, hot spot
+    (0, 0), SetMouseItem) at the mouse position, over everything; clipped by the screen"""
+    shape(pg, pics.pointer, x, y)
+
+
+def node_table(nodes) -> bytes:
+    """the CoCo's copy of list 1b (src/kern/ptr.asm pdisp): for each node, big-endian, its box (x, x + w,
+    y, y + h), the presses it takes (bit 0 left, bit 1 right), its callback's kind (0 the view, 1 a
+    member's select, 2 a move or a turn, 3 the others: done in later steps, they end the walk) and its
+    argument (the slot, or the move's key bits)"""
+    out = b""
+    for n in nodes:
+        mask = 0 if n.flags & NODE_INACTIVE else (1 if n.flags & NODE_LEFT_PRESS else 0) | (2 if n.flags & NODE_RIGHT_PRESS else 0)
+        kind, arg = {"view": (0, 0), "select": (1, n.slot)}.get(n.callback, (3, 0))
+        if n.callback in MOVE_BITS:
+            kind, arg = 2, MOVE_BITS[n.callback]
+        out += struct.pack(">HHBBBBB", n.x, n.x + n.w, n.y, n.y + n.h, mask, kind, arg)
+    return out
+
+
+def stick_pointer(jx: int, jy: int):
+    """the CoCo's pointer from the right joystick port's two readings, 0 to 63 (src/kern/ptr.asm ptick):
+    x 5 * jx (0 to 315), y 25 * jy / 8 (0 to 196)"""
+    return 5 * jx, (25 * jy) >> 3
+
+
 # ---- the CoCo's interface data (step N4a): what START.IMG loads into PHYS_UI and the five blocks after it
 
 PHYS_UI = 0x2A
@@ -840,6 +955,18 @@ def ui_bake(lv, save: bytes, top, bottom, view, play: bytes):
     put("U_PORTS", b"".join(place(sh, 4, 4) if sh else b"\0\0\0" for sh in pics.portraits))
     put("U_PINIT", b"".join(member_record(g, w) for w in range(6))
         + bytes([g.spell_flags, g.bar_graphs_on, g.moving_member & 0xFF, 0]))
+    put("U_PTR", place(pics.pointer, 0, 3))         # the pointer's shape (step N4c)
+    # src/kern/ptr.asm draws it through one slot per colour and band: its colours must be 0Ch to 0Fh, and each
+    # one slot at every place below the split (above it, tools/nbake.py checks each level's table)
+    if {v for v in pics.pointer.px if v is not None} - {0x0C, 0x0D, 0x0E, 0x0F}:
+        raise SystemExit("nui: the pointer has colours other than 0Ch to 0Fh")
+    for pal in (top[:npal.NSHARED], bottom):
+        for v in range(0x0C, 0x10):
+            if len({npal.dither_slot(cols[v], pal, p & 1, p >> 1) for p in range(4)}) != 1:
+                raise SystemExit("nui: the pointer's colour %02Xh dithers below the split" % v)
+    put("U_NODES", node_table(map_nodes()))
+    sym["NNODES"] = 38
+    sym["U_SIZE"] = at
     if at > CODE_AT - UI_BASE:
         raise SystemExit("nui: the interface's data page is %d bytes; its code starts at $%04X" % (at, CODE_AT))
     return [bytes(data)] + [bytes(pg).ljust(8192, b"\0") for pg in pages], sym
@@ -948,6 +1075,8 @@ def cmd_walk(a) -> int:
     g = Game(lv, (REPO / "eob" / "EOBDATA.SAV").read_bytes())
     d = Path(a.dir)
     keys = json.loads((d / "walk.json").read_text())["keys"]
+    import hostshots
+    pics = Pictures(lv, g)
     pg = Page(nb.playfield_page(), KIND_PICTURE)
     tw = TextWindow(pg)
     steps = [(g.cell, g.facing, b"")] + walk_messages(lv, g.cell, g.facing, keys)
@@ -957,10 +1086,45 @@ def cmd_walk(a) -> int:
         tw.draw(msg)
         im = Image.open(d / ("walk-%02d.png" % i)).convert("RGB").load()
         diff = sum(1 for y in range(y0, y1) for x in range(x0, x1) if im[x, y] != lv.cols[pg.pix[y * W + x]])
+        if i:                                 # the pointer, left on the button clicked (step N4c)
+            bx, by = hostshots.BUTTON[keys[i - 1]]
+            diff += sum(1 for r in range(16) for c in range(16) if pics.pointer.px[r * 16 + c] is not None
+                        and im[bx + c, by + r] != lv.cols[pics.pointer.px[r * 16 + c]])
         bad += diff != 0
         print("nui walk: %02d %-5s cell %4d facing %d %-26r cursor (%d, %d): %s" % (
             i, (["start"] + keys)[i], cell, facing, msg, tw.col, tw.row, "the same" if not diff else "%d pixels differ" % diff))
     print("nui walk: %d shots, %d differ" % (len(steps), bad))
+    return 1 if bad else 0
+
+
+def cmd_pointer(a) -> int:
+    """the model's pointer (draw_pointer over the fixture's play screen) against the host's shots after clicks
+    where no node is (tools/hostshots.py pointer): every pixel outside the 3D view, and the pointer's own
+    pixels inside it"""
+    import json
+    from PIL import Image
+    lv = nb.Level(1)
+    save = (REPO / "eob" / "EOBDATA.SAV").read_bytes()
+    g = Game(lv, save)
+    pics = Pictures(lv, g)
+    base, _ = party_page(lv, save)
+    d = Path(a.dir)
+    nodes = map_nodes()
+    bad = 0
+    for i, (x, y) in enumerate(json.loads((d / "pointer.json").read_text())["points"]):
+        if any(n.hit(x, y) for n in nodes):
+            raise SystemExit("nui pointer: (%d, %d) is in a node" % (x, y))
+        pg = Page(base, KIND_PICTURE)
+        draw_pointer(pg, pics, x, y)
+        mine = {(y + r) * W + x + c for r in range(16) for c in range(16)
+                if pics.pointer.px[r * 16 + c] is not None and x + c < W and y + r < H}
+        im = Image.open(d / ("pointer-%02d.png" % i)).convert("RGB").load()
+        in_view = lambda j: VIEW[0] <= j % W <= VIEW[2] and VIEW[1] <= j // W <= VIEW[3]   # noqa: E731
+        diff = sum(1 for j in range(W * H) if (j in mine or not in_view(j)) and im[j % W, j // W] != lv.cols[pg.pix[j]])
+        bad += diff != 0
+        print("nui pointer: %02d at (%3d, %3d): %3d of its pixels on screen; %s" % (
+            i, x, y, len(mine), "the same" if not diff else "%d pixels differ" % diff))
+    print("nui pointer: %d shots, %d differ" % (i + 1, bad))
     return 1 if bad else 0
 
 
@@ -972,8 +1136,10 @@ def main(argv) -> int:
     c.add_argument("--out")
     c = sub.add_parser("walk")
     c.add_argument("dir", nargs="?", default=str(HERE.parent / "build" / "hostshots"))
+    c = sub.add_parser("pointer")
+    c.add_argument("dir", nargs="?", default=str(HERE.parent / "build" / "hostshots"))
     a = p.parse_args(argv[1:])
-    return cmd_walk(a) if a.cmd == "walk" else cmd_check(a)
+    return {"walk": cmd_walk, "pointer": cmd_pointer}.get(a.cmd, cmd_check)(a)
 
 
 if __name__ == "__main__":

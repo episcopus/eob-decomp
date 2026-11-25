@@ -16,7 +16,7 @@
 *   $1000-$10FF  variables (ui.asm's from $1030, the harness's flags at $10F0 to $10F6)
 *   $1100-$11FF  SWAP, the nibble-swap table; $1200-$16FF the level's interface tables (ui.asm)
 *   $1700-$17C3  the party's table (ui.asm); $1800-$190F the message window's state (text.asm)
-*   $1A00-$1AFF  the harness's message (H_TBUF); the rest free
+*   $1A00-$1AFF  the harness's message (H_TBUF); $1B00-$1C47 the pointer's state (ptr.asm); the rest free
 *   $2000-$5FFF  the level's tables (physical $20, $21); while the interface draws, $2000 the interface's
 *                data page (PHYS_UI) with its banked code at $3800 (text.asm), $4000 a shape's page
 *   $6000-$7FFF  the window a native block or a sprite is read through
@@ -33,7 +33,9 @@
 * palettes from copies in the direct page (palt, palb), so a level loading under the screen on view
 * does not change its colours; the new level's are copied when its first view is shown.
 * Keys: UP forward, DOWN back, LEFT and RIGHT step sideways, F1 and F2 turn (as the PC's arrows and
-* the port's turn keys); N and P the next and the previous level (until the stairs' scripts, N6).
+* the port's turn keys); N and P the next and the previous level (until the stairs' scripts, N6). The
+* mouse (step N4c, ptr.asm): the right joystick port moves the game's pointer, and a press of a button
+* is offered to the map screen's nodes as the PC's DispatchNodeEvent does (the arrows walk and turn).
 * Built by scripts/n1.sh: lwasm -fobj, linked with ide.asm by lwlink (src/kern/n1.link) at $E000.
 
         INCLUDE rt.inc                  ide_mode, ide_lba (ide.asm)
@@ -44,11 +46,14 @@
         EXPORT  start
         IMPORT  ide_read
         IMPORT  uion,uioff,uilevel,uiinit,uparty,ucopyp,umsg,m_block,m_step
+        IMPORT  pinit,ptick,pnew,pold,pshoff,pshon
 u_scr           EQU     $103D           ui.asm's: the screen the interface draws on
 u_from          EQU     $1088           and the one ucopyp copies from
 H_TXT           EQU     $10F4           the harness's: 1, the message at H_TBUF to be printed at the next key
 H_TBUF          EQU     $1A00           (to $1AFF)
 H_MSG           EQU     $10F6           written for the harness: 1 while a message is printed, then 0
+H_PT            EQU     $10F7           written for the harness: 1 while the pointer's frame work runs, then 0
+H_PF            EQU     $10F8           and 1 while draw moves it to the screen drawn, then 0
 uidirty         EQU     $10F0           a level change: 2, the party blocks to draw on the hidden screen before
 *                                       it is shown; 1, to copy from it to the other once it is
 
@@ -196,6 +201,7 @@ start   orcc    #$50
         sta     u_scr
         lbsr    uion
         lbsr    uiinit
+        lbsr    pinit                   the pointer (ptr.asm): where the stick is, drawn with the first view
         lbsr    uparty
         lda     #PHYS_SCRA              then copied to screen B
         sta     u_from
@@ -254,7 +260,15 @@ start   orcc    #$50
 
 * the loop: a frame at a time, a key acted on when it goes down, and again every 10 frames it is held
 loop    lbsr    vsync
-        lda     #$7F                    column 7: SPACE (row 3)
+        inc     H_PT
+        ldx     #ptick                  the pointer moved, a press offered to the nodes: a move or a turn
+        lbsr    bank
+        clr     H_PT
+        tsta
+        beq     @kb
+        lbsr    act
+        lbsr    draw
+@kb     lda     #$7F                    column 7: SPACE (row 3)
         sta     $FF02
         lda     $FF00
         coma
@@ -637,8 +651,23 @@ firq    pshs    d,x,u
         puls    d,x,u
         rti
 
-* scan: the keys this program uses, from the matrix, to `keys`
+* bank: X = a routine of the interface's banked code (ptr.asm), run in interface mode; A is its answer
+bank    pshs    x
+        lbsr    uion
+        puls    x
+        jsr     ,x
+        pshs    a
+        lbsr    uioff
+        lda     #$FF
+        sta     <curpg
+        puls    a,pc
+
+* scan: the keys this program uses, from the matrix, to `keys`. The joystick's button 2 holds row 2 low
+* in every column: P is read only while it is up
 scan    clrb
+        lda     $FF00                   (every column high here)
+        bita    #$04
+        beq     @s0
         lda     #$FE                    column 0: P (row 2)
         sta     $FF02
         lda     $FF00
@@ -698,7 +727,11 @@ draw    inc     <H_STARTED
         cmpa    #2
         bne     @nu
         lbsr    blocks
-@nu     lda     <shown                  show the screen just drawn, at the next vertical border
+@nu     inc     H_PF
+        ldx     #pnew                   the pointer on it too (ptr.asm)
+        lbsr    bank
+        clr     H_PF
+        lda     <shown                  show the screen just drawn, at the next vertical border
         eora    #1
         sta     <shown
         beq     @a
@@ -708,6 +741,8 @@ draw    inc     <H_STARTED
 @s      std     <flipto
 @w      ldd     <flipto                 irq clears it once shown
         bne     @w
+        ldx     #pold                   and off the other
+        lbsr    bank
         lda     uidirty                 and copied to the other, now hidden
         cmpa    #1
         bne     @nd
@@ -716,7 +751,12 @@ draw    inc     <H_STARTED
         rts
 * blocks: uidirty 2, the party blocks drawn on the hidden screen; 1, copied from the screen on view to the
 * hidden one
-blocks  ldb     #PHYS_SCRB
+blocks  lda     uidirty
+        cmpa    #2
+        beq     @b0
+        ldx     #pshoff                 a copy: the pointer off the screen copied from, while it is
+        lbsr    bank
+@b0     ldb     #PHYS_SCRB
         lda     #PHYS_SCRA
         tst     <shown
         beq     @b
@@ -729,6 +769,8 @@ blocks  ldb     #PHYS_SCRB
         lbsr    uparty
         bra     @d
 @cp     lbsr    ucopyp
+        ldx     #pshon
+        lbsr    bank
 @d      dec     uidirty
         lda     #$FF
         sta     <curpg

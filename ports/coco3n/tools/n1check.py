@@ -14,6 +14,7 @@ is a cell and facing the harness set, to see the view at places the walk does no
 """
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 
@@ -94,6 +95,9 @@ def main(argv) -> int:
     mazes = {}
     monsters = {}
     screens = {}
+    nodes = nui.map_nodes()
+    clicker = nui.Game(nb.Level(1), (nb.REPO / "eob" / "EOBDATA.SAV").read_bytes())   # gInventoryMember, MemberIs
+    clicks = 0
     for row in rows:
         name, cell, d, n = row[:4]
         cell, d, n = int(cell), int(d), int(n)
@@ -106,7 +110,17 @@ def main(argv) -> int:
             b.lv.maze[:] = mazes[n]           # a level's pack read again: its maze and monsters as the file has them
             b.decor.mons.recs = list(monsters[n])
         game = None
+        ptr = jreq = click = None
         for e in row[4:]:
+            if e.startswith("A="):            # the pointer, as the program had it (step N4c)
+                ptr = tuple(int(v) for v in e[2:].split(","))
+                continue
+            if e.startswith("J="):            # a CLICK shot: the stick the harness set, and what the program did
+                jreq = tuple(int(v) for v in e[2:].split(","))
+                continue
+            if e.startswith("C="):
+                click = e[2:]
+                continue
             if e.startswith("T="):            # a TEXT shot: the harness had the program print a string
                 tw.draw(bytes.fromhex(e[2:]))
                 ver += 1
@@ -121,7 +135,25 @@ def main(argv) -> int:
             dc, ds, k = (int(v) for v in e.split(":"))   # a DOOR shot: the harness set a wall type in the maze
             b.lv.maze[dc * 4 + ds] = k
         lv, top, bottom = b.lv, b.top, b.bottom
-        if prev is not None and not name.endswith(("POKE.png", "DOOR.png", "MONS.png", "PARTY.png", "TEXT.png")):
+        if click is not None:
+            clicks += 1
+            bt, sel, called = click.split(":")
+            called = [int(v) for v in called.split(".")] if called else []
+            plv, pc, pd = prev
+            if ptr != nui.stick_pointer(*jreq):
+                moves += 1
+                print("n1check: %s: the pointer is at %s, the stick %s puts it at %s" % (name, ptr, jreq, nui.stick_pointer(*jreq)))
+            want_calls, move = nui.dispatch_click(nodes, clicker, ptr[0], ptr[1], int(bt),
+                                                  nui.wall_ahead_handler(levels[plv].lv, pc, pd))
+            want = expect_move(levels[plv].lv, pc, pd, move) if move else prev
+            if called != want_calls or int(sel) != clicker.inventory_member or want != (n, cell, d):
+                moves += 1
+                print("n1check: %s: button %s at %s called nodes %s, member %s, the party %s; the rule: %s, %d, %s"
+                      % (name, bt, ptr, called, sel, (n, cell, d), want_calls, clicker.inventory_member, want))
+            if move in ("UP", "DOWN", "LEFT", "RIGHT"):
+                tw.draw(nui.WALK_STEP if want[1] != pc else nui.WALK_BLOCKED)
+                ver += 1
+        elif prev is not None and not name.endswith(("POKE.png", "DOOR.png", "MONS.png", "PARTY.png", "TEXT.png")):
             key = name.split("-", 1)[1][:-4]
             want = expect_move(levels[prev[0]].lv, prev[1], prev[2], key)
             if want != (n, cell, d):
@@ -146,6 +178,8 @@ def main(argv) -> int:
         v = b.native_gime(cell, d)
         for y in range(120):
             g[y * 160:y * 160 + 88] = v[y * 88:(y + 1) * 88]
+        if ptr is not None:
+            pointer_over(g, b, *ptr)
         px = Image.open(shots / name).convert("RGB").load()
         diff = 0
         for y in range(200):
@@ -155,9 +189,12 @@ def main(argv) -> int:
                 if px[2 * x, TOP + y] != want:
                     diff += 1
         bad += diff != 0
+        if diff and os.environ.get("N1CHECK_DUMP"):          # the expected screen beside the shot, for a look
+            npal.gime_png(bytes(g), top, bottom, Path(os.environ["N1CHECK_DUMP"]) / ("want-" + name))
         print("n1check: %-14s level %2d cell %4d (x %2d, y %2d) facing %d: %s" % (
             name, n, cell, cell & 31, cell >> 5, d, "the same" if diff == 0 else "%d pixels differ" % diff))
-    print("n1check: %d snapshots, %d differ from the baker's screen, %d moves off the rule" % (len(rows), bad, moves))
+    print("n1check: %d snapshots (%d clicks), %d differ from the baker's screen, %d moves or clicks off the rule"
+          % (len(rows), clicks, bad, moves))
     return 1 if bad or moves else 0
 
 
@@ -267,6 +304,56 @@ def text_specs():
     return " ".join(t.hex() for t in out)
 
 
+def click_specs():
+    """the clicks of lua/n1.lua's N1_CLICKS (step N4c), as stick readings and a button: jx,jy,b. One inside
+    each of the map screen's 38 nodes (the reading whose pointer is nearest the box's centre; the right
+    button for the name strips, which take no other), in list 1b's order, so the view's first and the arrows
+    late (they move the party); then the right button on a face and on an arrow (the nodes take both), and
+    places where no node is"""
+    import nui
+    out = []
+
+    def reach(x0, y0, x1, y1):
+        best = None
+        for jx in range(64):
+            for jy in range(64):
+                x, y = nui.stick_pointer(jx, jy)
+                if x0 <= x < x1 and y0 <= y < y1:
+                    dd = (2 * x - x0 - x1) ** 2 + (2 * y - y0 - y1) ** 2
+                    if best is None or dd < best[0]:
+                        best = (dd, jx, jy)
+        return best[1:]
+
+    nodes = nui.map_nodes()
+    for n in nodes:
+        out.append(reach(n.x, n.y, n.x + n.w, n.y + n.h) + (1 if n.flags & nui.NODE_LEFT_PRESS else 2,))
+    out.append(reach(256, 10, 289, 43) + (2,))          # the second face, the right button
+    out.append(reach(24, 128, 45, 144) + (2,))          # the forward arrow, the right button
+    out += [(32, 19, 1), (62, 54, 1), (20, 61, 2), (0, 0, 1)]   # (160, 59), (310, 168), (100, 190), (0, 0)
+    return " ".join("%d,%d,%d" % c for c in out)
+
+
+def pointer_over(g: bytearray, b, x: int, y: int):
+    """the pointer (tools/nui.py draw_pointer) on the expected screen g, in the GIME's form: its pixels as
+    src/kern/ptr.asm draws them (ui.asm ushape, a picture's rule at each pixel's place), clipped by the screen"""
+    import nui
+    global POINTER
+    if POINTER is None:
+        lv = nb.Level(1)
+        POINTER = nui.Pictures(lv, nui.Game(lv, (nb.REPO / "eob" / "EOBDATA.SAV").read_bytes())).pointer
+    for r in range(16):
+        for c in range(16):
+            v = POINTER.px[r * 16 + c]
+            if v is None or x + c >= 320 or y + r >= 200:
+                continue
+            s = npal.picture_slot(b.lv.cols, b.top, b.bottom, b.view, x + c, y + r, v)
+            i = (y + r) * 160 + (x + c) // 2
+            g[i] = (g[i] & 0x0F) | (s << 4) if (x + c) % 2 == 0 else (g[i] & 0xF0) | s
+
+
+POINTER = None
+
+
 def pokes(lv, k=40):
     """`k` (cell, facing) pairs spread over the level's floor, for lua/n1.lua's N1_POKES"""
     cells = nb.sample_cells(lv, k)
@@ -282,6 +369,9 @@ if __name__ == "__main__":
         sys.exit(0)
     if sys.argv[1:2] == ["text"]:
         print(text_specs())
+        sys.exit(0)
+    if sys.argv[1:2] == ["clicks"]:
+        print(click_specs())
         sys.exit(0)
     if sys.argv[1:2] == ["mons"]:
         print(mon_specs())

@@ -18,7 +18,7 @@
 
         SECTION code
         EXPORT  uion,uioff,uilevel,uiinit,uparty,ucopyp,umsg,utext,fillr
-        IMPORT  tinit,tdraw
+        IMPORT  tinit,tdraw,pshoff,pshon
 
 R_DTOP          EQU     $1200           the level's dither table (4 by 256)
 R_STOP          EQU     $1600           the level's solid table above the split
@@ -144,10 +144,15 @@ uiinit  ldx     #U_PINIT
         blo     @c
         lbra    tinit                   and the message window's state (text.asm)
 
-* umsg: X = a message, DrawText into the message window on both screens (text.asm, in the data page);
-* the level's tables mapped after it, the screens' window left as it was not
+* umsg: X = a message, DrawText into the message window on both screens (text.asm, in the data page),
+* the pointer off the screen on view meanwhile (ptr.asm); the level's tables mapped after it, the
+* screens' window left as it was not
 umsg    lbsr    uion
+        pshs    x
+        lbsr    pshoff
+        puls    x
         lbsr    tdraw
+        lbsr    pshon
         lbra    uioff
 
 * uband: B = a line; X = its dither table, Y = its solid table

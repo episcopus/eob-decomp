@@ -278,3 +278,30 @@ program file. A step's scroll takes 33 ms; a blocked step's message about 80 to 
 the fill routine under every panel spent 40 cycles a byte; it now spends 14.
 
 ![The PC's message window and the CoCo's after the same walk, then the CoCo's after the test strings](docs/img/n4b-messages.png)
+
+## N4c: the pointer and the mouse (2026-11-25)
+
+The PC game draws its own mouse pointer, the arrow from the item icons' sheet, and every click goes through one
+routine that offers it to the screen's hit boxes in order: the 3D view, the six character blocks, the camp
+button, the floor spots, the faces, the hands, the name strips, the six arrows, the throw areas. Each box has a
+callback, and the callback's answer decides whether the click goes on to the next box. That is how one click on
+a face both selects the character and opens the inventory.
+
+The model reads the 38 boxes straight out of the game's data and walks a click through them the way the
+decomp's dispatcher does. The pointer was proven against the PC game first: clicks at seven empty places,
+including against the right and bottom edges where the arrow is cut off, and the model's arrow equals the PC's
+in every shot.
+
+On the CoCo the mouse is the right joystick port, so a joystick or a Color Mouse works: 64 steps an axis, five
+pixels across and about three down. The pointer is drawn on the screen being shown, with what it covers saved,
+and jumps to the other screen at every flip so the view can be drawn underneath it. In MAME the harness moved
+the stick and pressed the buttons 44 times, once in every box and at places with no box; each click reached the
+boxes the PC's rule says, and the arrows walked the party. All 197 screens match the model, pointer included.
+
+Drawing the arrow through the general shape routine took 16 ms a move. The arrow has only four colours, and each
+turns into a single CoCo colour wherever it lands, so the arrow is now cut once into masks and colour pairs and
+drawn in 7.8 ms. One bug was in the test harness, not the game: it wrote the door and monster tests into memory
+at the moment the program had the interface's page mapped there for the stick, so the writes went to the wrong
+page. It now waits for the level's page to be back.
+
+![The CoCo after a click on the forward arrow, and the PC's pointer beside the CoCo's](docs/img/n4c-pointer.png)

@@ -10,6 +10,9 @@ a screenshot. tools/monref.py compares the model with them.
   hostshots.py [OUT_DIR]      (default build/hostshots; needs build/port/eob-port-headless, `make port`)
   hostshots.py walk [OUT_DIR] the fixture save and lua/n1.lua's walk as clicks on the arrow buttons, a shot after
                               each (walk-NN.png, walk.json): the message window's reference (step N4b, nui.py walk)
+  hostshots.py pointer [OUT_DIR]  the fixture save and clicks where no node of the map screen is, a shot after each
+                              (pointer-NN.png, pointer.json): the pointer's reference, at the screen's edges too
+                              (step N4c, nui.py pointer)
 
 The save's layout is whitepaper 5.11.1: the header at 05B2h (the level, the party's cell, its facing), the
 level states from 214Ah, 2,040 bytes each, the monsters at +4B0h, 30 records of 28 bytes (struct Monster).
@@ -87,9 +90,37 @@ def walk(out: Path) -> int:
     return 0
 
 
+# points where no node of list 1b is (tools/nui.py map_nodes): the pointer at the corner, across the view's
+# edge, against the screen's right and bottom edges and both
+POINTS = [(0, 0), (160, 60), (177, 100), (319, 120), (310, 170), (100, 192), (315, 199)]
+
+
+def pointer(out: Path) -> int:
+    """the fixture save, a click at each of POINTS (nothing happens), a shot after each (pointer-NN.png): the
+    pointer's reference for tools/nui.py draw_pointer (step N4c)"""
+    from port import playtest
+    from port.replay import game_dir
+    out.mkdir(parents=True, exist_ok=True)
+    gd = game_dir(out / "pointer-game", REPO / "eob" / "EOBDATA.SAV")
+    script = "save ptr\nwait 40000\nkey ENTER\nwait 6000\n" + "".join(
+        "click %d %d\nwait 600\nshot %02d\n" % (x, y, i) for i, (x, y) in enumerate(POINTS))
+    res = playtest.play("hostshots-pointer", playtest.parse(script), REPO / "build" / "port" / "eob-port-headless",
+                        {"ptr": gd}, {})
+    if res.problems or len(res.shots) != len(POINTS):
+        print("hostshots: pointer: %s" % ("; ".join(res.problems) or "%d shots" % len(res.shots)))
+        return 1
+    for i, s in enumerate(res.shots):
+        (out / ("pointer-%02d.png" % i)).write_bytes(s.read_bytes())
+    (out / "pointer.json").write_text(json.dumps({"points": POINTS}) + "\n")
+    print("hostshots: pointer: %d shots in %s" % (len(res.shots), out))
+    return 0
+
+
 def main(argv) -> int:
     from port import playtest
     from port.replay import game_dir
+    if argv[1:2] == ["pointer"]:
+        return pointer(Path(argv[2]) if len(argv) > 2 else HERE.parent / "build" / "hostshots")
     if argv[1:2] == ["walk"]:
         return walk(Path(argv[2]) if len(argv) > 2 else HERE.parent / "build" / "hostshots")
     out = Path(argv[1]) if len(argv) > 1 else HERE.parent / "build" / "hostshots"
