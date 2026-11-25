@@ -290,18 +290,18 @@ idraw   lda     p_sel
 @s2     lbsr    ibarc
 @fd     ldx     i_p                     DrawMemberFood at (FAh, 19h): the food against 100 (gFoodBarColours)
         ldb     I_FOOD,x
-        clra
-        std     i_val
-        ldd     #100
-        std     i_max
-        clr     i_st
+        clr     i_st                    the state: 1 under 21h, 2 under 14h
         cmpb    #$21
         bhs     @f1
         inc     i_st
         cmpb    #$14
         bhs     @f1
         inc     i_st
-@f1     lda     #$19
+@f1     clra
+        std     i_val
+        ldd     #100
+        std     i_max
+        lda     #$19
         sta     i_by
         lbsr    ibarc
         ldx     b_p                     the status line at y 9Eh in 6 on the other fill

@@ -642,7 +642,8 @@ def choose_bands(lv: Level, play: bytes):
     weight), and the interface's below it; and the view's dither tables"""
     import nslots
     from collections import Counter
-    shared = npal.shared_colours(play, lv.cols)
+    import nui
+    shared = npal.shared_colours(play, lv.cols, nui.picture("INVENT", lv))
     bottom = npal.bottom_palette(play, lv.cols, shared)
     dec = nslots.Decor(lv)
     doors = nslots.Doors(lv)

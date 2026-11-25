@@ -332,3 +332,24 @@ each did what the decomp's rule says. Opening takes about half a second, three q
 closing 0.8 to 1.1 s.
 
 ![The PC's inventory (left) and the CoCo's (right), the same character](docs/img/n4d-inventory.png)
+
+## The interface's colours at the split (2026-11-25)
+
+The first look at the CoCo's inventory showed its background dark grey above line 120 and light grey below: the
+screen changes palette under the 3D view, and above that line the interface could only use five colours shared by
+both palettes. the host's guardrails: the interface may give way to the view, but it must not change colour half way
+down, and its background should be a colour the level's view uses, one that sits well with the item icons and faces.
+
+The measurements made the choice easy. The panel's light grey is already in the view's palette of all twelve levels,
+because the walls need it, so making it a sixth shared colour costs the view nothing (its colour error is the same
+to two decimals everywhere). White would have been a seventh, but levels 3 and 9 do not use it, and forcing it would
+cost them view colours, so it stays the interface's. The panels now keep to the shared colours and are one colour
+across the split. The text and bars the program draws take the level's nearest colour above the split instead, so
+a hungry character's food bar stays red and a poisoned character's name stays red, where before both were grey (the
+poisoned name was nearly unreadable).
+
+The change found a bug the old colours had hidden: the CoCo drew every food bar in the "fed" colour. All three bar
+colours used to turn the same grey above the split, so no comparison could tell them apart. With colours that mean
+something again, the check caught it at once. All 269 MAME screens match the model.
+
+![The inventory on the PC, on the CoCo before, and after: one grey across the split, the hungry bar red](docs/img/n4d-colours.png)

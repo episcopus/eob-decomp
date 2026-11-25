@@ -27,9 +27,9 @@
 *   $E000-$FDFF  this program (physical $3F, where Disk BASIC's copy of the ROM was)
 *   $FE00-$FFFF  the constant page (the vectors' jumps) and the I/O
 * Colours (tools/npal.py): two palettes a frame. The vertical border's interrupt (irq) sets the
-* level's eleven own registers above the split and starts the GIME's timer, counting lines; its
-* interrupt (firq) sets the interface's eleven below the split, during lines 120 to 123, which use only
-* the five registers both palettes share. irq also shows a screen draw asked for, and counts frames.
+* level's ten own registers above the split and starts the GIME's timer, counting lines; its
+* interrupt (firq) sets the interface's ten below the split, during lines 120 to 123, which use only
+* the six registers both palettes share. irq also shows a screen draw asked for, and counts frames.
 * The level is a pack on the card (LEVELS.PAK, tools/nbake.py levels): loadlvl reads one into the
 * physical blocks START.IMG filled for level 1, its native blocks, tables and piece runs. irq reads the
 * palettes from copies in the direct page (palt, palb), so a level loading under the screen on view
@@ -632,10 +632,8 @@ irq     lda     $FF92                   acknowledge
         std     ,u++
         ldd     ,x++
         std     ,u++
-        ldd     ,x++
+        ldd     ,x++                    (the ten after the six shared: tools/npal.py NSHARED)
         std     ,u++
-        lda     ,x
-        sta     ,u
         ldd     #SPLIT_LINES
         stb     $FF95                   LSB first: writing the MSB starts the count with both
         sta     $FF94
@@ -655,9 +653,7 @@ firq    pshs    d,x,u
         std     $FFB4+NSHARED
         stx     $FFB6+NSHARED
         pulu    d
-        std     $FFB8+NSHARED
-        lda     ,u
-        sta     $FFBA+NSHARED           the eleventh, $FFBF
+        std     $FFB8+NSHARED           the tenth, $FFBF (the six shared: tools/npal.py NSHARED)
         clra                            the timer stopped: a count of 0, LSB first
         sta     $FF95
         sta     $FF94

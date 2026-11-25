@@ -69,12 +69,11 @@ def _move(lv, cell, d, key):
 def ui_screen(b, d, game=None) -> bytes:
     """the play screen as the program draws it around the view (step N4a): the model's party blocks
     (tools/nui.py, the fixture save's party, or `game`) and DrawCompass for facing d, through the colour
-    rule (npal.convert_ui: INVENT's panel art and the solid colours by solid_slot, the shapes by
+    rule (npal.convert_ui: INVENT's panel art and the solid colours by solid_slot's two rules, the shapes by
     picture_slot)"""
     import nui
     save = (nb.REPO / "eob" / "EOBDATA.SAV").read_bytes()
     page, kind = nui.party_page(b.lv, save, facing=d, game=game)
-    kind = [1 if k == nui.KIND_PANEL else k for k in kind]
     return npal.convert_ui(page, kind, b.lv.cols, b.top, b.bottom, b.view)
 
 

@@ -5,18 +5,24 @@ The screen has two bands of lines, each with its own 16 palette registers: the G
 rewritten in the middle of the frame, on the lines just under the 3D view (SPLIT), by a timer
 interrupt (src/kern/n1.asm, `firq`), and set back at the vertical border (`irq`).
 
-  slots 0 to 3    SHARED: the same four colours in both bands and on every level. They are what the
-                  right-hand panel's frames and the marble map to above the split, and the only colours
-                  of the guard lines (GUARD), where the registers change: a line drawn while they are
-                  being written shows the same colours whichever value a register has.
-  slots 4 to 15   above the split: the level's own twelve, chosen for that level's view (its walls,
-                  floor and ceiling now; its decorations, doors, monsters and items as later steps add
-                  them to the samples); below the split: the interface's own twelve, one set for the
-                  whole game (the interface's colours are the same in every level's .PAL).
+  slots 0 to 5    SHARED: the same six colours in both bands and on every level. They are what the
+                  right-hand panel's frames and the marble map to above the split (the first five), the
+                  inventory's panel (the sixth, light grey: a colour every level's view chooses anyway,
+                  so sharing it costs the view nothing; the host, 2026-11-25: the interface may give way to
+                  the view, but must not change colour at the split), and the only colours of the guard
+                  lines (GUARD), where the registers change: a line drawn while they are being written
+                  shows the same colours whichever value a register has.
+  slots 6 to 15   above the split: the level's own ten, chosen for that level's view (its walls, floor
+                  and ceiling, its decorations, doors and monsters); below the split: the interface's own
+                  ten, one set for the whole game (the interface's colours are the same in every level's
+                  .PAL).
 
 The view is dithered (2x2 Bayer patterns of two of the band's 16, the palette study's mixes). The
-interface is never dithered: every panel pixel is the nearest colour among the colours its place may
-use: the shared four above the split and in the guard lines, the bottom band's sixteen below.
+interface is never dithered: the play screen's panels and the interface's panel art (INVENT) take the
+nearest of the shared colours above the split and in the guard lines, of the bottom band's sixteen below
+(so a panel is one colour across the split); the text, fills and bars the program draws take, above the
+split, the level's colour nearest the one they have below (solid_slot), so that they keep their meaning
+(a red bar, a poisoned name) where the level has such a colour.
 
   npal.py show N OUT.png        level N's play screen in its two bands, beside the VGA original
   npal.py study N               the error of the view and the interface under this scheme, against one
@@ -36,7 +42,8 @@ from gime import GAMUT, gime_rgb  # noqa: E402
 SPLIT = 120                 # the first line of the bottom band: the line under the 3D view
 GUARD = (120, 124)          # lines 120 to 123: the shared colours only (the registers change in them)
 VIEW = (0, 0, 175, 119)     # the 3D view, x0 y0 x1 y1
-NSHARED = 5
+NSHARED = 6
+NPANEL = 5                  # the shared slots of the play screen's panels and the marble; the sixth is INVENT's
 MARBLE = (184, 185, 186, 187, 188)   # the slate marble behind the panels (PLAYFLD.CPS: the panel under the portraits)
 
 
@@ -48,10 +55,11 @@ def nearest(c, pal):
     return ps.nearest2(c, pal)[0][1] if len(pal) > 1 else pal[0]
 
 
-def shared_colours(play: bytes, cols) -> list[int]:
+def shared_colours(play: bytes, cols, invent: bytes | None = None) -> list[int]:
     """the shared slots: the gamut entries the panels above the bottom band map to (nearest of all 64,
     the marble left out; most used first), then those that best show the marble, dithered, over the
-    whole screen"""
+    whole screen (NPANEL in all); then the colour the inventory's panel (INVENT, x 176 to 319, lines 0
+    to 167) shows most that is not among them"""
     cnt, marble = Counter(), Counter()
     for y in range(200):
         for x in range(320):
@@ -63,10 +71,14 @@ def shared_colours(play: bytes, cols) -> list[int]:
             elif y < GUARD[1]:
                 cnt[nearest(cols[v], list(range(64)))] += 1
     out = [g for g, _ in cnt.most_common()]
-    if len(out) > NSHARED:
+    if len(out) > NPANEL:
         raise SystemExit("npal: the panels above the split need %d colours, more than %d: %s"
-                         % (len(out), NSHARED, out))
-    return out + choose(ps.Hist(marble, True), out, NSHARED - len(out))
+                         % (len(out), NPANEL, out))
+    out += choose(ps.Hist(marble, True), out, NPANEL - len(out))
+    if invent is None:
+        raise SystemExit("npal: the shared colours need INVENT's panel")
+    inv = Counter(nearest(cols[invent[y * 320 + x]], list(range(64))) for y in range(168) for x in range(176, 320))
+    return out + [next(g for g, _ in inv.most_common() if g not in out)]
 
 
 def choose(h, fixed: list[int], k: int) -> list[int]:
@@ -172,21 +184,23 @@ def convert_play(play: bytes, cols, top, bottom, vtab) -> bytes:
     return bytes(out)
 
 
-def solid_slot(cols, top, bottom, y, idx, rule="shared", _cache={}):
-    """a solid interface colour the program draws (text, fills, lines, panels, bars; step N4, docs/PLAN.md
-    4.4) at line y: never dithered, the nearest of the colours its line may use. rule "shared": above the
-    guard's end the five shared slots only, as the play screen's panels (panel_slot); "band": above the
-    split the level's sixteen, on the guard lines the shared five; below, the interface's sixteen"""
+def solid_slot(cols, top, bottom, y, idx, rule="band", _cache={}):
+    """a solid interface colour (step N4, docs/PLAN.md 4.4) at line y: never dithered. Below the guard lines
+    the nearest of the bottom band's sixteen; on the guard lines the nearest of the shared six. Above the
+    split, rule "band" (the text, fills, lines and bars the program draws): the level's colour nearest the
+    one the bottom band gives it, so the same where the level has it (every shared colour) and the nearest
+    the level has otherwise; rule "shared" (the interface's panel art, INVENT's, as the play screen's
+    panels): the nearest of the shared six, so a panel is one colour across the split"""
     if y >= GUARD[1]:
-        allowed = bottom
+        allowed, c = bottom, cols[idx]
     elif rule == "band" and y < SPLIT:
-        allowed = top
+        allowed, c = top, GAMUT[nearest(cols[idx], bottom)]
     else:
-        allowed = top[:NSHARED]
-    key = (tuple(allowed), cols[idx])
+        allowed, c = top[:NSHARED], cols[idx]
+    key = (tuple(allowed), c)
     r = _cache.get(key)
     if r is None:
-        r = _cache[key] = allowed.index(nearest(cols[idx], allowed))
+        r = _cache[key] = allowed.index(nearest(c, allowed))
     return r
 
 
@@ -201,10 +215,11 @@ def picture_slot(cols, top, bottom, vtab, x, y, idx):
     return dither_slot(cols[idx], bottom, x, y)
 
 
-def convert_ui(page: bytes, kind, cols, top, bottom, vtab, rule="shared", lines=range(200)) -> bytes:
+def convert_ui(page: bytes, kind, cols, top, bottom, vtab, lines=range(200)) -> bytes:
     """a screen the program has drawn on, in the GIME's form: each pixel by what drew it (kind: 0 the play
-    screen's picture, convert_play's rule; 1 a solid interface colour, solid_slot; 2 a picture,
-    picture_slot); the view's pixels through the view's tables. Only `lines` are converted (the others 0)"""
+    screen's picture, convert_play's rule; 1 a solid interface colour, solid_slot's "band"; 2 a picture,
+    picture_slot; 3 the interface's panel art, solid_slot's "shared"); the view's pixels through the view's
+    tables. Only `lines` are converted (the others 0)"""
     out = bytearray(32000)
     for y in lines:
         for x in range(0, 320, 2):
@@ -212,7 +227,9 @@ def convert_ui(page: bytes, kind, cols, top, bottom, vtab, rule="shared", lines=
             for xx in (x, x + 1):
                 v, k = page[y * 320 + xx], kind[y * 320 + xx]
                 if k == 1:
-                    px.append(solid_slot(cols, top, bottom, y, v, rule))
+                    px.append(solid_slot(cols, top, bottom, y, v, "band"))
+                elif k == 3:
+                    px.append(solid_slot(cols, top, bottom, y, v, "shared"))
                 elif k == 2:
                     px.append(picture_slot(cols, top, bottom, vtab, xx, y, v))
                 elif in_view(xx, y):

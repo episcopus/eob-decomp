@@ -1258,7 +1258,7 @@ def ui_bake(lv, save: bytes, top, bottom, view, play: bytes, screen: bytes):
     art = picture("INVENT", lv)
     rows = []
     for y in range(PANEL_LINES):
-        sl = [npal.solid_slot(cols, top, bottom, y, v) for v in art[y * W + 176:y * W + W]]
+        sl = [npal.solid_slot(cols, top, bottom, y, v, "shared") for v in art[y * W + 176:y * W + W]]
         rows.append(bytes((sl[2 * k] << 4) | sl[2 * k + 1] for k in range(72)))
     prow = [screen[y * 160 + 88:y * 160 + 160] for y in range(PANEL_LINES)]
     enc = {}
@@ -1285,7 +1285,7 @@ def ui_bake(lv, save: bytes, top, bottom, view, play: bytes, screen: bytes):
         for r in range(50):
             sr, scol = (r, 0x16) if r < 0x18 else (r - 0x18, 0x1E)
             row = inv[(0xA8 + sr) * W + scol * 8:][:64]
-            sl = [npal.solid_slot(cols, top, bottom, y0 + r, v) for v in row]
+            sl = [npal.solid_slot(cols, top, bottom, y0 + r, v, "shared") for v in row]
             bgs += bytes((sl[2 * k] << 4) | sl[2 * k + 1] for k in range(32))
     addr = SHAPE_BASE + len(pages[3])
     pages[3] += bgs

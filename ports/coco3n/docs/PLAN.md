@@ -122,17 +122,31 @@ view has colours of its own and takes none from the view, and the interface pane
 
 | Slots | Above the split (lines 0 to 119) | Below the split (lines 120 to 199) |
 |---|---|---|
-| 0 to 4, shared | the same five in both bands and on every level: the panels' three (black, the frames' blue, the lavender) and the two that best render the marble, dithered (navy, grey) | the same |
-| 5 to 15 | the level's eleven, chosen for its views (dithered; walls, floor and ceiling now, its decorations, doors, monsters and items as N2 and N3 add them to the samples) | the interface's eleven, one set for the whole game (the interface's colours are the same in every level's `.PAL`): the compass's golds, the buttons' and frames' blues, the text's whites |
+| 0 to 5, shared | the same six in both bands and on every level: the panels' three (black, the frames' blue, the lavender), the two that best render the marble, dithered (navy, grey), and since N4d the inventory's light grey (see below) | the same |
+| 6 to 15 | the level's ten, chosen for its views (dithered; walls, floor and ceiling, its decorations, doors and monsters) | the interface's ten, one set for the whole game (the interface's colours are the same in every level's `.PAL`): the compass's golds, the buttons' and frames' blues, the text's whites |
 
-- **Panels are solid.** Every interface pixel is the nearest of the colours its place may use: the five shared above
+The sixth shared colour (the host, 2026-11-25, after N4d: the interface may give way to the view, but must not change
+colour at the split, and its background should be a colour the level's view uses, one that sits well with the item
+icons and faces). The inventory's panel is light grey on the PC and crosses the split; with five shared colours it was
+dark grey above line 120 and light grey below. Light grey (gamut 56) is in the view's palette of all twelve levels
+anyway, so sharing it costs no view anything (the view's error is the same to two decimals on every level); sharing
+white as well would cost level 3 1.7 % and level 9 0.2 %, so it stays the interface's. The panels' art (INVENT) takes
+the shared colours above the split, so it is one colour across it; the text, fills and bars the program draws take,
+above the split, the level's colour nearest the one they have below (`npal.solid_slot`), so a hungry member's red bar
+and a poisoned member's name stay red or brown where the level's view has such a colour, where the shared rule made
+them grey (a poisoned name was nearly invisible). Every colour that crosses the split in a frame or a panel (the
+fill, the highlight, the shadow, the bars' empty part, the frames' sides) is in the level's sixteen on every level,
+so none of them changes at line 120; white text above the split is light grey on levels 3 and 9, whose views have no
+white.
+
+- **Panels are solid.** Every interface pixel is the nearest of the colours its place may use: the shared ones above
   the split, the band's sixteen below. Frames, buttons, the compass, the text box, `CAMP` are never dithered.
 - **The marble is the one exception, and it is a texture, not a panel.** Its slate blue-greys (VGA 24 to 117) have no
   near colour in the GIME's 64: nearest colours turn it into black with grey streaks (`npal.py show`, variant without
   `MARBLE`). It is dithered from the shared slots only, so it is one texture across the split with no seam. A one-line
   change (`MARBLE = ()`) makes it solid if the host prefers.
-- **The split.** The vertical border's IRQ sets the level's eleven and starts the GIME's timer counting lines; the
-  timer's FIRQ writes the interface's eleven (about 90 cycles, under a line) and stops it. The guard lines 120 to 123
+- **The split.** The vertical border's IRQ sets the level's ten (eleven before N4d) and starts the GIME's timer
+  counting lines; the timer's FIRQ writes the interface's ten (one register fewer than before, under a line) and stops it. The guard lines 120 to 123
   use only the shared slots (the baker checks it), so a line drawn while the registers change shows the same colours
   whichever value a register has: the write needs to land within four lines, not within a horizontal blank. Measured in
   MAME: counts of 179 to 182 lines all give screens identical to the baker's, 176 to 178 and 183 do not; the program
@@ -266,10 +280,11 @@ MAME against the model through the colour rule below, the harness setting the st
 | N4f | the menus' frames and buttons (`DrawFramedPanel`), for camp and the others (their contents are N7's) |
 
 Colours. The rule of section 4.1 extended to what the program draws: a solid interface colour (text, fills,
-lines, panels, bars) is the nearest of the colours its line may use (the five shared above line 124, the
-interface's sixteen below), never dithered, so panels stay clean; a picture (a portrait, an item icon) is
+lines, panels, bars) is never dithered, so panels stay clean: the panel art the nearest of the shared colours above
+line 124 and of the interface's sixteen below; since N4d the program's own text, fills and bars above the split the
+level's colour nearest the one they have below (section 4.1, the sixth shared colour); a picture (a portrait, an item icon) is
 dithered at its place on screen through the colours of its line: the level's sixteen above the split, the
-shared five on the guard lines, the interface's sixteen below. The level's palette stays chosen for the view
+shared ones on the guard lines, the interface's sixteen below. The level's palette stays chosen for the view
 alone (D4), so a portrait above the split takes no colour from the view; it is drawn with what the view's
 colours allow. The third row of party blocks (lines 106 to 155) crosses the split, so its portraits change
 palette at line 120 as everything else does.
@@ -310,7 +325,8 @@ split): each the model's from the same table, pixel for pixel.
 The blocks above the split are dithered from the level's colours, which are chosen for the view (D4): on a
 level whose palette has no skin tones the faces lose theirs (on level 8, the drow levels, they turn yellow).
 The panels' solid colours come out the same with the five shared colours or the level's sixteen (they are in
-the shared five), so the shared rule stays and the panels are the same on every level.
+the shared five), so the shared rule stays and the panels are the same on every level. (Since N4d the program's text
+and bars above the split take the level's colours: section 4.1.)
 
 Cost: a block takes 125 ms to draw. A level change draws the four on the hidden screen before it is shown and
 copies them to the other after (156 lines of 72 bytes): the change takes 2.1 s (1.56 before); a view's redraw
