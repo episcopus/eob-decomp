@@ -16,6 +16,8 @@ a screenshot. tools/monref.py compares the model with them.
   hostshots.py inventory [OUT_DIR]  the inventory opened, stepped through the members and closed, on the fixture save
                               and on edited copies with every state it shows (inv-RUN-NN.png, inventory.json;
                               step N4d, nui.py inventory)
+  hostshots.py info [OUT_DIR]  the character information from the inventory's corner, each member's, back and closed,
+                              on the fixture and on edited copies (info-RUN-NN.png, info.json; step N4e, nui.py info)
 
 The save's layout is whitepaper 5.11.1: the header at 05B2h (the level, the party's cell, its facing), the
 level states from 214Ah, 2,040 bytes each, the monsters at +4B0h, 30 records of 28 bytes (struct Monster).
@@ -204,9 +206,63 @@ def inventory(out: Path) -> int:
     return 0
 
 
+# the character information (step N4e): opened from the inventory's corner (list 2b's node 29), stepped through
+# the members (list 3b's arrows), back to the inventory by the corner, closed
+CORNER = (300, 155)
+INFO_CLICKS = [FACE0, CORNER] + [NEXT] * 6 + [PREV, CORNER, CLOSE]
+
+
+def info_save(base: bytes, bars: int) -> bytes:
+    """inventory_save's states and what the character information shows beyond them: member 1 three classes
+    (FIGHTER/CLERIC/MAGE), member 4 three (FIGHTER/MAGE/THIEF) with experience of seven digits and levels of
+    two, the last race and alignment, member 5 an armour class below 0, a strength of 18/99 and stats of 3
+    and 25"""
+    s = bytearray(inventory_save(base, bars))
+    o = CHAR * 1
+    s[o + 0x20] = 12
+    s[o + 0x24:o + 0x27] = bytes([3, 4, 2])
+    o = CHAR * 4
+    s[o + 0x1F], s[o + 0x20], s[o + 0x21] = 11, 9, 8
+    s[o + 0x24:o + 0x27] = bytes([9, 10, 11])
+    struct.pack_into("<3I", s, o + 0x27, 1234567, 98765, 4321)
+    o = CHAR * 5
+    s[o + 0x1D] = (-3) & 0xFF
+    s[o + 0x0D], s[o + 0x0F], s[o + 0x11], s[o + 0x19] = 18, 99, 3, 25
+    s[o + 0x1F], s[o + 0x21] = 7, 6
+    return bytes(s)
+
+
+def info(out: Path) -> int:
+    """the character information on the fixture save and on info_save's states, with and without the bar
+    graphs: a shot after each of INFO_CLICKS (info-NAME-NN.png, info.json)"""
+    from port import playtest
+    from port.replay import game_dir
+    out.mkdir(parents=True, exist_ok=True)
+    base = (REPO / "eob" / "EOBDATA.SAV").read_bytes()
+    runs = {"fixture": base, "states": info_save(base, 0), "bars": info_save(base, 1)}
+    exe = REPO / "build" / "port" / "eob-port-headless"
+    for name, save in runs.items():
+        sp = out / ("info-%s.SAV" % name)
+        sp.write_bytes(save)
+        gd = game_dir(out / ("info-%s-game" % name), sp)
+        script = "save info\nwait 40000\nkey ENTER\nwait 6000\nshot start\n" + "".join(
+            "click %d %d\nwait 1500\nshot %02d\n" % (x, y, i) for i, (x, y) in enumerate(INFO_CLICKS))
+        res = playtest.play("hostshots-info-" + name, playtest.parse(script), exe, {"info": gd}, {})
+        if res.problems or len(res.shots) != len(INFO_CLICKS) + 1:
+            print("hostshots: info %s: %s" % (name, "; ".join(res.problems) or "%d shots" % len(res.shots)))
+            return 1
+        for i, sh in enumerate(res.shots):
+            (out / ("info-%s-%02d.png" % (name, i))).write_bytes(sh.read_bytes())
+        print("hostshots: info %s: %d shots" % (name, len(res.shots)))
+    (out / "info.json").write_text(json.dumps({"runs": list(runs), "clicks": INFO_CLICKS}) + "\n")
+    return 0
+
+
 def main(argv) -> int:
     from port import playtest
     from port.replay import game_dir
+    if argv[1:2] == ["info"]:
+        return info(Path(argv[2]) if len(argv) > 2 else HERE.parent / "build" / "hostshots")
     if argv[1:2] == ["inventory"]:
         return inventory(Path(argv[2]) if len(argv) > 2 else HERE.parent / "build" / "hostshots")
     if argv[1:2] == ["pointer"]:

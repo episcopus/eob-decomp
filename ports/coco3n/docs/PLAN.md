@@ -453,6 +453,30 @@ rules' checks of where it may go, N5), eating (the eat box), the character infor
 matched through the nodes (ESC does not close it yet), the keyboard's cursor frame, `DrawItemIcon`'s remapped
 icons, and the redraws that the rules ask while it is up (a hit, the food timer).
 
+**N4e, done (2026-11-25).** The character information. The inventory's corner (`ToggleCharacterInfo`, 0ACD:018E)
+switches `gPanelMode` between 1 and 2 and the screen's list between 2b and 3b (`gTable3b`, ds:53C6, 32 nodes: the
+members' arrows, the corner, the portrait and the eat box as in 2b, and the spell menu's level tabs and rows over the
+compass, whose callbacks draw the spell menu and cast: N5's). `RedrawMember` case 2 draws, after the portrait, the
+name, the hit points and the food bar, three boxes in the other fill, "CHARACTER INFO" shadowed, the class,
+alignment and race names, the six stats (the strength as `FormatStrengthPercent` writes it: 18/02, 18/00 for 100),
+the armour class, and each class slot's name, experience and level (the numbers placed by `NumberWidthLong`'s 3
+pixels a digit, so they are centred, not right-aligned; a seven-digit experience runs into the slot's name on the PC
+as well). The model (`tools/nui.py` `draw_info`, `info_nodes`) equals the host's 33 shots of `tools/hostshots.py info`:
+the fixture opened, its information, stepped through the members and back, the inventory again, closed; an edited
+save with three-class characters, seven-digit experience, the last race and alignment, a negative armour class,
+18/99 and stats of 3 and 25; the same with the bar graphs (`nui.py info`).
+
+On the CoCo `src/kern/inv.asm` draws it from the inventory's page: the names are the data image's tables, the
+stats the party's information (26 bytes a member in RAM at $1F00, the rules' until N5), the experience by a 32-bit
+decimal routine. The page's code grew to 1,941 bytes, so its data starts at $4900 now (363 bytes free below it); 9 item
+icons stay in that page and 5 moved to the portraits' page, which still has 2.8 KB free. Proofs: every MAME screen (306) is the
+model's, among them 24 states the harness writes (the edited save's six members on both pages, with the hit points
+as text and as bars); 128 clicks, among them the information opened, stepped, each of list 3b's nodes but the spell
+menu's, back to the inventory and closed from it, each as the decomp's rule says. Cost: 1.1 to 1.2 s to draw it. The
+MAME session now runs 360 emulated seconds.
+
+Not done in N4e: the spell menu's nodes (N5), the keys matched through the nodes.
+
 Not done in N1, in order of the plan: decorations, doors' leaves, items, monsters, the compass, the pointer (N4c); the other
 eleven levels; only changed blocks redrawn; the copy by stack moves (about half the cycles).
 
@@ -476,7 +500,7 @@ The project's rule holds here: evidence or it did not happen, and tools write th
 | N2 | the whole view: decorations, doors and their animation, items on the floor, the compass; all twelve levels baked (five wall sets); the level pack read from the card on a level change; stairs | every view of every level equals the model; the model equals the host's shots (decorations, doors, items included). Done so far: N2a, the walls of all twelve levels (4,096 views each against the model), `LEVELS.PAK` and the engine's loader, N and P for the stairs until the scripts (N6); N2b, the wall decorations as overlay blocks (section 4.2), every view of every level against the model, the model against the host's shots; N2c, the doors as sprites in all their states, the same proofs and the door states in MAME on levels 1, 4, 8 and 10. N2d, the compass (DrawCompass's icons baked per facing, drawn when a screen shows another) and SPACE to open or close the door ahead through its five states; the program moved to $E000 (7.5 KB). N2e, the items on the floor (DrawSlotItems: the cell rings in item order, the places, sizes, jitter and the door clip) as sprites, from a new game's ITEM.DAT, the model equal to the host's shots with the save's items. N2 is done but for the stairs (N6) |
 | N3 | monsters in the view: pictures pre-scaled and pre-mirrored, masked blits; their records and movement | views with monsters against the host's. Done (section 4.3) but the movement, which is the rules' (N5) |
 | M2 | the memory plan's view changes (`docs/MEMORY.md`): decorations as sprites, monsters mirrored while drawn, one window | done: every level at most 34 pages, the same proofs |
-| N4 | the interface: portraits, panels, text and fonts, the pointer (save-under on two screens), the mouse and joystick, the inventory and character screens | the playtests' menus and screens on the CoCo against the host's. Done so far: N4a, the party blocks; N4b, the message window; N4c, the pointer and the mouse; N4d, the inventory (section 4.4) |
+| N4 | the interface: portraits, panels, text and fonts, the pointer (save-under on two screens), the mouse and joystick, the inventory and character screens | the playtests' menus and screens on the CoCo against the host's. Done so far: N4a, the party blocks; N4b, the message window; N4c, the pointer and the mouse; N4d, the inventory; N4e, the character information (section 4.4) |
 | N5 | the rules: characters, items, combat, spells, monsters' turns, in native C, with the host build beside the decomp's port | level D passes on the goldens and playtests |
 | N6 | the level scripts (Westwood's bytecode, 26 opcodes), timers, level state | the scripts' effects equal the decomp's on every level |
 | N7 | camp, rest, saves (native; a host tool imports a PC `EOBDATA.SAV`), character generation | a save from the PC loads and plays the same |

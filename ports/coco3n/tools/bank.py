@@ -9,7 +9,7 @@ uion), and the inventory's (src/kern/inv.asm, section uicode) at $4000, where n1
 (PHYS_UIC). boot1 would load every segment of GAME.BIN where the CPU's map puts it at boot, so this takes the
 segments between $2000 and $5FFF out of GAME.BIN and writes them into START.IMG's blocks (tools/nbake.py
 image: a header sector, the count and each block's physical number, then 16 sectors a block). The data
-page's tables end below $3800 and the inventory's data starts at $4600 (tools/nui.py INV_DATA); the bytes
+page's tables end below $3800 and the inventory's data starts at $4900 (tools/nui.py INV_DATA); the bytes
 under the code must be zero before.
 """
 from __future__ import annotations
@@ -19,7 +19,7 @@ from pathlib import Path
 
 PAGE = 8192
 # the banks: (physical block, the CPU address of the block's start, where its code may start, where it must end)
-BANKS = ((0x2A, 0x2000, 0x3800, 0x4000), (0x29, 0x4000, 0x4000, 0x4600))
+BANKS = ((0x2A, 0x2000, 0x3800, 0x4000), (0x29, 0x4000, 0x4000, 0x4900))
 
 
 def segments(b: bytes):

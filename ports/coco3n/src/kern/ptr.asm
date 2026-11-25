@@ -323,7 +323,7 @@ adc     clr     ,-s
 
 * pdisp: B = the press (1 the left button, 2 the right) at the pointer, offered to the screen's nodes in
 * order: list 1b's (U_NODES) on the map screen, list 2b's (I_NODES, in the inventory's page, which bank maps
-* at $4000) while the inventory is up; each node x, x + w, y, y + h, the presses taken, the callback's kind,
+* at $4000) while the inventory is up, list 3b's (I_NODES3) on the character information; each node x, x + w, y, y + h, the presses taken, the callback's kind,
 * its argument (tools/nui.py node_table). A = a move's key bits, 0 none. The inventory's callbacks set
 * i_mode, p_sel and i_req, and n1.asm draws the screen's right part again
 pdisp   stb     p_c
@@ -331,10 +331,14 @@ pdisp   stb     p_c
         clr     p_r
         ldx     #U_NODES
         lda     #NNODES
-        tst     i_mode
+        ldb     i_mode
         beq     @l
         ldx     #I_NODES
         lda     #NNODES2
+        decb
+        beq     @l
+        ldx     #I_NODES3               (list 3b, the character information's, step N4e)
+        lda     #NNODES3
 @l      sta     p_cnt
 @n      lda     6,x
         anda    p_c
@@ -383,6 +387,8 @@ pdisp   stb     p_c
         sta     i_mode
         bra     @rq
 @k5     deca                            5, 6: SelectNextMember, SelectPrevMember: the next character, wrapping
+        cmpa    #3
+        beq     @tg
         cmpa    #2
         beq     @cl
         ldb     p_sel
@@ -402,6 +408,10 @@ pdisp   stb     p_c
         puls    a,b
         beq     @sn
         stb     p_sel
+        bra     @rq
+@tg     lda     #3                      8, ToggleCharacterInfo: the inventory and its information, one for the
+        suba    i_mode                  other
+        sta     i_mode
         bra     @rq
 @cl     clr     i_mode                  7, RestorePortraitPanel: the blocks again, gCursorSlot 0
         clr     i_cur

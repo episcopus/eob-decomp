@@ -353,3 +353,20 @@ colours used to turn the same grey above the split, so no comparison could tell 
 something again, the check caught it at once. All 269 MAME screens match the model.
 
 ![The inventory on the PC, on the CoCo before, and after: one grey across the split, the hungry bar red](docs/img/n4d-colours.png)
+
+## N4e: the character information (2026-11-25)
+
+The corner of the inventory turns it into the character sheet: class, alignment and race, the six stats, armour
+class, and each class's experience and level. The arrows still step through the party, and the corner turns it back.
+
+The model matched the PC game on all 33 shots the first time, including a save edited to show what the fixture party
+does not: characters with three classes, a seven-digit experience, a negative armour class, an exceptional strength of
+18/99, and stats of 3 and 25. The PC has two small oddities, kept as they are: a strength percentile of 100 is written
+18/00, and the experience numbers are placed at three pixels a digit with a six-pixel font, so they are centred rather
+than right-aligned, and seven digits run into the class name.
+
+The CoCo draws it from the inventory's page: the names come straight from the game's own tables, the stats from a
+26-byte record per character, and experience needed a small 32-bit decimal routine, the 6809 having no divide. In
+MAME all 306 screens match the model, among them 24 character sheets set up by the test and 128 clicks.
+
+![The character information on the PC (left) and on the CoCo (right)](docs/img/n4e-info.png)

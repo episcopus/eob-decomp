@@ -59,6 +59,8 @@ Each pixel's `kind` says what drew it last: 0 the play screen picture (PLAYFLD),
                                          where no node is (tools/hostshots.py pointer), the screen's edges included
   nui.py inventory [DIR] [--out DIR]     the inventory (redraw_inventory, step N4d) against the host's shots
                                          (tools/hostshots.py inventory): opened, each member's, closed, every state
+  nui.py info [DIR] [--out DIR]          the character information (draw_info, step N4e), the same way
+                                         (tools/hostshots.py info)
 
 The host port (`make port`, tools/port/playtest.py) is the decomp itself, compiled: a block the model
 draws as the host does is the original's.
@@ -273,6 +275,13 @@ class Member:
         self.m_df, self.m_e0 = raw[0xDF], raw[0xE0]
         self.effect_flags = struct.unpack_from("<I", raw, 0xE3)[0]
         self.food = raw[0x23]
+        # the character information's (step N4e): the six stats, the strength's percentile, armour class,
+        # race, alignment, the class slots' levels and experience
+        self.stats = [s8(raw[o]) for o in (0x0D, 0x11, 0x13, 0x15, 0x17, 0x19)]
+        self.strength_pct = s8(raw[0x0F])
+        self.ac, self.race, self.alignment = s8(raw[0x1D]), s8(raw[0x1F]), s8(raw[0x21])
+        self.levels = [s8(b) for b in raw[0x24:0x27]]
+        self.experience = list(struct.unpack_from("<3i", raw, 0x27))
         self.last_damage = s8(raw[0xE7])
         self.last_action = [s8(b) for b in raw[0xE8:0xF3]]
 
@@ -324,6 +333,16 @@ class Game:
         self.inv_icons = [t[INV_REC * w:INV_REC * w + 27] for w in range(6)]
         self.inv_food = [t[INV_REC * w + 27] for w in range(6)]
         self.inv_counts = [t[INV_REC * w + 28] for w in range(6)]
+        return self
+
+    def info_from_table(self, t: bytes):
+        """the character information the program's table holds (src/kern/inv.inc INFO, info_record)"""
+        for w, m in enumerate(self.members):
+            r = t[INFO_REC * w:INFO_REC * (w + 1)]
+            m.stats = [s8(v) for v in r[0:6]]
+            m.strength_pct, m.ac, m.race, m.class_index, m.alignment = (s8(v) for v in r[6:11])
+            m.levels = [s8(v) for v in r[11:14]]
+            m.experience = list(struct.unpack_from(">3i", r, 14))
         return self
 
     def type_of(self, item: int) -> bytes:
@@ -704,9 +723,63 @@ def status_line(m: Member):
     return None
 
 
+# the character information (RedrawMember case 2, step N4e): the three boxes' corners (gInfoBoxLeft and so on,
+# ds:5D39 to 5D4A) and the names (far pointers into the data image: stats ds:1195, races ds:11AD, classes ds:11DD,
+# the class slots' ds:1219, alignments ds:1240), gClassSlotBaseClass (ds:35D4, four a class)
+INFO_BOXES = list(zip(struct.unpack_from("<3H", _DG, 0x5D39), _DG[0x5D3F:0x5D42],
+                      struct.unpack_from("<3H", _DG, 0x5D42), _DG[0x5D48:0x5D4B]))
+
+
+def _names(table: int, n: int) -> list:
+    return [_DG[o:_DG.index(0, o)] for o, _ in struct.iter_unpack("<HH", _DG[table:table + 4 * n])]
+
+
+STAT_NAMES, RACE_NAMES, CLASS_NAMES = _names(0x1195, 6), _names(0x11AD, 12), _names(0x11DD, 15)
+BASE_CLASS_NAMES, ALIGN_NAMES = _names(0x1219, 6), _names(0x1240, 9)
+CLASS_SLOTS = [s8(b) for b in _DG[0x35D4:0x35D4 + 15 * 4]]
+
+
+def strength_text(score: int, pct: int) -> str:
+    """FormatStrengthPercent (0A72:0468): "%d/%02d" with a percentile (100 written 0), else "%d" alone"""
+    if pct > 0:
+        return "%d/%02d" % (score, 0 if pct == 100 else pct)
+    return "%d" % score
+
+
+def draw_info(pg: Page, g: Game, m: Member):
+    """RedrawMember case 2's body: the three boxes in gAltPanelFill, "CHARACTER INFO", the class, alignment
+    and race, the stats' names and values, the armour class, and each class slot's name, experience (centred
+    on F7h: NumberWidthLong is 3 pixels a digit) and level (on 11Eh)"""
+    f = font6()
+    for x1, y1, x2, y2 in INFO_BOXES:
+        fill(pg, x1, y1, x2, y2, ALT_FILL)
+    draw_shadow_text(pg, "CHARACTER INFO", 0xB7, 0x2A, 0xF, ALT_FILL)
+    text(pg, f, CLASS_NAMES[m.class_index], 0xB7, 0x37, 0xC, ALT_FILL)
+    text(pg, f, ALIGN_NAMES[m.alignment], 0xB7, 0x3E, 0xC, ALT_FILL)
+    text(pg, f, RACE_NAMES[m.race], 0xB7, 0x45, 0xC, ALT_FILL)
+    for n in range(6):
+        text(pg, f, STAT_NAMES[n], 0xB7, n * 7 + 0x52, 0xC, ALT_FILL)
+    text(pg, f, "ARMOR CLASS", 0xB7, 0x7C, 0xC, ALT_FILL)
+    text(pg, f, "EXP", 0xEF, 0x8A, 0xC, ALT_FILL)
+    text(pg, f, "LVL", 0x116, 0x8A, 0xC, ALT_FILL)
+    text(pg, f, strength_text(m.stats[0], m.strength_pct), 0x113, 0x52, 0xF, ALT_FILL)
+    for n in range(1, 6):
+        text(pg, f, "%d" % m.stats[n], 0x113, 0x52 + 7 * n, 0xF, ALT_FILL)
+    text(pg, f, "%d" % m.ac, 0x113, 0x7C, 0xF, ALT_FILL)
+    for n in range(3):
+        slot = CLASS_SLOTS[m.class_index * 4 + n]
+        if slot == -1:
+            continue
+        y = n * 7 + 0x91
+        text(pg, f, BASE_CLASS_NAMES[slot], 0xB7, y, 0xC, ALT_FILL)
+        e, lv = "%d" % m.experience[n], "%d" % m.levels[n]
+        text(pg, f, e, 0xF7 - 3 * len(e), y, 0xF, ALT_FILL)
+        text(pg, f, lv, 0x11E - 3 * len(lv), y, 0xF, ALT_FILL)
+
+
 def redraw_inventory(screen: Page, page2: Page, g: Game, pics: Pictures):
-    """RedrawMember (1547:0991) case 1 for gInventoryMember: INVENT's panel (page 2, columns 22 to 39, lines 0
-    to 167) drawn on and copied to the screen"""
+    """RedrawMember (1547:0991) cases 1 and 2 for gInventoryMember: INVENT's panel (page 2, columns 22 to 39,
+    lines 0 to 167) drawn on and copied to the screen: the inventory, or the character information"""
     who = g.inventory_member
     if not member_is(g, who, 1):
         return
@@ -716,6 +789,10 @@ def redraw_inventory(screen: Page, page2: Page, g: Game, pics: Pictures):
     draw_shadow_text(page2, m.name, 0xDB, 6, attr, PANEL_FILL)
     draw_member_hp(page2, g, who)
     draw_member_food(page2, g, who)
+    if g.panel_mode == 2:
+        draw_info(page2, g, m)
+        copy_region(page2, 0x16, 0, screen, 0x16, 0, 0x12, 0xA8)
+        return
     st = status_line(m)
     if st:
         draw_shadow_text(page2, st[0], st[1], 0x9E, 6, ALT_FILL)
@@ -788,7 +865,7 @@ def party_page(lv, save_bytes: bytes, facing: int | None = None, game: Game | No
     for who in g.tails:
         frame_tails(screen, who)
     g.panel_mode = mode
-    if mode == 1:
+    if mode in (1, 2):
         redraw_inventory(screen, Page(picture("INVENT", lv), KIND_PANEL), g, pics)
     draw_compass(screen, pics, g.facing if facing is None else facing)
     return bytes(screen.pix), screen.kind
@@ -952,7 +1029,9 @@ CALLBACKS = {(0x122E, 0x0933): "view", (0x0ACD, 0x078C): "select", (0x2102, 0x00
              (0x0ACD, 0x05FF): "RIGHT", (0x0ACD, 0x056C): "F1", (0x0ACD, 0x0593): "F2",
              # and list 2b's (step N4d)
              (0x0ACD, 0x01C0): "slot", (0x0ACD, 0x08D1): "eat", (0x0ACD, 0x018E): "info",
-             (0x0ACD, 0x01E3): "close", (0x0ACD, 0x00EB): "next", (0x0ACD, 0x008C): "prev"}
+             (0x0ACD, 0x01E3): "close", (0x0ACD, 0x00EB): "next", (0x0ACD, 0x008C): "prev",
+             # and list 3b's (step N4e): the spell menu's, whose callbacks cast (N5)
+             (0x0EF3, 0x25BD): "spell", (0x0EF3, 0x2929): "spell", (0x0EF3, 0x2541): "spell"}
 MOVE_BITS = {"UP": 0x01, "DOWN": 0x02, "LEFT": 0x04, "RIGHT": 0x08, "F1": 0x10, "F2": 0x20}   # src/kern/n1.asm's keys
 NODE_INACTIVE, NODE_LEFT_PRESS, NODE_RIGHT_PRESS = 0x0008, 0x0100, 0x1000   # src/EOB.H (NODE_FLAG_OFF_5E1C, 5E1E)
 
@@ -995,9 +1074,17 @@ def inventory_nodes():
     return map_nodes(0x51D2, 47)
 
 
+def info_nodes():
+    """list 3b, the character information's 32 nodes in gTable3b's order (BuildList3 with gFlag clear,
+    ds:53C6): the view, the spell menu's twelve (its level tabs and rows, over the compass: they draw the
+    spell menu and cast, the rules' step N5), the eat box, the corner, the portrait, the members' arrows, the
+    node off the screen, the camp, the floor, the six arrows, the throw"""
+    return map_nodes(0x53C6, 32)
+
+
 def screen_nodes(g: Game):
-    """the list the screen has: 1b on the map screen, 2b while the inventory is up"""
-    return inventory_nodes() if g.panel_mode == 1 else map_nodes()
+    """the list the screen has: 1b on the map screen, 2b while the inventory is up, 3b the character information"""
+    return {1: inventory_nodes, 2: info_nodes}.get(g.panel_mode, map_nodes)()
 
 
 def wall_ahead_handler(lv, cell: int, d: int) -> int:
@@ -1019,8 +1106,8 @@ def dispatch_click(nodes, g: Game, x: int, y: int, button: int, handler: int = 0
     a hold, a release or a hover. List 2b's (step N4d): OpenInventory, from list 1b's faces, opens the
     inventory (gPanelMode 1) of a slot that holds a character; the members' arrows step gInventoryMember to
     the next or the previous character, wrapping; the portrait closes it (RestorePortraitPanel); the places
-    (ClickInventorySlot), the eat box and the character information's corner return their key and are
-    later steps' (N5, N4e)"""
+    (ClickInventorySlot) and the eat box return their key and are N5's; the corner toggles the character
+    information (gPanelMode 2, list 3b), whose spell menu nodes are refused here (they cast, N5)"""
     bit = NODE_LEFT_PRESS if button == 1 else NODE_RIGHT_PRESS
     calls, move = [], None
     for i, n in enumerate(nodes):
@@ -1050,6 +1137,11 @@ def dispatch_click(nodes, g: Game, x: int, y: int, button: int, handler: int = 0
                     break
             if not member_is(g, g.inventory_member, 1):
                 g.inventory_member, r = old, 1
+        elif cb == "info":
+            r = n.key                       # ToggleCharacterInfo (0ACD:018E): the inventory and the information
+            g.panel_mode = 2 if g.panel_mode == 1 else 1
+        elif cb == "spell":
+            raise NotImplementedError("nui: a click on the spell menu's node %d (it casts: step N5)" % i)
         elif cb == "close":
             r = n.key                       # RestorePortraitPanel (0ACD:01E3)
             g.panel_mode, g.cursor_slot = 0, 0
@@ -1074,12 +1166,13 @@ def node_table(nodes) -> bytes:
     y, y + h), the presses it takes (bit 0 left, bit 1 right), its callback's kind (0 the view, 1 a
     member's select, 2 a move or a turn, 3 the others: done in later steps, they end the walk) and its
     argument (the slot, or the move's key bits); and from step N4d 4 the inventory opened (OpenInventory, the
-    slot), 5 and 6 the next and the previous member's, 7 closed (RestorePortraitPanel)"""
+    slot), 5 and 6 the next and the previous member's, 7 closed (RestorePortraitPanel); from step N4e 8 the
+    character information toggled (ToggleCharacterInfo)"""
     out = b""
     for n in nodes:
         mask = 0 if n.flags & NODE_INACTIVE else (1 if n.flags & NODE_LEFT_PRESS else 0) | (2 if n.flags & NODE_RIGHT_PRESS else 0)
         kind, arg = {"view": (0, 0), "select": (1, n.slot), "inventory": (4, n.slot), "next": (5, 0), "prev": (6, 0),
-                     "close": (7, 0)}.get(n.callback, (3, 0))
+                     "close": (7, 0), "info": (8, 0)}.get(n.callback, (3, 0))
         if n.callback in MOVE_BITS:
             kind, arg = 2, MOVE_BITS[n.callback]
         out += struct.pack(">HHBBBBB", n.x, n.x + n.w, n.y, n.y + n.h, mask, kind, arg)
@@ -1101,7 +1194,7 @@ CODE_AT = 0x3800             # the data page's last 2 KB: the interface's banked
 MEMBER = 32                  # a member's record in the program's party table (src/kern/ui.asm P_ fields)
 NO_ITEM = 0xFF
 PHYS_UIC = 0x29              # the inventory's page (step N4d): its code at $4000 (src/kern/inv.asm), its data from INV_DATA
-INV_DATA = 0x4600            # (the window's eighth block, which no level used: tools/nbake.py WIN_MAX is 7)
+INV_DATA = 0x4900            # (the window's eighth block, which no level used: tools/nbake.py WIN_MAX is 7)
 INV_REC = 32                 # a member's inventory in the program's table (src/kern/inv.asm I_ fields)
 PANEL_LINES = 168            # the inventory's area: x 176 to 319, lines 0 to 167 (RedrawMember case 1's CopyRegion)
 
@@ -1164,6 +1257,29 @@ def decode_panel(b: bytes) -> list:
                 i += n
         rows.append(bytes(row))
     return rows
+
+
+INFO_REC = 26               # a member's character information in the program's table (src/kern/inv.inc INFO)
+
+
+def info_record(g: Game, who: int) -> bytes:
+    """what the character information shows of a member, in the program's table (src/kern/inv.inc INFO): the
+    six stats, the strength's percentile, the armour class, the race, the class, the alignment, the class
+    slots' three levels, their experience (big-endian longs) (the rules' state until N5 keeps it)"""
+    m = g.members[who]
+    if not m.status & 1:
+        return bytes(INFO_REC)
+    r = bytes(v & 0xFF for v in m.stats + [m.strength_pct, m.ac, m.race, m.class_index, m.alignment] + m.levels)
+    return r + struct.pack(">3i", *m.experience)
+
+
+def name_table(names: list, base: int) -> bytes:
+    """a table of names for src/kern/inv.asm: their addresses (big-endian, from `base`), then the 0-ended names"""
+    out, at = b"", base + 2 * len(names)
+    for nm in names:
+        out += struct.pack(">H", at)
+        at += len(nm) + 1
+    return out + b"".join(nm + b"\0" for nm in names)
 
 
 def inventory_record(g: Game, who: int) -> bytes:
@@ -1271,10 +1387,18 @@ def ui_bake(lv, save: bytes, top, bottom, view, play: bytes, screen: bytes):
     sym["NNODES2"] = 47
     raw(5, "I_SLOTS", b"".join(bytes([INV_X[r] - 176, INV_Y[r], INV_KIND[r]]) for r in range(27)))
     raw(5, "I_INIT", b"".join(inventory_record(g, w) for w in range(6)))
+    # the character information's (step N4e): list 3b, the party's first information, the class slots, the names
+    raw(5, "I_NODES3", node_table(info_nodes()))
+    sym["NNODES3"] = 32
+    raw(5, "I_INFO", b"".join(info_record(g, w) for w in range(6)))
+    raw(5, "I_CSLOT", bytes(v & 0xFF for v in CLASS_SLOTS))
+    for name, names in (("I_NSTAT", STAT_NAMES), ("I_NRACE", RACE_NAMES), ("I_NCLASS", CLASS_NAMES),
+                        ("I_NBASE", BASE_CLASS_NAMES), ("I_NALIGN", ALIGN_NAMES)):
+        raw(5, name, name_table(names, SHAPE_BASE + len(pages[5])))
     sym["I_SIZE"] = len(pages[5]) - (INV_DATA - SHAPE_BASE)
     raw(2, "I_PF", enc["I_PF"], UI_BASE)
     sym["PHYS_UIC"], sym["I_PFPG"] = PHYS_UIC, phys[2]
-    put("U_ICONS", b"".join(place(sh, 0, 1, 2, 5) if sh else b"\0\0\0" for sh in pics.items))
+    put("U_ICONS", b"".join(place(sh, 0, 1, 2, 5, 4) if sh else b"\0\0\0" for sh in pics.items))
     small = [pics.dead, pics.unconscious, pics.hand_shade, pics.thrown3, pics.thrown4]
     put("U_SMALL", b"".join(place(sh, 3) for sh in small))
     # the blocks' background: INVENT's two pieces (RedrawMember's CopyRegion from page 2) as the GIME shows
@@ -1476,11 +1600,11 @@ def cmd_inventory(a) -> int:
     from PIL import Image
     lv = nb.Level(1)
     d = Path(a.dir)
-    meta = json.loads((d / "inventory.json").read_text())
+    meta = json.loads((d / ("%s.json" % a.what)).read_text())
     in_view = lambda j: VIEW[0] <= j % W <= VIEW[2] and VIEW[1] <= j // W <= VIEW[3]   # noqa: E731
     bad = n = 0
     for run in meta["runs"]:
-        save = (d / ("inv-%s.SAV" % run)).read_bytes()
+        save = (d / ("%s-%s.SAV" % (a.prefix, run))).read_bytes()
         g = Game(lv, save)
         decay_food(g)                       # the host's timer of effect 14 runs once before the first click's shot
         pics = Pictures(lv, g)
@@ -1489,14 +1613,15 @@ def cmd_inventory(a) -> int:
             page, _ = party_page(lv, save, game=g)
             pg = Page(page, KIND_PICTURE)
             draw_pointer(pg, pics, x, y)
-            im = Image.open(d / ("inv-%s-%02d.png" % (run, i + 1))).convert("RGB")
+            im = Image.open(d / ("%s-%s-%02d.png" % (a.prefix, run, i + 1))).convert("RGB")
             px = im.load()
             diff = [j for j in range(W * H) if not in_view(j) and px[j % W, j // W] != lv.cols[pg.pix[j]]]
             n += 1
             bad += bool(diff)
-            st = "inventory of %d" % g.inventory_member if g.panel_mode else "the blocks"
-            print("nui inventory: %-7s %02d click (%3d, %3d), nodes %-14s %-15s %s" % (
-                run, i + 1, x, y, ",".join(map(str, calls)), st, "the same" if not diff else "%d pixels differ" % len(diff)))
+            st = ("the blocks", "inventory of %d", "info of %d")[g.panel_mode]
+            st = st % g.inventory_member if g.panel_mode else st
+            print("nui %s: %-7s %02d click (%3d, %3d), nodes %-14s %-15s %s" % (
+                a.what, run, i + 1, x, y, ",".join(map(str, calls)), st, "the same" if not diff else "%d pixels differ" % len(diff)))
             if diff and a.out:
                 out = Image.new("RGB", (W * 3, H))
                 o = out.load()
@@ -1508,8 +1633,8 @@ def cmd_inventory(a) -> int:
                 for j in range(W * H):
                     o[2 * W + j % W, j // W] = (255, 255, 255) if j in o2 else (0, 0, 0)
                 Path(a.out).mkdir(parents=True, exist_ok=True)
-                out.resize((W * 6, H * 2), Image.NEAREST).save(Path(a.out) / ("nui-inv-%s-%02d.png" % (run, i + 1)))
-    print("nui inventory: %d shots, %d differ" % (n, bad))
+                out.resize((W * 6, H * 2), Image.NEAREST).save(Path(a.out) / ("nui-%s-%s-%02d.png" % (a.prefix, run, i + 1)))
+    print("nui %s: %d shots, %d differ" % (a.what, n, bad))
     return 1 if bad else 0
 
 
@@ -1523,11 +1648,13 @@ def main(argv) -> int:
     c.add_argument("dir", nargs="?", default=str(HERE.parent / "build" / "hostshots"))
     c = sub.add_parser("pointer")
     c.add_argument("dir", nargs="?", default=str(HERE.parent / "build" / "hostshots"))
-    c = sub.add_parser("inventory")
-    c.add_argument("dir", nargs="?", default=str(HERE.parent / "build" / "hostshots"))
-    c.add_argument("--out")
+    for name, prefix in (("inventory", "inv"), ("info", "info")):
+        c = sub.add_parser(name)
+        c.add_argument("dir", nargs="?", default=str(HERE.parent / "build" / "hostshots"))
+        c.add_argument("--out")
+        c.set_defaults(what=name, prefix=prefix)
     a = p.parse_args(argv[1:])
-    return {"walk": cmd_walk, "pointer": cmd_pointer, "inventory": cmd_inventory}.get(a.cmd, cmd_check)(a)
+    return {"walk": cmd_walk, "pointer": cmd_pointer, "inventory": cmd_inventory, "info": cmd_inventory}.get(a.cmd, cmd_check)(a)
 
 
 if __name__ == "__main__":

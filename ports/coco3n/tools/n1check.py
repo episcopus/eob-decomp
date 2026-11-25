@@ -109,11 +109,18 @@ def main(argv) -> int:
             b.lv.maze[:] = mazes[n]           # a level's pack read again: its maze and monsters as the file has them
             b.decor.mons.recs = list(monsters[n])
         game = None
-        ptr = jreq = click = inv = sel = None
+        ptr = jreq = click = inv = info = sel = None
         closed = False
+        mode = 1
         for e in row[4:]:
             if e.startswith("I="):            # an INV shot: the harness set the inventories and opened member S's
                 inv = bytes.fromhex(e[2:])
+                continue
+            if e.startswith("F="):            # and the character information, and showed page Q
+                info = bytes.fromhex(e[2:])
+                continue
+            if e.startswith("Q="):
+                mode = int(e[2:])
                 continue
             if e.startswith("S="):
                 sel = int(e[2:])
@@ -181,7 +188,8 @@ def main(argv) -> int:
         prev = (n, cell, d)
         if inv is not None:
             game.inv_from_table(inv)
-            game.panel_mode, game.inventory_member = 1, sel
+            game.info_from_table(info)
+            game.panel_mode, game.inventory_member = mode, sel
         if closed:
             tails = nui.tailed(game)
         if game is None and (clicker.panel_mode or tails):
@@ -372,6 +380,18 @@ def click_specs():
         if i not in (30, 31, 32):
             click(n)
     click(inv[30])
+    info = nui.info_nodes()                             # the character information (step N4e)
+    click(nui.map_nodes()[12])
+    click(inv[29])                                      # the corner: the first member's information
+    for _ in range(4):
+        click(info[16])
+    click(info[17])
+    for i, n in enumerate(info):
+        if n.callback not in ("spell", "info", "close", "next", "prev"):
+            click(n)
+    click(info[14])                                     # back to the inventory, and to the information again
+    click(inv[29])
+    click(info[15])                                     # closed from the information
     out.append(reach(256, 10, 289, 43) + (2,))          # the second face, the right button: its inventory
     out.append(reach(181, 3, 213, 35) + (1,))           # closed
     out.append(reach(24, 128, 45, 144) + (2,))          # the forward arrow, the right button
@@ -380,21 +400,23 @@ def click_specs():
 
 
 def inv_specs():
-    """the inventories of lua/n1.lua's N1_INV (step N4d): tools/hostshots.py inventory_save's states (every
-    status line, the food bar's colours, all 27 places, quivers of 12 and 2), each member's, with the hit points
-    as text and as bars: sel:party table:inventories, in hex"""
+    """the inventories and character information of lua/n1.lua's N1_INV (steps N4d, N4e): tools/hostshots.py
+    info_save's states (every status line, the food bar's colours, all 27 places, quivers of 12 and 2, three
+    classes, long experience, a negative armour class, 18/99), each member's on both pages, with the hit points
+    as text and as bars: sel:mode:party table:inventories:information, in hex"""
     import hostshots
     import nui
     lv = nb.Level(1)
     base = (nb.REPO / "eob" / "EOBDATA.SAV").read_bytes()
     out = []
     for bars in (0, 1):
-        g = nui.Game(lv, hostshots.inventory_save(base, bars))
+        g = nui.Game(lv, hostshots.info_save(base, bars))
         t = party_table(g)
         t[4 * nui.MEMBER + 26] = t[5 * nui.MEMBER + 26] = 3    # members 4 and 5 are member 3's copies: its portrait
         t = t.hex()
         iv = b"".join(nui.inventory_record(g, w) for w in range(6)).hex()
-        out += ["%d:%s:%s" % (w, t, iv) for w in range(6) if g.members[w].status & 1]
+        fo = b"".join(nui.info_record(g, w) for w in range(6)).hex()
+        out += ["%d:%d:%s:%s:%s" % (w, mode, t, iv, fo) for mode in (1, 2) for w in range(6) if g.members[w].status & 1]
     return " ".join(out)
 
 

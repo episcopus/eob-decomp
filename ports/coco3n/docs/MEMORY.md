@@ -134,11 +134,11 @@ and to use the extra memory as a cache when the machine has it (detected at boot
 - The program has 709 bytes left at $E000 (it ends at $FB3A since N4d). The compass's data moved to the
   interface's pages in N4a, and since N4b the interface's code can be banked: `src/kern/text.asm` and
   `src/kern/ptr.asm` run from the last 2 KB of the interface's data page ($3800 to $3FFF while the interface draws;
-  1,682 bytes used since N4d, 366 left); since N4d `src/kern/inv.asm` runs from a page of its own, physical $29
+  1,704 bytes used since N4e, 344 left); since N4d `src/kern/inv.asm` runs from a page of its own, physical $29
   (the window's eighth, which no level used; the window may now take 7), mapped at $4000 beside it: its code below
-  $4600 (1,227 bytes, 309 left), then its data and 14 of the item icons. Both are put there by `tools/bank.py`.
-  The interface now takes seven pages ($29 to $2F) and the levels' pool 45. N4e (the character information) fits
-  in what is left of the inventory's page or the first bank; N4f (the menus) will want another.
+  $4900 (1,941 bytes since N4e, 363 left), then its data and 9 of the item icons (5 more in the portraits' page). Both are put there by `tools/bank.py`.
+  The interface now takes seven pages ($29 to $2F) and the levels' pool 45. The portraits' page has 2.8 KB free; N4f (the menus)
+  will want another code page.
 
 ## 8. M2 done: what A, B and C gave (2026-11-24)
 

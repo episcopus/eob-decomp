@@ -76,14 +76,26 @@ i_p             EQU     $19EA           word: the member's inventory
 i_st            EQU     $19EC           a bar's state
 i_sz            EQU     $19ED           a place's box (gInvSlotBoxSize)
 i_r2            EQU     $19EE           irow's place
+i_q             EQU     $19EF           word: the member's character information
+i_n2            EQU     $19F1           a count
+i_v             EQU     $19F2           ltoa: the value (4)
+i_t             EQU     $19F6           and the difference (4)
+i_dg            EQU     $19FA           a digit
+i_nz            EQU     $19FB           a digit written
 
-* iinit: the party's first inventories from I_INIT, the blocks on screen
+* iinit: the party's first inventories and character information from I_INIT and I_INFO, the blocks on screen
 iinit   ldx     #I_INIT
         ldu     #INV
 @c      ldd     ,x++
         std     ,u++
         cmpu    #INV+6*32
         blo     @c
+        ldx     #I_INFO
+        ldu     #INFO
+@i      ldd     ,x++
+        std     ,u++
+        cmpu    #INFO+6*26
+        blo     @i
         clr     i_mode
         clr     i_req
         clr     i_cur
@@ -200,7 +212,8 @@ idec    ldu     #SCR+88
         stb     i_left
         rts
 
-* idraw: RedrawMember case 1 for gInventoryMember (p_sel) on the screen u_scr (interface mode, this page at $4000)
+* idraw: RedrawMember cases 1 and 2 for gInventoryMember (p_sel) on the screen u_scr (interface mode, this page
+* at $4000): the inventory, or with i_mode 2 the character information
 idraw   lda     p_sel
         ldb     #32
         mul
@@ -304,6 +317,9 @@ idraw   lda     p_sel
         lda     #$19
         sta     i_by
         lbsr    ibarc
+        lda     i_mode
+        cmpa    #2
+        lbeq    iinfo
         ldx     b_p                     the status line at y 9Eh in 6 on the other fill
         lda     P_HP,x
         cmpa    #-10
@@ -345,17 +361,17 @@ idraw   lda     p_sel
 @it     clr     i_row                   DrawItemRow for each place, then the quiver's frame and the cursor's
 @ir     lda     i_row
         clrb
-        bsr     irow
+        lbsr    irow
         inc     i_row
         lda     i_row
         cmpa    #27
         blo     @ir
         lda     #16
         ldb     #1
-        bsr     irow
+        lbsr    irow
         lda     i_cur
         ldb     #1
-        bra     irow
+        lbra    irow
 @x      rts
 @pt     ldd     #$B5
         std     u_x
@@ -372,6 +388,273 @@ spois   FCC     "POISONED"
         FCB     0
 spar    FCC     "PARALYZED"
         FCB     0
+
+* iinfo: RedrawMember case 2's body (tools/nui.py draw_info): the three boxes in the other fill, "CHARACTER
+* INFO", the class, alignment and race, the stats' names and values (the strength as FormatStrengthPercent
+* writes it), the armour class, and each class slot's name, experience (at F7h less 3 a digit) and level (11Eh)
+iinfo   lda     p_sel
+        ldb     #26
+        mul
+        addd    #INFO
+        std     i_q
+        lda     #ALT_FILL
+        sta     u_col
+        ldx     #ibox
+        lda     #3
+        sta     i_n2
+@bx     ldy     3,x
+        lda     2,x
+        ldb     5,x
+        pshs    x
+        ldx     ,x
+        lbsr    fillr
+        puls    x
+        leax    6,x
+        dec     i_n2
+        bne     @bx
+        ldd     #$B7
+        std     i_x
+        lda     #$2A
+        sta     i_y
+        lda     #$0F
+        sta     i_c
+        lda     #ALT_FILL
+        sta     i_bg
+        ldx     #schar
+        lbsr    ishadow
+        lda     #$0C                    the names in 0Ch on the fill
+        sta     u_col
+        lda     #ALT_FILL
+        sta     u_bg
+        ldx     i_q
+        lda     I_CLASS,x
+        ldx     #I_NCLASS
+        ldb     #$37
+        lbsr    @nm
+        ldx     i_q
+        lda     I_ALIGN,x
+        ldx     #I_NALIGN
+        ldb     #$3E
+        lbsr    @nm
+        ldx     i_q
+        lda     I_RACE,x
+        ldx     #I_NRACE
+        ldb     #$45
+        lbsr    @nm
+        clr     i_n2
+@st     lda     i_n2                    the stats' names
+        ldb     #7
+        mul
+        addb    #$52
+        lda     i_n2
+        ldx     #I_NSTAT
+        lbsr    @nm
+        inc     i_n2
+        lda     i_n2
+        cmpa    #6
+        blo     @st
+        ldx     #sac
+        ldy     #$B7
+        lda     #$7C
+        lbsr    itxt
+        ldx     #sexp
+        ldy     #$EF
+        lda     #$8A
+        lbsr    itxt
+        ldx     #slvl
+        ldy     #$116
+        lda     #$8A
+        lbsr    itxt
+        lda     #$0F                    the values in 0Fh
+        sta     u_col
+        ldx     i_q                     the strength: "%d", or "%d/%02d" with a percentile (100 written 00)
+        ldb     I_STATS,x
+        lbsr    itoa
+        ldu     #u_buf
+        leau    b,u
+        ldx     i_q
+        lda     I_PCT,x
+        ble     @sn
+        cmpa    #100
+        bne     @p
+        clra
+@p      ldb     #'/
+        stb     ,u+
+        ldb     #'0-1
+@tn     incb
+        suba    #10
+        bcc     @tn
+        stb     ,u+
+        adda    #'0+10
+        sta     ,u+
+        clr     ,u
+@sn     ldx     #u_buf
+        ldy     #$113
+        lda     #$52
+        lbsr    itxt
+        lda     #1                      the five others and the armour class
+        sta     i_n2
+@sv     ldx     i_q
+        ldb     i_n2
+        ldb     b,x
+        lbsr    itoa
+        lda     i_n2
+        ldb     #7
+        mul
+        addb    #$52
+        tfr     b,a
+        ldx     #u_buf
+        ldy     #$113
+        lbsr    itxt
+        inc     i_n2
+        lda     i_n2
+        cmpa    #6
+        blo     @sv
+        ldx     i_q
+        ldb     I_AC,x
+        lbsr    itoa
+        ldx     #u_buf
+        ldy     #$113
+        lda     #$7C
+        lbsr    itxt
+        clr     i_n2                    the class slots
+@cs     ldx     i_q
+        lda     I_CLASS,x
+        lsla
+        lsla
+        adda    i_n2
+        ldx     #I_CSLOT
+        lda     a,x
+        lbmi    @ns
+        pshs    a
+        lda     #$0C
+        sta     u_col
+        lda     i_n2
+        ldb     #7
+        mul
+        addb    #$91
+        stb     i_y
+        puls    a
+        ldx     #I_NBASE
+        lsla
+        ldx     a,x
+        ldy     #$B7
+        lda     i_y
+        lbsr    itxt
+        lda     #$0F
+        sta     u_col
+        ldx     i_q
+        lda     i_n2
+        lsla
+        lsla
+        adda    #I_EXP
+        leax    a,x
+        lbsr    ltoa
+        lda     #3
+        mul
+        pshs    d
+        ldd     #$F7
+        subd    ,s++
+        tfr     d,y
+        ldx     #u_buf
+        lda     i_y
+        lbsr    itxt
+        ldx     i_q
+        lda     i_n2
+        adda    #I_LEVELS
+        ldb     a,x
+        lbsr    itoa
+        lda     #3
+        mul
+        pshs    d
+        ldd     #$11E
+        subd    ,s++
+        tfr     d,y
+        ldx     #u_buf
+        lda     i_y
+        lbsr    itxt
+@ns     inc     i_n2
+        lda     i_n2
+        cmpa    #3
+        lblo    @cs
+        rts
+@nm     lsla                            A = a name's index in the table X, B its line: at x B7h
+        ldx     a,x
+        tfr     b,a
+        ldy     #$B7
+        lbra    itxt
+ibox    FDB     179                     gInfoBoxLeft, Top, Right, Bottom (ds:5D39 to 5D4A)
+        FCB     36
+        FDB     271
+        FCB     165
+        FDB     272
+        FCB     51
+        FDB     300
+        FCB     165
+        FDB     301
+        FCB     51
+        FDB     318
+        FCB     147
+schar   FCC     "CHARACTER INFO"
+        FCB     0
+sac     FCC     "ARMOR CLASS"
+        FCB     0
+sexp    FCC     "EXP"
+        FCB     0
+slvl    FCC     "LVL"
+        FCB     0
+
+* itxt: the string at X at (Y, A) in u_col on u_bg
+itxt    sty     u_x
+        sta     u_y
+        lbra    utext
+
+* ltoa: the long at X (big-endian, not negative) in decimal at u_buf, 0-ended; B its length
+ltoa    ldd     ,x
+        std     i_v
+        ldd     2,x
+        std     i_v+2
+        ldu     #u_buf
+        ldx     #pow10
+        clr     i_nz
+@p      clr     i_dg
+@s      lda     i_v+3                   v - 10^k, while it does not borrow
+        suba    3,x
+        sta     i_t+3
+        lda     i_v+2
+        sbca    2,x
+        sta     i_t+2
+        lda     i_v+1
+        sbca    1,x
+        sta     i_t+1
+        lda     i_v
+        sbca    ,x
+        bcs     @d
+        sta     i_v
+        ldd     i_t+1
+        std     i_v+1
+        lda     i_t+3
+        sta     i_v+3
+        inc     i_dg
+        bra     @s
+@d      lda     i_dg
+        bne     @w
+        tst     i_nz
+        beq     @n
+@w      adda    #'0
+        sta     ,u+
+        inc     i_nz
+@n      leax    4,x
+        cmpx    #pow10+36
+        blo     @p
+        lda     i_v+3                   the units
+        adda    #'0
+        sta     ,u+
+        clr     ,u
+        tfr     u,d
+        subd    #u_buf
+        rts
+pow10   FQB     1000000000,100000000,10000000,1000000,100000,10000,1000,100,10
 
 * irow: DrawItemRow (0BD2:0917): A = the place, B = its frame drawn too: the frame (not filled for the
 * quiver, which gets its count), then the icon (none in the quiver; a ring at -4, -4)

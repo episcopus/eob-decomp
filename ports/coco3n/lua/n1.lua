@@ -286,16 +286,18 @@ for hx in string.gmatch(os.getenv("N1_PARTY") or "", "(%x+)") do
   m.screens[":screen"]:snapshot(out .. "/" .. name)
   logw(string.format("%s %d %d %d P=%s\n", name, c, d, lv, hx))
 end
--- N1_INV "sel:party:inv ...": the harness writes the program's party table (196 bytes at $1700) and its
--- inventories (192 at $1910, src/kern/inv.inc), and has the inventory of member sel drawn (gPanelMode 1, as a
--- face's click does): NN-INV.png, logged with P=, I= and S=sel; after the last, closed (gPanelMode 0, as the
--- portrait's click does): NN-INVX.png
+-- N1_INV "sel:mode:party:inv:info ...": the harness writes the program's party table (196 bytes at $1700),
+-- its inventories (192 at $1910) and character information (156 at $1F00, src/kern/inv.inc), and has member
+-- sel's inventory (mode 1, as a face's click does) or character information (mode 2) drawn: NN-INV.png,
+-- logged with P=, I=, F=, S=sel and Q=mode; after the last, closed (gPanelMode 0, as the portrait's click
+-- does): NN-INVX.png
 local invs, last = 0, nil
-for sel, ph, ih in string.gmatch(os.getenv("N1_INV") or "", "(%d+):(%x+):(%x+)") do
+for sel, md, ph, ih, fh in string.gmatch(os.getenv("N1_INV") or "", "(%d+):(%d+):(%x+):(%x+):(%x+)") do
   for i = 0, #ph / 2 - 1 do sp:write_u8(0x1700 + i, tonumber(ph:sub(2 * i + 1, 2 * i + 2), 16)) end
   for i = 0, #ih / 2 - 1 do sp:write_u8(0x1910 + i, tonumber(ih:sub(2 * i + 1, 2 * i + 2), 16)) end
+  for i = 0, #fh / 2 - 1 do sp:write_u8(0x1F00 + i, tonumber(fh:sub(2 * i + 1, 2 * i + 2), 16)) end
   sp:write_u8(0x1B08, tonumber(sel))
-  sp:write_u8(0x19D0, 1)
+  sp:write_u8(0x19D0, tonumber(md))
   sp:write_u8(0x19D1, 1)
   emu.wait(0.05)
   panelwait()
@@ -305,7 +307,7 @@ for sel, ph, ih in string.gmatch(os.getenv("N1_INV") or "", "(%d+):(%x+):(%x+)")
   c, d, lv = state()
   local name = string.format("%02d-INV.png", n)
   m.screens[":screen"]:snapshot(out .. "/" .. name)
-  logw(string.format("%s %d %d %d P=%s I=%s S=%s\n", name, c, d, lv, ph, ih, sel))
+  logw(string.format("%s %d %d %d P=%s I=%s F=%s S=%s Q=%s\n", name, c, d, lv, ph, ih, fh, sel, md))
   last = ph
 end
 if invs > 0 then
