@@ -18,6 +18,7 @@
 
         SECTION code
         EXPORT  uion,uioff,uilevel,uiinit,uparty,ucopyp,umsg,utext,fillr
+        EXPORT  ushp,upanel,uhptx,itoa,div,vline
         IMPORT  tinit,tdraw,pshoff,pshon
 
 R_DTOP          EQU     $1200           the level's dither table (4 by 256)
@@ -569,6 +570,13 @@ ushape  lda     ,x
         lbne    @row
 @x      rts
 
+* ushp: ushape for the inventory's code (inv.asm), which runs in the page at $4000 that ushape maps away:
+* the inventory's page back before it returns
+ushp    lbsr    ushape
+        lda     #PHYS_UIC
+        sta     $FFA2
+        rts
+
 * ucopy: a block's background (U_BGPAGE: 32 bytes by 50 lines, already the GIME's) at X to the screen
 * at (u_x, u_y), u_x even
 ucopy   lda     #U_BGPAGE
@@ -643,7 +651,7 @@ div     pshs    x
         leas    2,s
         rts
 
-* ucopyp: the screen's right part (x 176 to 319, lines 0 to 155: the party blocks) from the screen u_from to
+* ucopyp: the screen's right part (x 176 to 319, lines 0 to 167: the party blocks or the inventory) from the screen u_from to
 * u_scr, a line at a time, each through two slots that hold its block and the next (a line may cross); the
 * level's tables back after
 ucopyp  clr     u_yy
@@ -684,7 +692,7 @@ ucopyp  clr     u_yy
         bne     @c
         inc     u_yy
         lda     u_yy
-        cmpa    #156
+        cmpa    #168
         blo     @ln
         lbra    uioff
 
@@ -1019,51 +1027,8 @@ uhp     ldx     b_p
         adda    #43
         sta     u_y
         tst     P_BARS
-        lbne    @bar
-        ldu     #u_buf+8                "%3d of %-3d", built after u_buf (itoa's)
-        ldb     P_HP,x
-        lbsr    itoa
-        ldu     #u_buf+8
-        subb    #3
-        negb                            the padding: 3 - digits, at least 0
-        ble     @n1
-        lda     #$20                    a space
-@pd     sta     ,u+
-        decb
-        bne     @pd
-@n1     ldx     #u_buf
-@cp     lda     ,x+
-        beq     @of
-        sta     ,u+
-        bra     @cp
-@of     ldx     #sof
-@cp2    lda     ,x+
-        beq     @mx
-        sta     ,u+
-        bra     @cp2
-@mx     pshs    u
-        ldx     b_p
-        ldb     P_MAXHP,x
-        lbsr    itoa
-        puls    u
-        ldx     #u_buf
-        pshs    b
-@cp3    lda     ,x+
-        beq     @pad
-        sta     ,u+
-        bra     @cp3
-@pad    puls    b
-        subb    #3
-        negb
-        ble     @end
-        lda     #$20                    a space
-@pd2    sta     ,u+
-        decb
-        bne     @pd2
-@end    clr     ,u
-        ldx     #u_buf+8
-        lbra    utext
-@bar    ldx     #shp                    "HP" at x - 0Dh, y - 1
+        lbeq    uhptx
+        ldx     #shp                    "HP" at x - 0Dh, y - 1
         lbsr    utext
         ldx     b_p                     value, max, the wound state
         ldb     P_HP,x
@@ -1165,6 +1130,53 @@ shp     FCC     "HP"
         FCB     0
 mhpcol  FCB     3,5,8                   gHpBarColours
 
+* uhptx: the hit points as text, "%3d of %-3d", of the member b_p at u_x, u_y in u_col on u_bg (uhp's,
+* and the inventory's: inv.asm)
+uhptx   ldx     b_p
+        ldu     #u_buf+8                "%3d of %-3d", built after u_buf (itoa's)
+        ldb     P_HP,x
+        lbsr    itoa
+        ldu     #u_buf+8
+        subb    #3
+        negb                            the padding: 3 - digits, at least 0
+        ble     @n1
+        lda     #$20                    a space
+@pd     sta     ,u+
+        decb
+        bne     @pd
+@n1     ldx     #u_buf
+@cp     lda     ,x+
+        beq     @of
+        sta     ,u+
+        bra     @cp
+@of     ldx     #sof
+@cp2    lda     ,x+
+        beq     @mx
+        sta     ,u+
+        bra     @cp2
+@mx     pshs    u
+        ldx     b_p
+        ldb     P_MAXHP,x
+        lbsr    itoa
+        puls    u
+        ldx     #u_buf
+        pshs    b
+@cp3    lda     ,x+
+        beq     @pad
+        sta     ,u+
+        bra     @cp3
+@pad    puls    b
+        subb    #3
+        negb
+        ble     @end
+        lda     #$20                    a space
+@pd2    sta     ,u+
+        decb
+        bne     @pd2
+@end    clr     ,u
+        ldx     #u_buf+8
+        lbra    utext
+
 * uframe: DrawMemberFrame (1547:0009): the plain frame (the top 82h, the bottom 87h, the sides 0Ch; the
 * sides run to y + 33h on the PC's page 2, and only the block's 50 lines are copied), or a rectangle in 6
 * (outline: effectFlags 302h, mDF, mE0) or 5 (hatch: effectFlags 4C8h, gPartySpellFlags 30h), or both
@@ -1210,8 +1222,8 @@ uframe  ldx     b_p
         lda     b_y
         adda    #49
         lbsr    hline
-        lda     #$0C
-        sta     u_col
+        lda     #$0C                    the sides, to y + 33h: the block's 50 lines (the two after: inv.asm
+        sta     u_col                   itails, when the inventory closes)
         ldx     b_x
         lda     b_y
         tfr     a,b

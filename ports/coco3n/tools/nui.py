@@ -57,6 +57,8 @@ Each pixel's `kind` says what drew it last: 0 the play screen picture (PLAYFLD),
                                         (tools/hostshots.py walk; default build/hostshots), after each key
   nui.py pointer [DIR]                   the pointer (draw_pointer, step N4c) against the host's shots after clicks
                                          where no node is (tools/hostshots.py pointer), the screen's edges included
+  nui.py inventory [DIR] [--out DIR]     the inventory (redraw_inventory, step N4d) against the host's shots
+                                         (tools/hostshots.py inventory): opened, each member's, closed, every state
 
 The host port (`make port`, tools/port/playtest.py) is the decomp itself, compiled: a block the model
 draws as the host does is the original's.
@@ -270,6 +272,7 @@ class Member:
         self.items = list(struct.unpack_from("<27h", raw, 0x77))
         self.m_df, self.m_e0 = raw[0xDF], raw[0xE0]
         self.effect_flags = struct.unpack_from("<I", raw, 0xE3)[0]
+        self.food = raw[0x23]
         self.last_damage = s8(raw[0xE7])
         self.last_action = [s8(b) for b in raw[0xE8:0xF3]]
 
@@ -292,9 +295,12 @@ class Game:
         self.mouse_disabled = 0            # gMouseDisabled: the host shots are taken with a mouse
         self.inventory_member, self.cursor_slot = 0, 0   # EnterMapScreen sets gInventoryMember 0
         self.panel_mode = 0
+        self.tails = []                    # the members whose frame's sides RestorePortraitPanel left 2 lines longer
         # when the state comes from the program's party table (from_table): each hand's icon and CanUseHand,
         # each member's portrait slot, as the table holds them
         self.hand_icons = self.canuse = self.port = None
+        # and, for the inventory (step N4d), each member's 27 places' icons, the quiver's count, the food
+        self.inv_icons = self.inv_counts = self.inv_food = None
 
     def from_table(self, t: bytes):
         """the state the program's party table holds (src/kern/ui.asm P_ fields, written by member_record and
@@ -311,6 +317,13 @@ class Game:
             m.m_df, m.m_e0 = r[24], r[25]
             self.port.append(r[26])
         self.spell_flags, self.bar_graphs_on, self.moving_member = t[192], t[193], s8(t[194])
+        return self
+
+    def inv_from_table(self, t: bytes):
+        """the inventories the program's table holds (src/kern/inv.inc INV, written by inventory_record)"""
+        self.inv_icons = [t[INV_REC * w:INV_REC * w + 27] for w in range(6)]
+        self.inv_food = [t[INV_REC * w + 27] for w in range(6)]
+        self.inv_counts = [t[INV_REC * w + 28] for w in range(6)]
         return self
 
     def type_of(self, item: int) -> bytes:
@@ -451,11 +464,17 @@ def draw_ratio_bar(pg: Page, x, y, value, mx, width, height, filled, empty):
 
 
 def draw_member_hp(pg: Page, g: Game, who: int):
-    """DrawMemberHp (1547:033F), gPanelMode 0, gDrawPage 2"""
+    """DrawMemberHp (1547:033F), gDrawPage 2: in the block (gPanelMode 0), or at (FAh, 10h) for the member on
+    the inventory or the character information (1 or 2), 51 by 5, with no "HP" label"""
     if not member_is(g, who, 1):
         return
     m = g.members[who]
-    x, y, width, height = HP_X[who & 1], HP_Y[who >> 1], 0x26, 3
+    if g.panel_mode and g.inventory_member != who:
+        return
+    if g.panel_mode == 0:
+        x, y, width, height = HP_X[who & 1], HP_Y[who >> 1], 0x26, 3
+    else:
+        x, y, width, height = 0xFA, 0x10, 0x33, 5
     if g.bar_graphs_on:
         value, mx = m.hp + 10, m.max_hp + 10
         state = 0
@@ -463,22 +482,31 @@ def draw_member_hp(pg: Page, g: Game, who: int):
             state = 1
         if value <= 10:
             state = 2
-        text(pg, font6(), "HP", x - 0xD, y - 1, 0xC, PANEL_FILL)
+        if g.panel_mode == 0:
+            text(pg, font6(), "HP", x - 0xD, y - 1, 0xC, PANEL_FILL)
         draw_ratio_bar(pg, x, y, value, mx, width, height, HP_BAR_COLOURS[state], BAR_EMPTY)
     else:
-        text(pg, font6(), "%3d of %-3d" % (m.hp, m.max_hp), x - 0xD, y - 1, 0xC, PANEL_FILL)
+        if g.panel_mode == 0:
+            x, y = x - 0xD, y - 1
+        text(pg, font6(), "%3d of %-3d" % (m.hp, m.max_hp), x, y, 0xC, PANEL_FILL)
 
 
 def draw_member_portrait(pg: Page, g: Game, pics: Pictures, who: int):
-    """DrawMemberPortrait (1547:0544), gPanelMode 0, gDrawPage 2"""
+    """DrawMemberPortrait (1547:0544), gDrawPage 2: in the block, or at (B5h, 3) for the member on the
+    inventory (where the invisible one's fill is not drawn)"""
     m = g.members[who]
     if not member_is(g, who, 1):
         return
-    x, y = PORTRAIT_X[who & 1], PORTRAIT_Y[who >> 1]
+    if g.panel_mode == 0:
+        x, y = PORTRAIT_X[who & 1], PORTRAIT_Y[who >> 1]
+    else:
+        if g.inventory_member != who:
+            return
+        x, y = 0xB5, 3
     if m.hp == -10:
         shape(pg, pics.dead, x, y)
         return
-    if m.effect_flags & 4:
+    if m.effect_flags & 4 and g.panel_mode == 0:
         fill(pg, x, y, x + 0x1F, y + 0x1F, 0xC)
         return
     shape(pg, pics.portraits[who], x, y)
@@ -571,6 +599,166 @@ def redraw_member(screen: Page, page2: Page, g: Game, pics: Pictures, who: int):
     copy_region(page2, col, y, screen, SCREEN_COL[who & 1], y, 8, 0x32)
 
 
+# ---- RedrawMember, gPanelMode 1: the inventory (step N4d)
+
+_DG = nslots.dg()
+INV_X = struct.unpack_from("<27h", _DG, 0x17CE)            # gInvSlotX (src/D07C8.C)
+INV_Y = tuple(_DG[0x1804:0x1804 + 27])                     # gInvSlotY
+INV_KIND = tuple(_DG[0x3875:0x3875 + 27])                  # gInvSlotKind: 1 the quiver's count, 2 a ring (offset -4)
+INV_BOX = tuple(_DG[0x3890:0x3890 + 3])                    # gInvSlotBoxSize by kind
+FOOD_BAR_COLOURS = tuple(_DG[0x5D29:0x5D29 + 3])           # gFoodBarColours
+QUIVER = 16
+# the status line (RedrawMember case 1): its label and x, at y 9Eh
+STATUS_DEAD, STATUS_UNCONSCIOUS, STATUS_SLOW, STATUS_POISONED, STATUS_PARALYZED = (
+    ("DEAD", 0xF7), ("UNCONSCIOUS", 0xE2), ("POISON (SLOW)", 0xDC), ("POISONED", 0xEB), ("PARALYZED", 0xE8))
+
+
+def draw_shadow_text(pg: Page, s, x, y, colour, colour2):
+    """DrawShadowText (082C:0898): the shadow in 0Ch at (x - 1, y) on colour2, (x, y + 1) and (x - 1, y + 1),
+    then the text in colour"""
+    f = font6()
+    text(pg, f, s, x - 1, y, 0xC, colour2)
+    text(pg, f, s, x, y + 1, 0xC, 0)
+    text(pg, f, s, x - 1, y + 1, 0xC, 0)
+    text(pg, f, s, x, y, colour, 0)
+
+
+def quiver_count(g: Game, who: int) -> int:
+    """ScanListItem(&items[16], -1, -1, 1) (0BD2:0385): the items in the quiver's circular list"""
+    if g.inv_counts:
+        return g.inv_counts[who]
+    head = g.members[who].items[QUIVER]
+    n, cur, first = 0, head, True
+    while head and (cur != head or first):
+        n, first = n + 1, False
+        cur = struct.unpack_from("<h", g.items[cur], 10)[0]
+    return n
+
+
+def item_icon(g: Game, who: int, slot: int):
+    """the icon DrawItemIcon (0D1C:070F) draws for the member's item in a place, None for no item; from the
+    program's table when the state comes from it"""
+    if g.inv_icons:
+        v = g.inv_icons[who][slot]
+        return None if v == NO_ITEM else s8(v)
+    item = g.members[who].items[slot]
+    if not item:
+        return None
+    rec = g.items[item]
+    if (g.spell_flags & 1) and (rec[2] & 0x80):
+        raise NotImplementedError("nui: DrawItemIcon's remapped icon (gPartySpellFlags bit 0)")
+    return s8(rec[3])
+
+
+def draw_item_row(pg: Page, g: Game, pics: Pictures, row: int, frame: int):
+    """DrawItemRow (0BD2:0917) for gInventoryMember, gDrawPage 2: with `frame`, the place's panel (not filled
+    for the quiver, which shows its count on a fill in 0Ch, at x E9h under ten, E3h from ten) and the cursor's
+    frame without a mouse; then the item's icon, but in the quiver, 4 pixels up and left for a ring"""
+    who = g.inventory_member
+    x, y = INV_X[row], INV_Y[row]
+    if frame:
+        kind = INV_KIND[row]
+        size = INV_BOX[kind]
+        filled_panel(pg, x - 1, y - 1, x + size, y + size, PANEL_HIGHLIGHT, PANEL_SHADOW,
+                     PANEL_FILL if kind != 1 else -1)
+        if kind == 1:
+            fill(pg, 0xE3, 0x41, 0xEE, 0x45, 0xC)
+            n = quiver_count(g, who)
+            text(pg, font6(), "%d" % n, 0xE9 if n < 10 else 0xE3, 0x41, 0xF, 0)
+        if g.mouse_disabled and g.cursor_slot == row:
+            rect(pg, x - 1, y - 1, x + size, y + size, 0xF)
+    icon = item_icon(g, who, row)
+    if icon is not None and INV_KIND[row] != 1:
+        if INV_KIND[row] != 2:
+            shape(pg, pics.items[icon], x, y)
+        else:
+            shape(pg, pics.items[icon], x - 4, y - 4)
+
+
+def draw_member_food(pg: Page, g: Game, who: int):
+    """DrawMemberFood (1547:04A0), gPanelMode 1 or 2: the food bar at (FAh, 19h) against 100"""
+    m = g.members[who]
+    if g.panel_mode == 0 or not member_is(g, who, 1) or not m.status & 1 or g.inventory_member != who:
+        return
+    food = g.inv_food[who] if g.inv_food else m.food
+    state = 0
+    if food < 0x21:
+        state = 1
+    if food < 0x14:
+        state = 2
+    draw_ratio_bar(pg, 0xFA, 0x19, food, 0x64, 0x33, 5, FOOD_BAR_COLOURS[state], BAR_EMPTY)
+
+
+def status_line(m: Member):
+    """the inventory's status line (RedrawMember case 1): (label, x), or None"""
+    if m.hp == -10:
+        return STATUS_DEAD
+    if -9 <= m.hp <= 0:
+        return STATUS_UNCONSCIOUS
+    if m.status & 2 and m.effect_flags & 0x80:
+        return STATUS_SLOW
+    if m.status & 2:
+        return STATUS_POISONED
+    if m.status & 4:
+        return STATUS_PARALYZED
+    return None
+
+
+def redraw_inventory(screen: Page, page2: Page, g: Game, pics: Pictures):
+    """RedrawMember (1547:0991) case 1 for gInventoryMember: INVENT's panel (page 2, columns 22 to 39, lines 0
+    to 167) drawn on and copied to the screen"""
+    who = g.inventory_member
+    if not member_is(g, who, 1):
+        return
+    m = g.members[who]
+    attr = 6 if m.status & 6 else 0xF
+    draw_member_portrait(page2, g, pics, who)
+    draw_shadow_text(page2, m.name, 0xDB, 6, attr, PANEL_FILL)
+    draw_member_hp(page2, g, who)
+    draw_member_food(page2, g, who)
+    st = status_line(m)
+    if st:
+        draw_shadow_text(page2, st[0], st[1], 0x9E, 6, ALT_FILL)
+    for n in range(27):
+        draw_item_row(page2, g, pics, n, 0)
+    draw_item_row(page2, g, pics, QUIVER, 1)
+    draw_item_row(page2, g, pics, g.cursor_slot, 1)
+    copy_region(page2, 0x16, 0, screen, 0x16, 0, 0x12, 0xA8)
+
+
+def tailed(g: Game) -> list:
+    """RestorePortraitPanel (0ACD:01E3) composes the six blocks on page 2 over the screen's area saved when the
+    inventory opened, then copies page 2's whole area (144 by 168) to the screen, where RedrawMember copies a
+    block's 50 lines: so a plain frame's sides, which DrawMemberFrame draws to y + 33h, leave their last two
+    lines (y + 50 and 51) on the screen, and later blocks (50 lines) do not take them off; the outline and the
+    hatch stay inside the block. The members whose tails a close leaves"""
+    out = []
+    for who, m in enumerate(g.members):
+        if not member_is(g, who, 1):
+            continue
+        if (m.effect_flags & 0x302) or m.m_df or m.m_e0 or (m.effect_flags & 0x4C8) or (g.spell_flags & 0x30):
+            continue
+        out.append(who)
+    return out
+
+
+def frame_tails(screen: Page, who: int):
+    """a member's frame's two lines below the block, left by a close (tailed)"""
+    x, y = SCREEN_COL[who & 1] * 8, FRAME_Y[who >> 1]
+    for yy in (y + 0x32, y + 0x33):
+        screen.put(x, yy, 0xC, KIND_SOLID)
+        screen.put(x + 0x3F, yy, 0xC, KIND_SOLID)
+
+
+def decay_food(g: Game):
+    """DecayMemberState (1414:0C82), effect 14 of the timer table (every 1,080 ticks): the food of each member
+    with status bit 0, food and hit points above -10 goes down by one (IsWearingRing returns 0 or 1, so its
+    test, `< 0`, never skips one)"""
+    for m in g.members:
+        if m.food and m.status & 1 and m.hp > -10:
+            m.food -= 1
+
+
 def draw_compass(pg: Page, pics: Pictures, d: int):
     """DrawCompass (ovl4:1EDE), from DrawViewFrame: the three icons of facing d. Their pixels keep the play
     screen's kind: the CoCo's compass is baked with the play screen's colour rule (nbake.compass_bin)"""
@@ -586,15 +774,22 @@ def draw_compass(pg: Page, pics: Pictures, d: int):
 def party_page(lv, save_bytes: bytes, facing: int | None = None, game: Game | None = None):
     """the play screen after EnterMapScreen for the save's party (or `game`, a Game whose fields were
     changed): (page, kind), 320 by 200 each; the compass for `facing` (the save's when None); the 3D view
-    is left as PLAYFLD has it"""
+    is left as PLAYFLD has it. With g.panel_mode 1 the inventory of g.inventory_member over the blocks, as
+    OpenInventory (0ACD:0034) draws it after the blocks were drawn"""
     g = game or Game(lv, save_bytes)
     pics = Pictures(lv, Game(lv, save_bytes))
     if g.port:
         pics.portraits = [pics.portraits[g.port[w]] for w in range(6)]
     screen = Page(nb.playfield_page(), KIND_PICTURE)
     page2 = Page(picture("INVENT", lv), KIND_PANEL)
+    mode, g.panel_mode = g.panel_mode, 0
     for who in range(6):
         redraw_member(screen, page2, g, pics, who)
+    for who in g.tails:
+        frame_tails(screen, who)
+    g.panel_mode = mode
+    if mode == 1:
+        redraw_inventory(screen, Page(picture("INVENT", lv), KIND_PANEL), g, pics)
     draw_compass(screen, pics, g.facing if facing is None else facing)
     return bytes(screen.pix), screen.kind
 
@@ -754,7 +949,10 @@ CALLBACKS = {(0x122E, 0x0933): "view", (0x0ACD, 0x078C): "select", (0x2102, 0x00
              (0x0ACD, 0x0644): "floor", (0x0ACD, 0x0034): "inventory", (0x0ACD, 0x0415): "hand",
              (0x0ACD, 0x0264): "swap", (0x0ACD, 0x0494): "throw",
              (0x0ACD, 0x04F8): "UP", (0x0ACD, 0x0529): "DOWN", (0x0ACD, 0x05BA): "LEFT",
-             (0x0ACD, 0x05FF): "RIGHT", (0x0ACD, 0x056C): "F1", (0x0ACD, 0x0593): "F2"}
+             (0x0ACD, 0x05FF): "RIGHT", (0x0ACD, 0x056C): "F1", (0x0ACD, 0x0593): "F2",
+             # and list 2b's (step N4d)
+             (0x0ACD, 0x01C0): "slot", (0x0ACD, 0x08D1): "eat", (0x0ACD, 0x018E): "info",
+             (0x0ACD, 0x01E3): "close", (0x0ACD, 0x00EB): "next", (0x0ACD, 0x008C): "prev"}
 MOVE_BITS = {"UP": 0x01, "DOWN": 0x02, "LEFT": 0x04, "RIGHT": 0x08, "F1": 0x10, "F2": 0x20}   # src/kern/n1.asm's keys
 NODE_INACTIVE, NODE_LEFT_PRESS, NODE_RIGHT_PRESS = 0x0008, 0x0100, 0x1000   # src/EOB.H (NODE_FLAG_OFF_5E1C, 5E1E)
 
@@ -777,17 +975,29 @@ class Node:
         return self.x <= x < self.x + self.w and self.y <= y < self.y + self.h
 
 
-def map_nodes():
+def map_nodes(table=0x506A, count=38):
     """list 1b, the map screen's 38 nodes in gTable1b's order (BuildList1 with gFlag clear)"""
     dg = nslots.dg()
     out = []
-    for i in range(38):
-        off = struct.unpack_from("<H", dg, 0x506A + 4 * i)[0]
+    for i in range(count):
+        off = struct.unpack_from("<H", dg, table + 4 * i)[0]
         n = Node(dg[off:off + 60])
         if n.region != 0:
             raise SystemExit("nui: node %d is in region %d" % (i, n.region))
         out.append(n)
     return out
+
+
+def inventory_nodes():
+    """list 2b, the inventory's 47 nodes in gTable2b's order (BuildList2 with gFlag clear, ds:51D2): the view,
+    the 27 places, the eat box, the character information's corner, the portrait, the members' two arrows, a
+    node off the screen (320, 200), the camp, the floor, the six arrows, the throw"""
+    return map_nodes(0x51D2, 47)
+
+
+def screen_nodes(g: Game):
+    """the list the screen has: 1b on the map screen, 2b while the inventory is up"""
+    return inventory_nodes() if g.panel_mode == 1 else map_nodes()
 
 
 def wall_ahead_handler(lv, cell: int, d: int) -> int:
@@ -799,14 +1009,18 @@ def wall_ahead_handler(lv, cell: int, d: int) -> int:
 
 def dispatch_click(nodes, g: Game, x: int, y: int, button: int, handler: int = 0):
     """a press of the left (1) or right (2) button at (x, y) through DispatchNodeEvent (16A5:00BD) on list
-    1b: each node in order whose flags allow the press and whose box holds the point runs its callback; a
+    1b or 2b (screen_nodes): each node in order whose flags allow the press and whose box holds the point runs its callback; a
     nonzero result ends the walk. Returns (the nodes called, the move or turn a callback made, None for
     none). The callbacks' results: ClickWallAhead is DispatchWallHandler's, 0 when the wall ahead has no
     handler (`handler`, its gWallHandlerIndex; the handlers are step N6's, so a click with one is
     refused here); SelectClickedMember 0 when MemberIs(slot, 1) accepts the slot (it then sets
     gInventoryMember) and 1 when not; ClickHandSlot and ClickFloorItem 1; the others their record's key
     (nonzero for every node of list 1b). The flags of list 1b are 1100h and 1000h only: a press, never
-    a hold, a release or a hover"""
+    a hold, a release or a hover. List 2b's (step N4d): OpenInventory, from list 1b's faces, opens the
+    inventory (gPanelMode 1) of a slot that holds a character; the members' arrows step gInventoryMember to
+    the next or the previous character, wrapping; the portrait closes it (RestorePortraitPanel); the places
+    (ClickInventorySlot), the eat box and the character information's corner return their key and are
+    later steps' (N5, N4e)"""
     bit = NODE_LEFT_PRESS if button == 1 else NODE_RIGHT_PRESS
     calls, move = [], None
     for i, n in enumerate(nodes):
@@ -824,6 +1038,22 @@ def dispatch_click(nodes, g: Game, x: int, y: int, button: int, handler: int = 0
                 g.inventory_member = n.slot
         elif cb in ("hand", "floor"):
             r = 1
+        elif cb == "inventory":
+            r = n.key                       # OpenInventory (0ACD:0034), gMatchedNodeKey 0 for a click
+            if member_is(g, n.slot, 1):
+                g.panel_mode, g.inventory_member = 1, n.slot
+        elif cb in ("next", "prev"):
+            old, r, step = g.inventory_member, n.key, 1 if cb == "next" else -1
+            while True:                     # SelectNextMember (00EB) and SelectPrevMember (008C)
+                g.inventory_member = (g.inventory_member + step) % 6
+                if member_is(g, g.inventory_member, 1):
+                    break
+            if not member_is(g, g.inventory_member, 1):
+                g.inventory_member, r = old, 1
+        elif cb == "close":
+            r = n.key                       # RestorePortraitPanel (0ACD:01E3)
+            g.panel_mode, g.cursor_slot = 0, 0
+            g.tails = tailed(g)
         else:
             r = n.key
             if cb in MOVE_BITS:
@@ -843,11 +1073,13 @@ def node_table(nodes) -> bytes:
     """the CoCo's copy of list 1b (src/kern/ptr.asm pdisp): for each node, big-endian, its box (x, x + w,
     y, y + h), the presses it takes (bit 0 left, bit 1 right), its callback's kind (0 the view, 1 a
     member's select, 2 a move or a turn, 3 the others: done in later steps, they end the walk) and its
-    argument (the slot, or the move's key bits)"""
+    argument (the slot, or the move's key bits); and from step N4d 4 the inventory opened (OpenInventory, the
+    slot), 5 and 6 the next and the previous member's, 7 closed (RestorePortraitPanel)"""
     out = b""
     for n in nodes:
         mask = 0 if n.flags & NODE_INACTIVE else (1 if n.flags & NODE_LEFT_PRESS else 0) | (2 if n.flags & NODE_RIGHT_PRESS else 0)
-        kind, arg = {"view": (0, 0), "select": (1, n.slot)}.get(n.callback, (3, 0))
+        kind, arg = {"view": (0, 0), "select": (1, n.slot), "inventory": (4, n.slot), "next": (5, 0), "prev": (6, 0),
+                     "close": (7, 0)}.get(n.callback, (3, 0))
         if n.callback in MOVE_BITS:
             kind, arg = 2, MOVE_BITS[n.callback]
         out += struct.pack(">HHBBBBB", n.x, n.x + n.w, n.y, n.y + n.h, mask, kind, arg)
@@ -868,6 +1100,81 @@ SHAPE_BASE = 0x4000          # a shape's page, in slot 2
 CODE_AT = 0x3800             # the data page's last 2 KB: the interface's banked code (src/kern/text.asm, tools/bank.py)
 MEMBER = 32                  # a member's record in the program's party table (src/kern/ui.asm P_ fields)
 NO_ITEM = 0xFF
+PHYS_UIC = 0x29              # the inventory's page (step N4d): its code at $4000 (src/kern/inv.asm), its data from INV_DATA
+INV_DATA = 0x4600            # (the window's eighth block, which no level used: tools/nbake.py WIN_MAX is 7)
+INV_REC = 32                 # a member's inventory in the program's table (src/kern/inv.asm I_ fields)
+PANEL_LINES = 168            # the inventory's area: x 176 to 319, lines 0 to 167 (RedrawMember case 1's CopyRegion)
+
+
+def encode_panel(rows) -> bytes:
+    """the inventory's area as src/kern/inv.asm idec draws it: for each line of 72 screen bytes, operations that
+    never cross the line: 00h + n - 1 and n bytes (n bytes as they are), 40h + n - 1 and a byte (n times),
+    80h + n - 1 (n bytes as on the line above, the same columns), n 1 to 64"""
+    out = bytearray()
+    for y, row in enumerate(rows):
+        up = rows[y - 1] if y else None
+        i, lit = 0, bytearray()
+
+        def flush():
+            nonlocal lit
+            while lit:
+                n = min(len(lit), 64)
+                out.extend(bytes([n - 1]) + lit[:n])
+                lit = lit[n:]
+        while i < len(row):
+            v = 0
+            if up is not None:
+                while i + v < len(row) and row[i + v] == up[i + v] and v < 64:
+                    v += 1
+            r = 0
+            while i + r < len(row) and row[i + r] == row[i] and r < 64:
+                r += 1
+            if v >= 2 and v >= r:
+                flush()
+                out.append(0x80 | (v - 1))
+                i += v
+            elif r >= 3:
+                flush()
+                out += bytes([0x40 | (r - 1), row[i]])
+                i += r
+            else:
+                lit.append(row[i])
+                i += 1
+        flush()
+    return bytes(out)
+
+
+def decode_panel(b: bytes) -> list:
+    """encode_panel's lines back (the baker checks the round trip)"""
+    rows, i = [], 0
+    while len(rows) < PANEL_LINES:
+        row = bytearray()
+        while len(row) < 72:
+            op = b[i]
+            i += 1
+            n = (op & 0x3F) + 1
+            if op & 0x80:
+                n = (op & 0x7F) + 1
+                row += rows[-1][len(row):len(row) + n]
+            elif op & 0x40:
+                row += bytes([b[i]]) * n
+                i += 1
+            else:
+                row += b[i:i + n]
+                i += n
+        rows.append(bytes(row))
+    return rows
+
+
+def inventory_record(g: Game, who: int) -> bytes:
+    """a member's inventory in the program's table (src/kern/inv.asm): the 27 places' icons (NO_ITEM: none),
+    the food, the quiver's count (the rules' state until N5 keeps it)"""
+    m = g.members[who]
+    if not m.status & 1:
+        return bytes(INV_REC)
+    icons = [item_icon(g, who, k) for k in range(27)]
+    r = bytes(NO_ITEM if v is None else v & 0xFF for v in icons) + bytes([m.food, quiver_count(g, who)])
+    return r.ljust(INV_REC, b"\0")
 
 
 def shape_bytes(sh) -> bytes:
@@ -895,10 +1202,13 @@ def member_record(g: Game, who: int) -> bytes:
     return r.ljust(MEMBER, b"\0")
 
 
-def ui_bake(lv, save: bytes, top, bottom, view, play: bytes):
-    """the interface's six pages and their symbols: the data page (the guard lines' and the interface's
-    dither and solid tables, the 6 by 6 font, the compass, the shapes' directory, the party's first state),
-    three pages of item icons, the small shapes and the blocks' background, the party's portraits"""
+def ui_bake(lv, save: bytes, top, bottom, view, play: bytes, screen: bytes):
+    """the interface's seven pages, [(physical block, bytes)], and their symbols: the data page (the guard
+    lines' and the interface's dither and solid tables, the 6 by 6 font, the compass, the shapes' directory,
+    the party's first state), three pages of item icons, the small shapes and the blocks' background, the
+    party's portraits; and the inventory's page (step N4d): INVENT's panel and the play screen's own pixels
+    in the same area (`screen`, the baked screen, what closing the inventory puts back), list 2b, the places,
+    the party's inventories. Its code (src/kern/inv.asm) is put below INV_DATA by tools/bank.py"""
     import npal
     g = Game(lv, save)
     pics = Pictures(lv, g)
@@ -924,21 +1234,49 @@ def ui_bake(lv, save: bytes, top, bottom, view, play: bytes):
     f = font6()
     put("U_FONT6", b"".join(bytes(r[0] for r in f.rows(c)) for c in range(128)))
     put("U_CDATA", nb.compass_bin(play, cols, top, bottom, view))
-    # the shapes: pages of shapes, none across a page; a directory entry is (physical block, address)
-    pages = [bytearray() for _ in range(5)]
+    # the shapes: pages of shapes, none across a page; a directory entry is (physical block, address). Page 5
+    # is the inventory's (step N4d): its code below INV_DATA, then its data, then the icons the others leave
+    pages = [bytearray() for _ in range(5)] + [bytearray(INV_DATA - SHAPE_BASE)]
+    phys = [PHYS_UI + 1 + k for k in range(5)] + [PHYS_UIC]
 
-    def place(sh, first, last):
+    def place(sh, *ks):
         b = shape_bytes(sh)
-        for k in range(first, last + 1):
+        for k in ks:
             if len(pages[k]) + len(b) <= 8192:
                 addr = SHAPE_BASE + len(pages[k])
                 pages[k] += b
-                return struct.pack(">BH", PHYS_UI + 1 + k, addr)
+                return struct.pack(">BH", phys[k], addr)
         raise SystemExit("nui: the shapes do not fit their pages")
 
-    put("U_ICONS", b"".join(place(sh, 0, 2) if sh else b"\0\0\0" for sh in pics.items))
+    def raw(k, name, b, base=SHAPE_BASE):
+        sym[name] = base + len(pages[k])
+        pages[k] += b
+
+    # the inventory's data: INVENT's panel by the solid rule, list 2b, the places, the party's inventories;
+    # and the play screen's own pixels of the area (the baked screen's: what closing it puts back), in the
+    # third icons' page, which src/kern/inv.asm irest maps at $2000 while it reads them (I_PFPG)
+    art = picture("INVENT", lv)
+    rows = []
+    for y in range(PANEL_LINES):
+        sl = [npal.solid_slot(cols, top, bottom, y, v) for v in art[y * W + 176:y * W + W]]
+        rows.append(bytes((sl[2 * k] << 4) | sl[2 * k + 1] for k in range(72)))
+    prow = [screen[y * 160 + 88:y * 160 + 160] for y in range(PANEL_LINES)]
+    enc = {}
+    for name, rr in (("I_BG", rows), ("I_PF", prow)):
+        enc[name] = encode_panel(rr)
+        if decode_panel(enc[name]) != rr:
+            raise SystemExit("nui: %s does not decode to itself" % name)
+    raw(5, "I_BG", enc["I_BG"])
+    raw(5, "I_NODES", node_table(inventory_nodes()))
+    sym["NNODES2"] = 47
+    raw(5, "I_SLOTS", b"".join(bytes([INV_X[r] - 176, INV_Y[r], INV_KIND[r]]) for r in range(27)))
+    raw(5, "I_INIT", b"".join(inventory_record(g, w) for w in range(6)))
+    sym["I_SIZE"] = len(pages[5]) - (INV_DATA - SHAPE_BASE)
+    raw(2, "I_PF", enc["I_PF"], UI_BASE)
+    sym["PHYS_UIC"], sym["I_PFPG"] = PHYS_UIC, phys[2]
+    put("U_ICONS", b"".join(place(sh, 0, 1, 2, 5) if sh else b"\0\0\0" for sh in pics.items))
     small = [pics.dead, pics.unconscious, pics.hand_shade, pics.thrown3, pics.thrown4]
-    put("U_SMALL", b"".join(place(sh, 3, 3) for sh in small))
+    put("U_SMALL", b"".join(place(sh, 3) for sh in small))
     # the blocks' background: INVENT's two pieces (RedrawMember's CopyRegion from page 2) as the GIME shows
     # them by the solid rule, for the top two rows (every line above the guard) and for the third (106 to 155)
     inv = picture("INVENT", lv)
@@ -952,10 +1290,10 @@ def ui_bake(lv, save: bytes, top, bottom, view, play: bytes):
     addr = SHAPE_BASE + len(pages[3])
     pages[3] += bgs
     sym["U_BGPAGE"], sym["U_BG0"], sym["U_BG1"] = PHYS_UI + 4, addr, addr + 1600
-    put("U_PORTS", b"".join(place(sh, 4, 4) if sh else b"\0\0\0" for sh in pics.portraits))
+    put("U_PORTS", b"".join(place(sh, 4) if sh else b"\0\0\0" for sh in pics.portraits))
     put("U_PINIT", b"".join(member_record(g, w) for w in range(6))
         + bytes([g.spell_flags, g.bar_graphs_on, g.moving_member & 0xFF, 0]))
-    put("U_PTR", place(pics.pointer, 0, 3))         # the pointer's shape (step N4c)
+    put("U_PTR", place(pics.pointer, 0, 1, 2, 3))   # the pointer's shape (step N4c)
     # src/kern/ptr.asm draws it through one slot per colour and band: its colours must be 0Ch to 0Fh, and each
     # one slot at every place below the split (above it, tools/nbake.py checks each level's table)
     if {v for v in pics.pointer.px if v is not None} - {0x0C, 0x0D, 0x0E, 0x0F}:
@@ -969,7 +1307,8 @@ def ui_bake(lv, save: bytes, top, bottom, view, play: bytes):
     sym["U_SIZE"] = at
     if at > CODE_AT - UI_BASE:
         raise SystemExit("nui: the interface's data page is %d bytes; its code starts at $%04X" % (at, CODE_AT))
-    return [bytes(data)] + [bytes(pg).ljust(8192, b"\0") for pg in pages], sym
+    out = [(PHYS_UI, bytes(data))] + [(phys[k], bytes(pg).ljust(8192, b"\0")) for k, pg in enumerate(pages)]
+    return out, sym
 
 
 # ---- the proof
@@ -1128,6 +1467,52 @@ def cmd_pointer(a) -> int:
     return 1 if bad else 0
 
 
+def cmd_inventory(a) -> int:
+    """the model's inventory against the host's shots (tools/hostshots.py inventory): for each run, each click
+    through dispatch_click on the screen's list, then the play screen (party_page: the blocks, or the
+    inventory over them) and the pointer at the click, every pixel outside the 3D view; with --out, the shot,
+    the model and the differences of each shot that differs"""
+    import json
+    from PIL import Image
+    lv = nb.Level(1)
+    d = Path(a.dir)
+    meta = json.loads((d / "inventory.json").read_text())
+    in_view = lambda j: VIEW[0] <= j % W <= VIEW[2] and VIEW[1] <= j // W <= VIEW[3]   # noqa: E731
+    bad = n = 0
+    for run in meta["runs"]:
+        save = (d / ("inv-%s.SAV" % run)).read_bytes()
+        g = Game(lv, save)
+        decay_food(g)                       # the host's timer of effect 14 runs once before the first click's shot
+        pics = Pictures(lv, g)
+        for i, (x, y) in enumerate(meta["clicks"]):
+            calls, _ = dispatch_click(screen_nodes(g), g, x, y, 1)
+            page, _ = party_page(lv, save, game=g)
+            pg = Page(page, KIND_PICTURE)
+            draw_pointer(pg, pics, x, y)
+            im = Image.open(d / ("inv-%s-%02d.png" % (run, i + 1))).convert("RGB")
+            px = im.load()
+            diff = [j for j in range(W * H) if not in_view(j) and px[j % W, j // W] != lv.cols[pg.pix[j]]]
+            n += 1
+            bad += bool(diff)
+            st = "inventory of %d" % g.inventory_member if g.panel_mode else "the blocks"
+            print("nui inventory: %-7s %02d click (%3d, %3d), nodes %-14s %-15s %s" % (
+                run, i + 1, x, y, ",".join(map(str, calls)), st, "the same" if not diff else "%d pixels differ" % len(diff)))
+            if diff and a.out:
+                out = Image.new("RGB", (W * 3, H))
+                o = out.load()
+                for j in range(W * H):
+                    xx, yy = j % W, j // W
+                    o[xx, yy] = px[xx, yy]
+                    o[W + xx, yy] = lv.cols[pg.pix[j]]
+                o2 = set(diff)
+                for j in range(W * H):
+                    o[2 * W + j % W, j // W] = (255, 255, 255) if j in o2 else (0, 0, 0)
+                Path(a.out).mkdir(parents=True, exist_ok=True)
+                out.resize((W * 6, H * 2), Image.NEAREST).save(Path(a.out) / ("nui-inv-%s-%02d.png" % (run, i + 1)))
+    print("nui inventory: %d shots, %d differ" % (n, bad))
+    return 1 if bad else 0
+
+
 def main(argv) -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -1138,8 +1523,11 @@ def main(argv) -> int:
     c.add_argument("dir", nargs="?", default=str(HERE.parent / "build" / "hostshots"))
     c = sub.add_parser("pointer")
     c.add_argument("dir", nargs="?", default=str(HERE.parent / "build" / "hostshots"))
+    c = sub.add_parser("inventory")
+    c.add_argument("dir", nargs="?", default=str(HERE.parent / "build" / "hostshots"))
+    c.add_argument("--out")
     a = p.parse_args(argv[1:])
-    return {"walk": cmd_walk, "pointer": cmd_pointer}.get(a.cmd, cmd_check)(a)
+    return {"walk": cmd_walk, "pointer": cmd_pointer, "inventory": cmd_inventory}.get(a.cmd, cmd_check)(a)
 
 
 if __name__ == "__main__":

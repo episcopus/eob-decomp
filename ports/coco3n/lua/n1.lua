@@ -70,6 +70,15 @@ local tap6 = sp:install_write_tap(0x10F6, 0x10F6, "n1msg", function(o, d, mk)
   if d ~= 0 then msgt = m.time:as_double() elseif msgt then msgs[#msgs + 1] = m.time:as_double() - msgt; msgt = nil end
 end)
 local ptt, pts = nil, {}
+-- the screen's right part drawn again (src/kern/n1.asm panel, step N4d): $10F9 is 1 while it is drawn
+local pnl, pnlt = {}, nil
+local tap9 = sp:install_write_tap(0x10F9, 0x10F9, "n1pnl", function(o, d, mk)
+  if d ~= 0 then pnlt = m.time:as_double() elseif pnlt then pnl[#pnl + 1] = m.time:as_double() - pnlt; pnlt = nil end
+end)
+local function panelwait()
+  local w0 = m.time:as_double()
+  while (sp:read_u8(0x19D1) ~= 0 or sp:read_u8(0x10F9) ~= 0) and m.time:as_double() - w0 < 5 do emu.wait(0.01) end
+end
 local tap7 = sp:install_write_tap(0x10F7, 0x10F7, "n1ptr", function(o, d, mk)
   if d ~= 0 then ptt = m.time:as_double() elseif ptt then pts[#pts + 1] = m.time:as_double() - ptt; ptt = nil end
 end)
@@ -235,8 +244,8 @@ for hx in string.gmatch(os.getenv("N1_TEXT") or "", "(%x+)") do
   logw(string.format("%s %d %d %d T=%s\n", name, c, d, lv, hx))
 end
 -- N1_CLICKS "jx,jy,b ...": the stick to (jx, jy), then button b (1 the left, 2 the right) pressed: the program
--- offers it to the map screen's nodes (src/kern/ptr.asm pdisp). NN-CLICK.png, logged with J=jx,jy and
--- C=b:member:nodes (gInventoryMember after it, the nodes it called)
+-- offers it to the screen's nodes (src/kern/ptr.asm pdisp). NN-CLICK.png, logged with J=jx,jy and
+-- C=b:member:nodes:mode (gInventoryMember after it, the nodes it called, gPanelMode after it)
 for jx, jy, b in string.gmatch(os.getenv("N1_CLICKS") or "", "(%d+),(%d+),(%d)") do
   jx, jy, b = tonumber(jx), tonumber(jy), tonumber(b)
   stick(jx, jy)
@@ -250,6 +259,7 @@ for jx, jy, b in string.gmatch(os.getenv("N1_CLICKS") or "", "(%d+),(%d+),(%d)")
   f:clear_value()
   w0 = m.time:as_double()
   while sp:read_u8(0x1B09) == clk and m.time:as_double() - w0 < 2 do emu.wait(0.01) end
+  panelwait()                           -- the inventory opened, stepped or closed (step N4d)
   repeat
     drawn = sp:read_u8(0xF1)
     emu.wait(0.2)
@@ -260,8 +270,8 @@ for jx, jy, b in string.gmatch(os.getenv("N1_CLICKS") or "", "(%d+),(%d+),(%d)")
   for i = 0, math.min(sp:read_u8(0x1B0A), 8) - 1 do calls[#calls + 1] = tostring(sp:read_u8(0x1B0B + i)) end
   local name = string.format("%02d-CLICK.png", n)
   m.screens[":screen"]:snapshot(out .. "/" .. name)
-  logw(string.format("%s %d %d %d J=%d,%d C=%d:%d:%s\n", name, c, d, lv, jx, jy, b, sp:read_u8(0x1B08),
-    table.concat(calls, ".")))
+  logw(string.format("%s %d %d %d J=%d,%d C=%d:%d:%s:%d\n", name, c, d, lv, jx, jy, b, sp:read_u8(0x1B08),
+    table.concat(calls, "."), sp:read_u8(0x19D0)))
 end
 -- N1_PARTY "hex ...": on the level the party is on, the harness writes the program's party table (196
 -- bytes at $1700, src/kern/ui.asm), asks for the blocks to be drawn again ($10F0 = 2, as a level change does)
@@ -275,6 +285,41 @@ for hx in string.gmatch(os.getenv("N1_PARTY") or "", "(%x+)") do
   local name = string.format("%02d-PARTY.png", n)
   m.screens[":screen"]:snapshot(out .. "/" .. name)
   logw(string.format("%s %d %d %d P=%s\n", name, c, d, lv, hx))
+end
+-- N1_INV "sel:party:inv ...": the harness writes the program's party table (196 bytes at $1700) and its
+-- inventories (192 at $1910, src/kern/inv.inc), and has the inventory of member sel drawn (gPanelMode 1, as a
+-- face's click does): NN-INV.png, logged with P=, I= and S=sel; after the last, closed (gPanelMode 0, as the
+-- portrait's click does): NN-INVX.png
+local invs, last = 0, nil
+for sel, ph, ih in string.gmatch(os.getenv("N1_INV") or "", "(%d+):(%x+):(%x+)") do
+  for i = 0, #ph / 2 - 1 do sp:write_u8(0x1700 + i, tonumber(ph:sub(2 * i + 1, 2 * i + 2), 16)) end
+  for i = 0, #ih / 2 - 1 do sp:write_u8(0x1910 + i, tonumber(ih:sub(2 * i + 1, 2 * i + 2), 16)) end
+  sp:write_u8(0x1B08, tonumber(sel))
+  sp:write_u8(0x19D0, 1)
+  sp:write_u8(0x19D1, 1)
+  emu.wait(0.05)
+  panelwait()
+  emu.wait(0.1)
+  n = n + 1
+  invs = invs + 1
+  c, d, lv = state()
+  local name = string.format("%02d-INV.png", n)
+  m.screens[":screen"]:snapshot(out .. "/" .. name)
+  logw(string.format("%s %d %d %d P=%s I=%s S=%s\n", name, c, d, lv, ph, ih, sel))
+  last = ph
+end
+if invs > 0 then
+  sp:write_u8(0x19D0, 0)
+  sp:write_u8(0x19D3, 0)
+  sp:write_u8(0x19D1, 1)
+  emu.wait(0.05)
+  panelwait()
+  emu.wait(0.1)
+  n = n + 1
+  c, d, lv = state()
+  local name = string.format("%02d-INVX.png", n)
+  m.screens[":screen"]:snapshot(out .. "/" .. name)
+  logw(string.format("%s %d %d %d P=%s X\n", name, c, d, lv, last))
 end
 log:close()
 if splitlog then splitlog:close() end
@@ -301,6 +346,11 @@ if #msgs > 0 then
     print("n1: each message (ms): " .. table.concat(l, " "))
   end
 end
+if #pnl > 0 then
+  local l = {}
+  for _, t in ipairs(pnl) do l[#l + 1] = string.format("%.0f", 1000 * t) end
+  print("n1: the screen's right part drawn again (the inventory opened, stepped, closed), ms: " .. table.concat(l, " "))
+end
 if #pts > 0 then
   table.sort(pts)
   local big = {}
@@ -318,5 +368,5 @@ if #pfs > 0 then
   print(string.format("n1: the pointer onto the screen drawn (draw): %d times whole, mean %.1f ms; %d at the edge, mean %.1f ms",
     nw, nw > 0 and 1000 * sw / nw or 0, np, np > 0 and 1000 * sp2 / np or 0))
 end
-tap1, tap2, tap5, tap6, tap7, tap8 = nil, nil, nil, nil, nil, nil
+tap1, tap2, tap5, tap6, tap7, tap8, tap9 = nil, nil, nil, nil, nil, nil, nil
 m:exit()

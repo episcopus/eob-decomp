@@ -13,12 +13,14 @@
 *   $0000-$00FF  direct page: variables (ide.asm keeps $78 to $7B), the harness's words at $F0 to $FF
 *   $0100-$0BFF  stack
 *   $0C00-$0FFF  the view's map: 330 block numbers (physical block, 32-byte slot)
-*   $1000-$10FF  variables (ui.asm's from $1030, the harness's flags at $10F0 to $10F6)
+*   $1000-$10FF  variables (ui.asm's from $1030, the harness's flags at $10F0 to $10F9)
 *   $1100-$11FF  SWAP, the nibble-swap table; $1200-$16FF the level's interface tables (ui.asm)
 *   $1700-$17C3  the party's table (ui.asm); $1800-$190F the message window's state (text.asm)
-*   $1A00-$1AFF  the harness's message (H_TBUF); $1B00-$1C47 the pointer's state (ptr.asm); the rest free
+*   $1910-$19EE  the party's inventories and the inventory's state (inv.inc, inv.asm)
+*   $1A00-$1AFF  the harness's message (H_TBUF); $1B00-$1ED2 the pointer's state (ptr.asm); the rest free
 *   $2000-$5FFF  the level's tables (physical $20, $21); while the interface draws, $2000 the interface's
-*                data page (PHYS_UI) with its banked code at $3800 (text.asm), $4000 a shape's page
+*                data page (PHYS_UI) with its banked code at $3800 (text.asm, ptr.asm), $4000 the
+*                inventory's page (PHYS_UIC, $29: inv.asm and its data, mapped by bank) or a shape's page
 *   $6000-$7FFF  the window a native block or a sprite is read through
 *   $6000-$DFFF  while the map is built: the window (tools/nbake.py level_image), the draw lists from
 *                PHYS_WIN, then the piece runs from L_PWIN; then the hidden screen's first 24 KB at $8000
@@ -35,18 +37,21 @@
 * Keys: UP forward, DOWN back, LEFT and RIGHT step sideways, F1 and F2 turn (as the PC's arrows and
 * the port's turn keys); N and P the next and the previous level (until the stairs' scripts, N6). The
 * mouse (step N4c, ptr.asm): the right joystick port moves the game's pointer, and a press of a button
-* is offered to the map screen's nodes as the PC's DispatchNodeEvent does (the arrows walk and turn).
+* is offered to the screen's nodes as the PC's DispatchNodeEvent does (the arrows walk and turn, a face
+* opens its member's inventory, step N4d: inv.asm, drawn by panel).
 * Built by scripts/n1.sh: lwasm -fobj, linked with ide.asm by lwlink (src/kern/n1.link) at $E000.
 
         INCLUDE rt.inc                  ide_mode, ide_lba (ide.asm)
         INCLUDE level.inc               the baker's symbols (L_MAZE, L_PIECES0, L_INFO, ...)
         INCLUDE ui.inc                  the interface's (tools/nui.py ui_bake)
+        INCLUDE inv.inc                 the inventory's RAM (inv.asm)
 
         SECTION code
         EXPORT  start
         IMPORT  ide_read
         IMPORT  uion,uioff,uilevel,uiinit,uparty,ucopyp,umsg,m_block,m_step
         IMPORT  pinit,ptick,pnew,pold,pshoff,pshon
+        IMPORT  iinit,idraw,irest,itails
 u_scr           EQU     $103D           ui.asm's: the screen the interface draws on
 u_from          EQU     $1088           and the one ucopyp copies from
 H_TXT           EQU     $10F4           the harness's: 1, the message at H_TBUF to be printed at the next key
@@ -202,6 +207,9 @@ start   orcc    #$50
         lbsr    uion
         lbsr    uiinit
         lbsr    pinit                   the pointer (ptr.asm): where the stick is, drawn with the first view
+        lda     #PHYS_UIC               the party's inventories (inv.asm)
+        sta     $FFA2
+        lbsr    iinit
         lbsr    uparty
         lda     #PHYS_SCRA              then copied to screen B
         sta     u_from
@@ -264,7 +272,12 @@ loop    lbsr    vsync
         ldx     #ptick                  the pointer moved, a press offered to the nodes: a move or a turn
         lbsr    bank
         clr     H_PT
-        tsta
+        tst     i_req                   the inventory opened, stepped or closed: the right part again
+        beq     @nq
+        pshs    a
+        lbsr    panel
+        puls    a
+@nq     tsta
         beq     @kb
         lbsr    act
         lbsr    draw
@@ -654,6 +667,8 @@ firq    pshs    d,x,u
 * bank: X = a routine of the interface's banked code (ptr.asm), run in interface mode; A is its answer
 bank    pshs    x
         lbsr    uion
+        lda     #PHYS_UIC               the inventory's page at $4000 (its code, list 2b)
+        sta     $FFA2
         puls    x
         jsr     ,x
         pshs    a
@@ -749,8 +764,46 @@ draw    inc     <H_STARTED
         lbsr    blocks
 @nd     inc     <H_DRAWN
         rts
-* blocks: uidirty 2, the party blocks drawn on the hidden screen; 1, copied from the screen on view to the
-* hidden one
+* panel: the screen's right part drawn again (i_req, set by ptr.asm pdisp: the inventory opened, another
+* member's, or closed): on the hidden screen (its view does not reach x 176), the inventory (idraw) or the
+* play screen's own pixels and the blocks (irest, uparty), then copied to the screen on view, the pointer off
+* it meanwhile, as the PC draws on page 2 and copies the area
+panel   lda     #1
+        sta     H_PNL
+        clr     i_req
+        lbsr    hidscr
+        stb     u_scr
+        ldx     #idraw
+        tst     i_mode
+        bne     @d
+        ldx     #irest
+        lbsr    bank
+        lbsr    uparty
+        ldx     #itails
+        lbsr    bank
+        bra     @c
+@d      lbsr    bank
+@c      ldx     #pshoff
+        lbsr    bank
+        lbsr    hidscr
+        sta     u_scr
+        stb     u_from
+        lbsr    ucopyp
+        ldx     #pshon
+        lbsr    bank
+        clr     H_PNL
+        rts
+
+* hidscr: A = the screen on view's first block, B = the hidden one's
+hidscr  ldb     #PHYS_SCRB
+        lda     #PHYS_SCRA
+        tst     <shown
+        beq     @x
+        exg     a,b
+@x      rts
+
+* blocks: uidirty 2, the party blocks (or the inventory) drawn on the hidden screen; 1, copied from the
+* screen on view to the hidden one
 blocks  lda     uidirty
         cmpa    #2
         beq     @b0
@@ -766,7 +819,12 @@ blocks  lda     uidirty
         lda     uidirty
         cmpa    #2
         bne     @cp
+        tst     i_mode
+        bne     @iv
         lbsr    uparty
+        bra     @d
+@iv     ldx     #idraw
+        lbsr    bank
         bra     @d
 @cp     lbsr    ucopyp
         ldx     #pshon

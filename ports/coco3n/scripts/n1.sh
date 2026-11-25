@@ -25,7 +25,8 @@ build() {
     lwasm --6809 -fobj -I$O -Isrc/kern -o $O/ui.o --list=$O/ui.lst --symbols src/kern/ui.asm
     lwasm --6809 -fobj -I$O -Isrc/kern -o $O/text.o --list=$O/text.lst --symbols src/kern/text.asm
     lwasm --6809 -fobj -I$O -Isrc/kern -o $O/ptr.o --list=$O/ptr.lst --symbols src/kern/ptr.asm
-    lwlink --format=decb --script=src/kern/n1.link --map=$O/n1.map -o $O/GAME.BIN $O/n1.o $O/ui.o $O/text.o $O/ptr.o $O/ide.o
+    lwasm --6809 -fobj -I$O -Isrc/kern -o $O/inv.o --list=$O/inv.lst --symbols src/kern/inv.asm
+    lwlink --format=decb --script=src/kern/n1.link --map=$O/n1.map -o $O/GAME.BIN $O/n1.o $O/ui.o $O/text.o $O/ptr.o $O/inv.o $O/ide.o
     lwasm --6809 -fobj -Isrc/kern -o $O/boot1.o src/boot/boot1.asm
     lwlink --format=decb --script=src/boot/boot1.link --map=$O/boot1.map -o $O/BOOT1.BIN $O/boot1.o $O/ide.o
     rm -f $O/BOOT.DSK
@@ -51,7 +52,8 @@ case $what in
     party=$("$PY" tools/n1check.py party)
     text=$("$PY" tools/n1check.py text)
     clicks=$("$PY" tools/n1check.py clicks)
-    docker_run env N1_OUT=/work/$O/shots ${N1_DEBUG:+N1_DEBUG=1} ${KEYS:+N1_KEYS="$KEYS"} N1_POKES="$pokes" N1_DOORS="$doors" N1_MAZE="$maze" N1_MONS="$mons" N1_MONSAT="$monsat" N1_PARTY="$party" N1_TEXT="$text" N1_CLICKS="$clicks" \
+    inv=$("$PY" tools/n1check.py inv)
+    docker_run env N1_OUT=/work/$O/shots ${N1_DEBUG:+N1_DEBUG=1} ${KEYS:+N1_KEYS="$KEYS"} N1_POKES="$pokes" N1_DOORS="$doors" N1_MAZE="$maze" N1_MONS="$mons" N1_MONSAT="$monsat" N1_PARTY="$party" N1_TEXT="$text" N1_CLICKS="$clicks" N1_INV="$inv" \
       mame coco3 -rompath /work/roms -ramsize 512K -ext multi -ext:multi:slot1 ide -ext:multi:slot4 fdc \
         -flop1 /work/$O/BOOT.DSK -hard3 /work/$O/CARD.chd -video none -sound none -nothrottle -skip_gameinfo -window \
         -nvram_directory /tmp/mame -cfg_directory /tmp/mame -homepath /tmp/mame -diff_directory /tmp/mamediff \

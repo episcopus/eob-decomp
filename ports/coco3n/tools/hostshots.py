@@ -13,6 +13,9 @@ a screenshot. tools/monref.py compares the model with them.
   hostshots.py pointer [OUT_DIR]  the fixture save and clicks where no node of the map screen is, a shot after each
                               (pointer-NN.png, pointer.json): the pointer's reference, at the screen's edges too
                               (step N4c, nui.py pointer)
+  hostshots.py inventory [OUT_DIR]  the inventory opened, stepped through the members and closed, on the fixture save
+                              and on edited copies with every state it shows (inv-RUN-NN.png, inventory.json;
+                              step N4d, nui.py inventory)
 
 The save's layout is whitepaper 5.11.1: the header at 05B2h (the level, the party's cell, its facing), the
 level states from 214Ah, 2,040 bytes each, the monsters at +4B0h, 30 records of 28 bytes (struct Monster).
@@ -116,9 +119,96 @@ def pointer(out: Path) -> int:
     return 0
 
 
+# the inventory (step N4d): a face opens it, the two arrows step through the members, the portrait closes it
+# (list 2b's nodes 31, 32 and 30, tools/nui.py inventory_nodes)
+FACE0, NEXT, PREV, CLOSE = (195, 30), (307, 42), (284, 42), (190, 15)
+INV_CLICKS = [FACE0] + [NEXT] * 6 + [PREV, CLOSE]
+CHAR, ITEM = 243, 14
+ITEMS = 0x5F2
+
+
+def inventory_save(base: bytes, bars: int) -> bytes:
+    """the fixture save with every state the inventory shows: members 4 and 5 made from member 3, the status
+    lines (1 dead, 2 unconscious, 3 poisoned and slowed, 4 poisoned, 5 paralysed), the food bar's three
+    colours, member 0 with an item in each of the 27 places (a quiver of 12, two rings), member 2 a quiver of
+    2; with `bars`, gBarGraphsOn (the HP bar instead of the text). New items are copies of item 356 in free
+    records (key -1), each its own icon"""
+    s = bytearray(base)
+    for w in (4, 5):
+        s[CHAR * w:CHAR * (w + 1)] = s[CHAR * 3:CHAR * 4]
+        s[CHAR * w] = w                               # a record's first byte is its index
+        s[CHAR * w + 2:CHAR * w + 13] = (b"FOURTH", b"FIFTH")[w - 4].ljust(11, b"\0")
+    hp = {1: -10, 2: 0}
+    food = {0: 10, 1: 25, 2: 33, 3: 0, 4: 19, 5: 100}
+    for w in range(6):
+        o = CHAR * w
+        if w in hp:
+            s[o + 0x1B] = hp[w] & 0xFF
+        s[o + 0x23] = food[w]
+    s[CHAR * 3 + 1] |= 2
+    s[CHAR * 3 + 0xE3] |= 0x80
+    s[CHAR * 4 + 1] |= 2
+    s[CHAR * 5 + 1] |= 4
+    free = [i for i in range(1, 500) if struct.unpack_from("<h", s, ITEMS + ITEM * i + 6)[0] == -1]
+    tmpl = s[ITEMS + ITEM * 356:ITEMS + ITEM * 357]
+    icons = iter(range(1, 0x59))
+
+    def new(icon):
+        i = free.pop(0)
+        r = bytearray(tmpl)
+        r[2] &= 0x7F
+        r[3] = icon
+        struct.pack_into("<hhh", r, 6, 0, i, i)       # a list of one: its own links
+        s[ITEMS + ITEM * i:ITEMS + ITEM * (i + 1)] = r
+        return i
+
+    def chain(ids):
+        for k, i in enumerate(ids):
+            struct.pack_into("<hh", s, ITEMS + ITEM * i + 8, ids[k - 1], ids[(k + 1) % len(ids)])
+        return ids[0]
+
+    for slot in range(27):
+        if slot == 16:
+            item = chain([new(next(icons)) for _ in range(12)])
+        else:
+            item = new(next(icons))
+        struct.pack_into("<h", s, 0x77 + 2 * slot, item)
+    struct.pack_into("<h", s, CHAR * 2 + 0x77 + 32, chain([new(0x30), new(0x31)]))
+    s[0x80EC] = bars
+    return bytes(s)
+
+
+def inventory(out: Path) -> int:
+    """the inventory opened from the first face, each member's in turn, the previous one, closed: on the
+    fixture save, on inventory_save's states, and on them with the bar graphs (inv-NAME-NN.png, inventory.json)"""
+    from port import playtest
+    from port.replay import game_dir
+    out.mkdir(parents=True, exist_ok=True)
+    base = (REPO / "eob" / "EOBDATA.SAV").read_bytes()
+    runs = {"fixture": base, "states": inventory_save(base, 0), "bars": inventory_save(base, 1)}
+    exe = REPO / "build" / "port" / "eob-port-headless"
+    for name, save in runs.items():
+        sp = out / ("inv-%s.SAV" % name)
+        sp.write_bytes(save)
+        gd = game_dir(out / ("inv-%s-game" % name), sp)
+        script = "save inv\nwait 40000\nkey ENTER\nwait 6000\nshot start\n" + "".join(
+            "click %d %d\nwait 1500\nshot %02d\n" % (x, y, i) for i, (x, y) in enumerate(INV_CLICKS))
+        res = playtest.play("hostshots-inv-" + name, playtest.parse(script), exe, {"inv": gd}, {})
+        if res.problems or len(res.shots) != len(INV_CLICKS) + 1:
+            print("hostshots: inventory %s: %s" % (name, "; ".join(res.problems) or "%d shots" % len(res.shots)))
+            return 1
+        for i, s in enumerate(res.shots):
+            (out / ("inv-%s-%02d.png" % (name, i))).write_bytes(s.read_bytes())
+        print("hostshots: inventory %s: %d shots" % (name, len(res.shots)))
+    (out / "inventory.json").write_text(json.dumps({"runs": list(runs), "clicks": INV_CLICKS}) + "\n")
+    return 0
+
+
 def main(argv) -> int:
     from port import playtest
     from port.replay import game_dir
+    if argv[1:2] == ["inventory"]:
+        return inventory(Path(argv[2]) if len(argv) > 2 else HERE.parent / "build" / "hostshots")
     if argv[1:2] == ["pointer"]:
         return pointer(Path(argv[2]) if len(argv) > 2 else HERE.parent / "build" / "hostshots")
     if argv[1:2] == ["walk"]:

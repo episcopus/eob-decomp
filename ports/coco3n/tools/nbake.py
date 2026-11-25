@@ -709,7 +709,7 @@ WIN_BASE = 0x6000            # the window (slots 3 to 6): the draw lists, then t
 WIN_SIZE = 0x8000
 PHYS_LEVEL = 0x20            # the level's tables, two blocks
 PHYS_WIN = 0x22              # the window's first physical block; it takes as many as it needs, up to WIN_MAX
-WIN_MAX = 8
+WIN_MAX = 7                  # (the eighth, 29h, is the inventory's page since step N4d: tools/nui.py PHYS_UIC)
 PHYS_UI = 0x2A               # the interface's pages for the whole game (step N4, docs/PLAN.md 4.4), six blocks
 # the physical blocks a level's native blocks and sprites may take, in order: below the tables, the six that
 # boot1 runs in (free once the program runs; START.IMG has the screens and the interface, the program reads
@@ -1090,10 +1090,11 @@ def cmd_level(a) -> int:
             blocks.append(scr[k * PAGE:(k + 1) * PAGE])
             phys.append(base + k)
     import nui
-    ui, usym = nui.ui_bake(lv, (REPO / "eob" / "EOBDATA.SAV").read_bytes(), b.top, b.bottom, b.view, playfield_page())
-    for k, pg in enumerate(ui):
+    ui, usym = nui.ui_bake(lv, (REPO / "eob" / "EOBDATA.SAV").read_bytes(), b.top, b.bottom, b.view, playfield_page(),
+                           b.screen)
+    for k, pg in ui:
         blocks.append(pg)
-        phys.append(PHYS_UI + k)
+        phys.append(k)
     (out / "START.IMG").write_bytes(image(blocks, phys))
     with open(out / "ui.inc", "w") as f:
         f.write("* the interface's symbols, from tools/nui.py ui_bake (do not edit)\n")

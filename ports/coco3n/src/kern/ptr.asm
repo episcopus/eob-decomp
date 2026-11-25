@@ -32,6 +32,7 @@
 
         INCLUDE level.inc
         INCLUDE ui.inc
+        INCLUDE inv.inc
 
         SECTION uitext
         EXPORT  pinit,ptick,pnew,pold,pshoff,pshon
@@ -65,6 +66,7 @@ p_k             EQU     $1B1B           counters
 p_k2            EQU     $1B1C
 p_k3            EQU     $1B1D
 p_t             EQU     $1B1E
+p_cnt           EQU     $1B1F           pdisp: the list's nodes
 p_ra            EQU     $1B20           screen A's: drawn (1), its x (word) and y, then what it covers (144)
 p_rb            EQU     $1BB4           screen B's (to $1C47)
 p_pd            EQU     $1C48           the shape cut for x even, then odd: 16 lines of 9 (mask, pair) (to $1E87)
@@ -319,26 +321,34 @@ adc     clr     ,-s
         lsra
         rts
 
-* pdisp: B = the press (1 the left button, 2 the right) at the pointer, offered to list 1b's nodes in
-* order (U_NODES: x, x + w, y, y + h, the presses taken, the callback's kind, its argument). A = a move's
-* key bits, 0 none
+* pdisp: B = the press (1 the left button, 2 the right) at the pointer, offered to the screen's nodes in
+* order: list 1b's (U_NODES) on the map screen, list 2b's (I_NODES, in the inventory's page, which bank maps
+* at $4000) while the inventory is up; each node x, x + w, y, y + h, the presses taken, the callback's kind,
+* its argument (tools/nui.py node_table). A = a move's key bits, 0 none. The inventory's callbacks set
+* i_mode, p_sel and i_req, and n1.asm draws the screen's right part again
 pdisp   stb     p_c
         clr     p_n
         clr     p_r
         ldx     #U_NODES
+        lda     #NNODES
+        tst     i_mode
+        beq     @l
+        ldx     #I_NODES
+        lda     #NNODES2
+@l      sta     p_cnt
 @n      lda     6,x
         anda    p_c
-        beq     @nx
+        lbeq    @nx
         ldd     p_x
         cmpd    ,x
-        blo     @nx
+        lblo    @nx
         cmpd    2,x
-        bhs     @nx
+        lbhs    @nx
         lda     p_y
         cmpa    4,x
-        blo     @nx
+        lblo    @nx
         cmpa    5,x
-        bhs     @nx
+        lbhs    @nx
         ldb     p_n                     a hit: logged
         cmpb    #8
         bhs     @cb
@@ -351,28 +361,67 @@ pdisp   stb     p_c
         deca
         bne     @mo
         lda     8,x                     1, a member's select: the slot, when it holds a character
-        ldb     #32
-        mul
-        ldu     #PARTY
-        lda     d,u
-        bita    #1
+        bsr     @mem
         beq     @st
         lda     8,x
         sta     p_sel
         bra     @nx
 @mo     deca
-        bne     @st
+        bne     @k3
         lda     8,x                     2, a move or a turn: its key bits
         bra     @end
-@st     clra                            3 (or a select refused): the walk ends
+@k3     deca                            3: the walk ends (the others: later steps)
+        beq     @st
+        deca
+        bne     @k5
+        lda     8,x                     4, OpenInventory: the slot's inventory, when it holds a character
+        bsr     @mem
+        beq     @st
+        lda     8,x
+        sta     p_sel
+        lda     #1
+        sta     i_mode
+        bra     @rq
+@k5     deca                            5, 6: SelectNextMember, SelectPrevMember: the next character, wrapping
+        cmpa    #2
+        beq     @cl
+        ldb     p_sel
+@sn     tsta
+        bne     @dn
+        incb
+        cmpb    #6
+        blo     @ck
+        clrb
+        bra     @ck
+@dn     decb
+        bpl     @ck
+        ldb     #5
+@ck     pshs    a,b
+        tfr     b,a
+        bsr     @mem
+        puls    a,b
+        beq     @sn
+        stb     p_sel
+        bra     @rq
+@cl     clr     i_mode                  7, RestorePortraitPanel: the blocks again, gCursorSlot 0
+        clr     i_cur
+@rq     lda     #1
+        sta     i_req
+@st     clra                            the walk ends
         bra     @end
 @nx     leax    9,x
         inc     p_r
         lda     p_r
-        cmpa    #NNODES
-        blo     @n
+        cmpa    p_cnt
+        lblo    @n
         clra
 @end    inc     p_clk
+        rts
+@mem    ldb     #32                     A = a slot: Z clear when it holds a character (MemberIs(slot, 1))
+        mul
+        ldu     #PARTY
+        lda     d,u
+        bita    #1
         rts
 
 * pshoff, pshon: the pointer off the screen on view, on it at p_x, p_y; pnew: on the hidden screen (draw,

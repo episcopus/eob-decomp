@@ -305,3 +305,30 @@ at the moment the program had the interface's page mapped there for the stick, s
 page. It now waits for the level's page to be back.
 
 ![The CoCo after a click on the forward arrow, and the PC's pointer beside the CoCo's](docs/img/n4c-pointer.png)
+
+## N4d: the inventory (2026-11-25)
+
+A click on a character's face now opens the inventory, as on the PC: the portrait, the name, hit points and food,
+a status line, and the 27 places where items go, with each item's icon. The two arrows at the top step through the
+party; a click on the portrait closes it. While it is up the party can still walk with the arrows.
+
+The model was proven against the PC game first, on its own saves: the fixture party opened, stepped through and
+closed, then an edited save with six characters in every state the screen shows (dead, unconscious, poisoned,
+slowed by poison, paralysed, hungry and starving), one character carrying 27 items and 12 arrows, and the same
+again with the hit points drawn as bars. All 27 shots match. Two things turned up. The PC ate one point of food
+during the test, its food timer firing before the first shot, which moved the food bar by a pixel and once
+changed its colour. And closing the inventory leaves two short lines below each character's frame, because the PC
+copies the whole area back where it normally copies 50 lines per character; the lines stay until the next time
+the inventory opens. The CoCo does the same.
+
+Memory was the real work. The inventory's background is 12 KB on screen; encoded line by line as runs, raw bytes
+and copies of the line above it takes 1.5 KB. Closing has to put the play screen's own picture back under the
+characters, and the marble at the bottom does not pack (4.9 KB), so it lives in a page of item icons, and 14 icons
+moved into the inventory's new page to make room. That page is the eighth page of the view's window, which no level
+ever used, so the levels lose nothing.
+
+In MAME, 269 screens all match the model, among them twelve inventories the harness set up and 103 clicks that
+each did what the decomp's rule says. Opening takes about half a second, three quarters with every place full;
+closing 0.8 to 1.1 s.
+
+![The PC's inventory (left) and the CoCo's (right), the same character](docs/img/n4d-inventory.png)

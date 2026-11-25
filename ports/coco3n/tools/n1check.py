@@ -95,9 +95,9 @@ def main(argv) -> int:
     mazes = {}
     monsters = {}
     screens = {}
-    nodes = nui.map_nodes()
     clicker = nui.Game(nb.Level(1), (nb.REPO / "eob" / "EOBDATA.SAV").read_bytes())   # gInventoryMember, MemberIs
     clicks = 0
+    tails = []                                # the frames' tails a close of the inventory left (step N4d)
     for row in rows:
         name, cell, d, n = row[:4]
         cell, d, n = int(cell), int(d), int(n)
@@ -110,8 +110,18 @@ def main(argv) -> int:
             b.lv.maze[:] = mazes[n]           # a level's pack read again: its maze and monsters as the file has them
             b.decor.mons.recs = list(monsters[n])
         game = None
-        ptr = jreq = click = None
+        ptr = jreq = click = inv = sel = None
+        closed = False
         for e in row[4:]:
+            if e.startswith("I="):            # an INV shot: the harness set the inventories and opened member S's
+                inv = bytes.fromhex(e[2:])
+                continue
+            if e.startswith("S="):
+                sel = int(e[2:])
+                continue
+            if e == "X":                      # an INVX shot: and closed it
+                closed = True
+                continue
             if e.startswith("A="):            # the pointer, as the program had it (step N4c)
                 ptr = tuple(int(v) for v in e[2:].split(","))
                 continue
@@ -137,23 +147,29 @@ def main(argv) -> int:
         lv, top, bottom = b.lv, b.top, b.bottom
         if click is not None:
             clicks += 1
-            bt, sel, called = click.split(":")
+            bt, csel, called, mode = click.split(":")
             called = [int(v) for v in called.split(".")] if called else []
             plv, pc, pd = prev
             if ptr != nui.stick_pointer(*jreq):
                 moves += 1
                 print("n1check: %s: the pointer is at %s, the stick %s puts it at %s" % (name, ptr, jreq, nui.stick_pointer(*jreq)))
-            want_calls, move = nui.dispatch_click(nodes, clicker, ptr[0], ptr[1], int(bt),
+            was = clicker.panel_mode
+            want_calls, move = nui.dispatch_click(nui.screen_nodes(clicker), clicker, ptr[0], ptr[1], int(bt),
                                                   nui.wall_ahead_handler(levels[plv].lv, pc, pd))
+            if was and not clicker.panel_mode:
+                tails = clicker.tails
             want = expect_move(levels[plv].lv, pc, pd, move) if move else prev
-            if called != want_calls or int(sel) != clicker.inventory_member or want != (n, cell, d):
+            if (called != want_calls or int(csel) != clicker.inventory_member or want != (n, cell, d)
+                    or int(mode) != clicker.panel_mode):
                 moves += 1
-                print("n1check: %s: button %s at %s called nodes %s, member %s, the party %s; the rule: %s, %d, %s"
-                      % (name, bt, ptr, called, sel, (n, cell, d), want_calls, clicker.inventory_member, want))
+                print("n1check: %s: button %s at %s called nodes %s, member %s, mode %s, the party %s; the rule: %s, %d, %d, %s"
+                      % (name, bt, ptr, called, csel, mode, (n, cell, d), want_calls, clicker.inventory_member,
+                         clicker.panel_mode, want))
             if move in ("UP", "DOWN", "LEFT", "RIGHT"):
                 tw.draw(nui.WALK_STEP if want[1] != pc else nui.WALK_BLOCKED)
                 ver += 1
-        elif prev is not None and not name.endswith(("POKE.png", "DOOR.png", "MONS.png", "PARTY.png", "TEXT.png")):
+        elif prev is not None and not name.endswith(("POKE.png", "DOOR.png", "MONS.png", "PARTY.png", "TEXT.png",
+                                                       "INV.png", "INVX.png")):
             key = name.split("-", 1)[1][:-4]
             want = expect_move(levels[prev[0]].lv, prev[1], prev[2], key)
             if want != (n, cell, d):
@@ -164,7 +180,15 @@ def main(argv) -> int:
                 tw.draw(nui.WALK_STEP if want[1] != prev[1] else nui.WALK_BLOCKED)
                 ver += 1
         prev = (n, cell, d)
+        if inv is not None:
+            game.inv_from_table(inv)
+            game.panel_mode, game.inventory_member = 1, sel
+        if closed:
+            tails = nui.tailed(game)
+        if game is None and (clicker.panel_mode or tails):
+            game = clicker                    # the clicks' state: the fixture's party, the inventory or the tails
         if game is not None:
+            game.tails = tails
             g = bytearray(ui_screen(b, d, game))
         else:
             if (n, d) not in screens:        # the play screen, the party's blocks and the compass of the facing
@@ -305,11 +329,13 @@ def text_specs():
 
 
 def click_specs():
-    """the clicks of lua/n1.lua's N1_CLICKS (step N4c), as stick readings and a button: jx,jy,b. One inside
-    each of the map screen's 38 nodes (the reading whose pointer is nearest the box's centre; the right
-    button for the name strips, which take no other), in list 1b's order, so the view's first and the arrows
-    late (they move the party); then the right button on a face and on an arrow (the nodes take both), and
-    places where no node is"""
+    """the clicks of lua/n1.lua's N1_CLICKS (steps N4c, N4d), as stick readings and a button: jx,jy,b. One inside
+    each of the map screen's 38 nodes (the reading whose pointer is nearest the box's centre; the right button
+    for the name strips, which take no other), in list 1b's order, so the view's first and the arrows late (they
+    move the party), a face's opening the inventory and the portrait's click closing it after; then the
+    inventory: opened from the first face, the next member's to the wrap, the previous one's, a click in each of
+    list 2b's nodes in its order (the arrows walk with it open), closed. Then the right button on a face and on
+    an arrow (the nodes take both), and places where no node is"""
     import nui
     out = []
 
@@ -322,15 +348,55 @@ def click_specs():
                     dd = (2 * x - x0 - x1) ** 2 + (2 * y - y0 - y1) ** 2
                     if best is None or dd < best[0]:
                         best = (dd, jx, jy)
-        return best[1:]
+        return best[1:] if best else None
 
-    nodes = nui.map_nodes()
-    for n in nodes:
-        out.append(reach(n.x, n.y, n.x + n.w, n.y + n.h) + (1 if n.flags & nui.NODE_LEFT_PRESS else 2,))
-    out.append(reach(256, 10, 289, 43) + (2,))          # the second face, the right button
+    g = nui.Game(nb.Level(1), (nb.REPO / "eob" / "EOBDATA.SAV").read_bytes())
+    inv = nui.inventory_nodes()
+
+    def click(n, b=None):
+        r = reach(n.x, n.y, n.x + n.w, n.y + n.h)
+        if r is None:
+            return
+        b = b or (1 if n.flags & nui.NODE_LEFT_PRESS else 2)
+        out.append(r + (b,))
+        nui.dispatch_click(nui.screen_nodes(g), g, *nui.stick_pointer(*r), b)
+
+    for n in nui.map_nodes():
+        click(n)
+        if g.panel_mode:
+            click(inv[30])                              # the portrait: closed
+    click(nui.map_nodes()[12])                          # the first face: its inventory
+    for _ in range(4):
+        click(inv[31])                                  # the next member's (four members: back to the first)
+    click(inv[32])                                      # the previous one's
+    for i, n in enumerate(inv):
+        if i not in (30, 31, 32):
+            click(n)
+    click(inv[30])
+    out.append(reach(256, 10, 289, 43) + (2,))          # the second face, the right button: its inventory
+    out.append(reach(181, 3, 213, 35) + (1,))           # closed
     out.append(reach(24, 128, 45, 144) + (2,))          # the forward arrow, the right button
     out += [(32, 19, 1), (62, 54, 1), (20, 61, 2), (0, 0, 1)]   # (160, 59), (310, 168), (100, 190), (0, 0)
     return " ".join("%d,%d,%d" % c for c in out)
+
+
+def inv_specs():
+    """the inventories of lua/n1.lua's N1_INV (step N4d): tools/hostshots.py inventory_save's states (every
+    status line, the food bar's colours, all 27 places, quivers of 12 and 2), each member's, with the hit points
+    as text and as bars: sel:party table:inventories, in hex"""
+    import hostshots
+    import nui
+    lv = nb.Level(1)
+    base = (nb.REPO / "eob" / "EOBDATA.SAV").read_bytes()
+    out = []
+    for bars in (0, 1):
+        g = nui.Game(lv, hostshots.inventory_save(base, bars))
+        t = party_table(g)
+        t[4 * nui.MEMBER + 26] = t[5 * nui.MEMBER + 26] = 3    # members 4 and 5 are member 3's copies: its portrait
+        t = t.hex()
+        iv = b"".join(nui.inventory_record(g, w) for w in range(6)).hex()
+        out += ["%d:%s:%s" % (w, t, iv) for w in range(6) if g.members[w].status & 1]
+    return " ".join(out)
 
 
 def pointer_over(g: bytearray, b, x: int, y: int):
@@ -369,6 +435,9 @@ if __name__ == "__main__":
         sys.exit(0)
     if sys.argv[1:2] == ["text"]:
         print(text_specs())
+        sys.exit(0)
+    if sys.argv[1:2] == ["inv"]:
+        print(inv_specs())
         sys.exit(0)
     if sys.argv[1:2] == ["clicks"]:
         print(click_specs())
