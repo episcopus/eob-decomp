@@ -64,6 +64,18 @@ def _move(lv, cell, d, key):
     return cell, d
 
 
+def ui_screen(b, d, game=None) -> bytes:
+    """the play screen as the program draws it around the view (step N4a): the model's party blocks
+    (tools/nui.py, the fixture save's party, or `game`) and DrawCompass for facing d, through the colour
+    rule (npal.convert_ui: INVENT's panel art and the solid colours by solid_slot, the shapes by
+    picture_slot)"""
+    import nui
+    save = (nb.REPO / "eob" / "EOBDATA.SAV").read_bytes()
+    page, kind = nui.party_page(b.lv, save, facing=d, game=game)
+    kind = [1 if k == nui.KIND_PANEL else k for k in kind]
+    return npal.convert_ui(page, kind, b.lv.cols, b.top, b.bottom, b.view)
+
+
 def main(argv) -> int:
     shots = Path(argv[1])
     play = nb.playfield_page()
@@ -88,14 +100,19 @@ def main(argv) -> int:
         if prev is not None and prev[0] != n:
             b.lv.maze[:] = mazes[n]           # a level's pack read again: its maze and monsters as the file has them
             b.decor.mons.recs = list(monsters[n])
+        game = None
         for e in row[4:]:
+            if e.startswith("P="):            # a PARTY shot: the harness set the program's party table
+                import nui
+                game = nui.Game(b.lv, (nb.REPO / "eob" / "EOBDATA.SAV").read_bytes()).from_table(bytes.fromhex(e[2:]))
+                continue
             if e.startswith("M="):            # a MONS shot: the harness set the level's monsters
                 b.decor.mons.recs = from_engine(bytes.fromhex(e[2:]))
                 continue
             dc, ds, k = (int(v) for v in e.split(":"))   # a DOOR shot: the harness set a wall type in the maze
             b.lv.maze[dc * 4 + ds] = k
         lv, top, bottom = b.lv, b.top, b.bottom
-        if prev is not None and not name.endswith(("POKE.png", "DOOR.png", "MONS.png")):
+        if prev is not None and not name.endswith(("POKE.png", "DOOR.png", "MONS.png", "PARTY.png")):
             key = name.split("-", 1)[1][:-4]
             want = expect_move(levels[prev[0]].lv, prev[1], prev[2], key)
             if want != (n, cell, d):
@@ -103,9 +120,12 @@ def main(argv) -> int:
                 print("n1check: %s: the party is on level %d at %d facing %d, the rule says %d, %d, %d"
                       % (name, n, cell, d, *want))
         prev = (n, cell, d)
-        if (n, d) not in screens:            # the play screen with the compass of the facing (DrawCompass)
-            screens[n, d] = npal.convert_play(nb.with_compass(play, d), lv.cols, b.top, b.bottom, b.view)
-        g = bytearray(screens[n, d])
+        if game is not None:
+            g = bytearray(ui_screen(b, d, game))
+        else:
+            if (n, d) not in screens:        # the play screen, the party's blocks and the compass of the facing
+                screens[n, d] = ui_screen(b, d)
+            g = bytearray(screens[n, d])
         v = b.native_gime(cell, d)
         for y in range(120):
             g[y * 160:y * 160 + 88] = v[y * 88:(y + 1) * 88]
@@ -167,6 +187,52 @@ def mon_specs():
     return " ".join(out)
 
 
+def party_table(game=None) -> bytearray:
+    """the program's party table for the fixture save (tools/nui.py member_record), 196 bytes"""
+    import nui
+    lv = nb.Level(1)
+    save = (nb.REPO / "eob" / "EOBDATA.SAV").read_bytes()
+    g = game or nui.Game(lv, save)
+    return bytearray(b"".join(nui.member_record(g, w) for w in range(6))
+                     + bytes([g.spell_flags, g.bar_graphs_on, g.moving_member & 0xFF, 0]))
+
+
+def party_specs():
+    """party states for lua/n1.lua's N1_PARTY (the table's 196 bytes in hex), each a branch of RedrawMember
+    and what it calls: hit points (wounded, unconscious, dead), poison, the bar graphs, the last damage, each
+    action label, a busy hand, the frames (outline, hatch, both), invisibility, gPartySpellFlags,
+    "Swapping", empty hands, CanUseHand 0, paralysis, and the third row (across the split)"""
+    import nui
+    t0 = party_table()
+    M = nui.MEMBER
+
+    def st(**kw):
+        t = bytearray(t0)
+        for (w, off), v in kw.get("f", {}).items():
+            if off == 22:
+                t[M * w + 22:M * w + 24] = v.to_bytes(2, "big")
+            else:
+                t[M * w + off] = v & 0xFF
+        for k, v in kw.get("g", {}).items():
+            t[192 + k] = v & 0xFF
+        if kw.get("third"):
+            t[4 * M:5 * M] = t[0:M]
+            t[5 * M:6 * M] = t[M:2 * M]
+            t[4 * M + 26], t[5 * M + 26] = 0, 1
+        return t
+    hps = {(0, 12): 5, (1, 12): 0, (2, 12): -10, (3, 0): 3}
+    out = [
+        st(f=hps),
+        st(f={**hps, (3, 12): -3}, g={1: 1}),
+        st(f={(0, 15): 7, (1, 15): 12, (0, 16): -1, (0, 17): -2, (2, 16): -3, (2, 17): -4, (3, 16): 9, (3, 14): 2}),
+        st(f={(0, 22): 0x0002, (1, 22): 0x0008, (2, 22): 0x000A, (3, 22): 0x0004}),
+        st(f={(0, 22): 0x0002, (0, 18): 0xFF, (0, 19): 0xFF, (1, 21): 0, (2, 0): 5}, g={0: 0x30, 2: 1}),
+        st(third=True, f={(4, 12): 3, (5, 15): 4}),
+        st(third=True, f={(4, 12): 3, (5, 16): -3}, g={1: 1}),
+    ]
+    return " ".join(t.hex() for t in out)
+
+
 def pokes(lv, k=40):
     """`k` (cell, facing) pairs spread over the level's floor, for lua/n1.lua's N1_POKES"""
     cells = nb.sample_cells(lv, k)
@@ -176,6 +242,9 @@ def pokes(lv, k=40):
 if __name__ == "__main__":
     if sys.argv[1:2] == ["pokes"]:
         print(pokes(nb.Level(1), int(sys.argv[2])))
+        sys.exit(0)
+    if sys.argv[1:2] == ["party"]:
+        print(party_specs())
         sys.exit(0)
     if sys.argv[1:2] == ["mons"]:
         print(mon_specs())

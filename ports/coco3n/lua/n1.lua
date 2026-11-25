@@ -21,7 +21,8 @@ end
 local log = assert(io.open(out .. "/shots.txt", "w"))
 local lchange = {}
 local tstart, times = nil, {}
-local tap1 = sp:install_write_tap(0xF0, 0xF0, "n1start", function(o, d, mk) tstart = m.time:as_double() end)
+local tap1 = sp:install_write_tap(0xF0, 0xF0, "n1start", function(o, d, mk) tstart = m.time:as_double()
+  if os.getenv("N1_DEBUG") then print(string.format("draw %d: uidirty %d", d, sp:read_u8(0x10F0))) end end)
 local tap2 = sp:install_write_tap(0xF1, 0xF1, "n1drawn", function(o, d, mk)
   if tstart then times[#times + 1] = m.time:as_double() - tstart end
 end)
@@ -47,6 +48,12 @@ local function splittap(name)
     end
   end
 end
+local uit, uilast, uisum = {}, nil, {}
+local tap5 = sp:install_write_tap(0x10F2, 0x10F2, "n1ui", function(o, d, mk)
+  local t = m.time:as_double()
+  if uilast then uisum[uilast[1]] = (uisum[uilast[1]] or 0) + t - uilast[2]; uit[uilast[1]] = (uit[uilast[1]] or 0) + 1 end
+  uilast = (d ~= 0xFF) and {d, t} or nil
+end)
 local tap3 = sp:install_write_tap(0xFFB5, 0xFFB5, "n1top", splittap("irq top"))
 local tap4 = sp:install_write_tap(0xFFBF, 0xFFBF, "n1bot", splittap("firq bottom"))
 local function state()
@@ -172,6 +179,19 @@ for c0, d0, hx in string.gmatch(os.getenv("N1_MONS") or "", "(%d+):(%d+):(%x+)")
   m.screens[":screen"]:snapshot(out .. "/" .. name)
   log:write(string.format("%s %d %d %d M=%s\n", name, c, d, lv, hx))
 end
+-- N1_PARTY "hex ...": on the level the party is on, the harness writes the program's party table (196
+-- bytes at $1700, src/kern/ui.asm), asks for the blocks to be drawn again ($10F0 = 2, as a level change does)
+-- and turns right: NN-PARTY.png, the table logged as P=hex
+for hx in string.gmatch(os.getenv("N1_PARTY") or "", "(%x+)") do
+  for i = 0, #hx / 2 - 1 do sp:write_u8(0x1700 + i, tonumber(hx:sub(2 * i + 1, 2 * i + 2), 16)) end
+  sp:write_u8(0x10F0, 2)
+  n = n + 1
+  press(6, 0x20)
+  c, d, lv = state()
+  local name = string.format("%02d-PARTY.png", n)
+  m.screens[":screen"]:snapshot(out .. "/" .. name)
+  log:write(string.format("%s %d %d %d P=%s\n", name, c, d, lv, hx))
+end
 log:close()
 if splitlog then splitlog:close() end
 local sum, lo, hi = 0, 1e9, 0
@@ -184,5 +204,8 @@ if #lchange > 0 then
   print(string.format("n1: %d level changes, from the key to the new level's view (to 10 ms): mean %.2f s, min %.2f, max %.2f",
     #lchange, sl / #lchange, ll, hl))
 end
-tap1, tap2 = nil, nil
+for k = 0, 5 do
+  if uit[k] then print(string.format("n1: party block %d: %d draws, mean %.1f ms", k, uit[k], 1000 * uisum[k] / uit[k])) end
+end
+tap1, tap2, tap5 = nil, nil, nil
 m:exit()

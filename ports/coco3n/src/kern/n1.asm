@@ -34,10 +34,16 @@
 
         INCLUDE rt.inc                  ide_mode, ide_lba (ide.asm)
         INCLUDE level.inc               the baker's symbols (L_MAZE, L_PIECES0, L_INFO, ...)
+        INCLUDE ui.inc                  the interface's (tools/nui.py ui_bake)
 
         SECTION code
         EXPORT  start
         IMPORT  ide_read
+        IMPORT  uion,uioff,uilevel,uiinit,uparty,ucopyp
+u_scr           EQU     $103D           ui.asm's: the screen the interface draws on
+u_from          EQU     $1088           and the one ucopyp copies from
+uidirty         EQU     $10F0           a level change: 2, the party blocks to draw on the hidden screen before
+*                                       it is shown; 1, to copy from it to the other once it is
 
 MAP             EQU     $0C00
 BUF             EQU     $0400           a sector: the card's directory, LEVELS.PAK's index, a pack's header
@@ -174,8 +180,22 @@ start   orcc    #$50
         sta     $FFA2
         lda     #$FF
         sta     <curpg
-        lda     #1                      level 1 from LEVELS.PAK (START.IMG has only the screens)
+        lda     #1                      level 1 from LEVELS.PAK (START.IMG has the screens and the interface)
         lbsr    loadlvl
+        lbsr    uilevel
+        clr     uidirty
+        lda     #PHYS_SCRA              the party's state, then its blocks on both screens (step N4a)
+        sta     u_scr
+        lbsr    uion
+        lbsr    uiinit
+        lbsr    uparty
+        lda     #PHYS_SCRA              then copied to screen B
+        sta     u_from
+        lda     #PHYS_SCRB
+        sta     u_scr
+        lbsr    ucopyp
+        lda     #$FF
+        sta     <curpg
         lda     #$80                    graphics, one line a row
         sta     $FF98
         lda     #$3E                    200 lines, 160 bytes a line, 16 colours
@@ -334,7 +354,10 @@ step    andb    #3
 * newlvl: A = a level, 1 to 12: its pack read, the party where it starts there, its colours shown
 * with its first view
 newlvl  lbsr    loadlvl
+        lbsr    uilevel
         inc     <newpal
+        lda     #2                      the blocks' portraits and icons in the new level's colours
+        sta     uidirty
 * arrive: the level, the party's cell and facing from the level's L_INFO
 arrive  lda     L_INFO
         sta     <level
@@ -481,6 +504,8 @@ compass ldb     <shown
         cmpa    ,x
         beq     @x
         sta     ,x
+        lda     #PHYS_UI                the icons' bytes are in the interface's data page
+        sta     $FFA1
         lda     <shown
         ldb     #PHYS_SCRB+2
         tsta
@@ -513,9 +538,10 @@ compass ldb     <shown
         bne     @row
         dec     <tmp
         bne     @r
+        lda     #PHYS_LEVEL
+        sta     $FFA1
 @x      rts
-ctab    FDB     cdata,cdata+476,cdata+952,cdata+1428
-cdata   INCLUDEBIN compass.bin
+ctab    FDB     U_CDATA,U_CDATA+476,U_CDATA+952,U_CDATA+1428
 
 * vsync: wait for the next vertical border (irq counts them)
 vsync   ldd     <H_FRAMES
@@ -642,7 +668,11 @@ draw    inc     <H_STARTED
         lbsr    blit
         lbsr    ovl
         lbsr    compass
-        lda     <shown                  show the screen just drawn, at the next vertical border
+        lda     uidirty                 the blocks again on the screen drawn, before it is shown
+        cmpa    #2
+        bne     @nu
+        lbsr    blocks
+@nu     lda     <shown                  show the screen just drawn, at the next vertical border
         eora    #1
         sta     <shown
         beq     @a
@@ -652,7 +682,30 @@ draw    inc     <H_STARTED
 @s      std     <flipto
 @w      ldd     <flipto                 irq clears it once shown
         bne     @w
-        inc     <H_DRAWN
+        lda     uidirty                 and copied to the other, now hidden
+        cmpa    #1
+        bne     @nd
+        lbsr    blocks
+@nd     inc     <H_DRAWN
+        rts
+* blocks: uidirty 2, the party blocks drawn on the hidden screen; 1, copied from the screen on view to the
+* hidden one
+blocks  ldb     #PHYS_SCRB
+        lda     #PHYS_SCRA
+        tst     <shown
+        beq     @b
+        exg     a,b
+@b      stb     u_scr
+        sta     u_from
+        lda     uidirty
+        cmpa    #2
+        bne     @cp
+        lbsr    uparty
+        bra     @d
+@cp     lbsr    ucopyp
+@d      dec     uidirty
+        lda     #$FF
+        sta     <curpg
         rts
 
 * build: the map of 330 block numbers (BuildViewBlockMap, src/EOV4.C:468, by the baker's pieces)

@@ -172,6 +172,57 @@ def convert_play(play: bytes, cols, top, bottom, vtab) -> bytes:
     return bytes(out)
 
 
+def solid_slot(cols, top, bottom, y, idx, rule="shared", _cache={}):
+    """a solid interface colour the program draws (text, fills, lines, panels, bars; step N4, docs/PLAN.md
+    4.4) at line y: never dithered, the nearest of the colours its line may use. rule "shared": above the
+    guard's end the five shared slots only, as the play screen's panels (panel_slot); "band": above the
+    split the level's sixteen, on the guard lines the shared five; below, the interface's sixteen"""
+    if y >= GUARD[1]:
+        allowed = bottom
+    elif rule == "band" and y < SPLIT:
+        allowed = top
+    else:
+        allowed = top[:NSHARED]
+    key = (tuple(allowed), cols[idx])
+    r = _cache.get(key)
+    if r is None:
+        r = _cache[key] = allowed.index(nearest(cols[idx], allowed))
+    return r
+
+
+def picture_slot(cols, top, bottom, vtab, x, y, idx):
+    """a picture the program draws (a portrait, an item icon; step N4) at (x, y): dithered at its place on
+    screen through the colours of its line: the level's sixteen above the split (the view's tables), the
+    shared five on the guard lines, the interface's sixteen below"""
+    if y < SPLIT:
+        return vtab[(y & 1) * 2 + (x & 1)][idx]
+    if y < GUARD[1]:
+        return dither_slot(cols[idx], top[:NSHARED], x, y)
+    return dither_slot(cols[idx], bottom, x, y)
+
+
+def convert_ui(page: bytes, kind, cols, top, bottom, vtab, rule="shared") -> bytes:
+    """a screen the program has drawn on, in the GIME's form: each pixel by what drew it (kind: 0 the play
+    screen's picture, convert_play's rule; 1 a solid interface colour, solid_slot; 2 a picture,
+    picture_slot); the view's pixels through the view's tables"""
+    out = bytearray(32000)
+    for y in range(200):
+        for x in range(0, 320, 2):
+            px = []
+            for xx in (x, x + 1):
+                v, k = page[y * 320 + xx], kind[y * 320 + xx]
+                if k == 1:
+                    px.append(solid_slot(cols, top, bottom, y, v, rule))
+                elif k == 2:
+                    px.append(picture_slot(cols, top, bottom, vtab, xx, y, v))
+                elif in_view(xx, y):
+                    px.append(vtab[(y & 1) * 2 + (xx & 1)][v])
+                else:
+                    px.append(panel_slot(cols, top, bottom, xx, y, v))
+            out[y * 160 + x // 2] = (px[0] << 4) | px[1]
+    return bytes(out)
+
+
 def band(y: int, top, bottom):
     """the 16 gamut entries the GIME shows line y with"""
     return top if y < SPLIT else bottom

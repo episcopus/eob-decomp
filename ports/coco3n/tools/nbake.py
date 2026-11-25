@@ -707,10 +707,11 @@ WIN_SIZE = 0x8000
 PHYS_LEVEL = 0x20            # the level's tables, two blocks
 PHYS_WIN = 0x22              # the window's first physical block; it takes as many as it needs, up to WIN_MAX
 WIN_MAX = 8
-# the physical blocks a level's native blocks and sprites may take, in order: below the tables, between the
-# window's and the screens, the six that boot1 runs in (free once the program runs; START.IMG has only the
-# screens, the program reads level 1 itself), then the window's that it leaves, from the last down
-FREE_PAGES = (list(range(0x00, 0x20)) + list(range(0x2A, 0x30)) + list(range(0x39, 0x3F))
+PHYS_UI = 0x2A               # the interface's pages for the whole game (step N4, docs/PLAN.md 4.4), six blocks
+# the physical blocks a level's native blocks and sprites may take, in order: below the tables, the six that
+# boot1 runs in (free once the program runs; START.IMG has the screens and the interface, the program reads
+# level 1 itself), then the window's that it leaves, from the last down
+FREE_PAGES = (list(range(0x00, 0x20)) + list(range(0x39, 0x3F))
               + list(range(PHYS_WIN + WIN_MAX - 1, PHYS_WIN - 1, -1)))
 BWIN_BASE = 0x6000           # the block window, where the program reads native blocks and sprites
 DK_MAX = 63                  # decorated wall types and doors a level may have (L_DEC's rows)
@@ -748,7 +749,7 @@ def sprite_cmd(decor, nat_pages: int, n: int, x: int, y: int, clip, mirror: bool
 
 
 def level_image(lv: Level, bg, pieces, start_cell: int, start_dir: int, top: list[int], bottom: list[int],
-                decor=None, nat_pages: int = 0):
+                decor=None, nat_pages: int = 0, view=None):
     """the 16 KB the program maps at $2000 (tables) and the window it maps at $6000 while it builds the map
     (the draw lists and their fixed tables from WIN_BASE in PHYS_WIN on, then the piece runs from the block
     the lists end in, mapped from L_PWIN); and the assembler's symbols"""
@@ -772,6 +773,10 @@ def level_image(lv: Level, bg, pieces, start_cell: int, start_dir: int, top: lis
     put("L_DIROFF", struct.pack(">4h", *DIR_CELL_OFFSET))
     put("L_PALTOP", bytes(top))           # the level's 16 above the split (tools/npal.py)
     put("L_PALBOT", bytes(bottom))        # the interface's 16 below it
+    # the interface's tables of the level (step N4, src/kern/ui.asm uilevel copies them to RAM): a picture's
+    # slot at each place of the dither pattern above the split (the view's tables), a solid colour's slot
+    put("L_DTOP", b"".join(bytes(t) for t in view) if view else bytes(1024))
+    put("L_STOP", bytes(npal.solid_slot(lv.cols, top, bottom, 0, v) for v in range(256)))
     put("L_BG0", b"".join(struct.pack(">H", blk_id(n)) for n in bg[0]))
     put("L_BG1", b"".join(struct.pack(">H", blk_id(n)) for n in bg[1]))
     # per parity, per op, per wall set 0..7, a word: the runs' address in the window (0: nothing)
@@ -979,7 +984,7 @@ class Baked:
 
     def image(self):
         level, pimg, sym, nlists = level_image(self.lv, self.bg, self.pieces, self.cell, self.dir, self.top,
-                                               self.bottom, self.decor, self.nat_pages)
+                                               self.bottom, self.decor, self.nat_pages, self.view)
         return level, pimg, sym, nlists
 
     def pack(self):
@@ -1071,16 +1076,24 @@ def cmd_level(a) -> int:
     if npal.check_guard(b.screen):
         raise SystemExit("nbake: the guard lines use colours other than the shared ones")
     level, pimg, sym, nlists = b.image()
-    blocks, phys = [], []           # the screens only: the program reads level 1 from LEVELS.PAK
+    blocks, phys = [], []           # the screens and the interface: the program reads level 1 from LEVELS.PAK
     scr = b.screen.ljust(4 * PAGE, b"\0")
     for base in PHYS_SCR:
         for k in range(4):
             blocks.append(scr[k * PAGE:(k + 1) * PAGE])
             phys.append(base + k)
+    import nui
+    ui, usym = nui.ui_bake(lv, (REPO / "eob" / "EOBDATA.SAV").read_bytes(), b.top, b.bottom, b.view, playfield_page())
+    for k, pg in enumerate(ui):
+        blocks.append(pg)
+        phys.append(PHYS_UI + k)
     (out / "START.IMG").write_bytes(image(blocks, phys))
+    with open(out / "ui.inc", "w") as f:
+        f.write("* the interface's symbols, from tools/nui.py ui_bake (do not edit)\n")
+        for k, v in usym.items():
+            f.write("%-15s EQU     $%04X\n" % (k, v & 0xFFFF))
     (out / "level.bin").write_bytes(level)
     (out / "screen.bin").write_bytes(b.screen)
-    (out / "compass.bin").write_bytes(compass_bin(playfield_page(), lv.cols, b.top, b.bottom, b.view))
     with open(out / "level.inc", "w") as f:
         f.write("* level %d's symbols, from tools/nbake.py (do not edit)\n" % lv.n)
         for k, v in sym.items():

@@ -238,3 +238,23 @@ Every level now takes 28 to 34 of the 64 pages, where the fullest took 48: room 
 interface and the sound. All 4,096 views of each level equal the model, three planted faults are caught, and the 139
 MAME screens are all the baker's, mirrored monsters among them. The redraw is unchanged at 114 ms; a level change
 went from 2.1 s to 1.6, because there is less to read.
+
+## N4a: the party on screen (2026-11-24)
+
+The interface starts with the six character blocks on the right of the play screen: name, portrait, the two
+hands with what they hold, hit points, a frame that changes with spells and poison. The decomp draws them from a
+dozen small routines; a subagent transcribed them into a model and the model drew the fixture party exactly as
+the PC game does, to the pixel. Two small surprises: whether hit points show as numbers or as a bar is a
+preference saved in the game file, and the game's small font has no lower case (its lower-case letters are
+copies of the capitals).
+
+On the CoCo the blocks are not pictures baked ahead: they show the rules' state, so the program draws them as the
+PC does, from the game's own shapes and font, converting colours as it draws. A portrait above the split takes
+the level's colours, as the view does, so on the drow levels, whose palette is purple and grey, faces come out
+yellowish; the panels stay clean and identical everywhere. The harness writes seven made-up party states into the
+program's memory (a dead member, an unconscious one, poison, the bar graphs, every label a hand can show, the
+frames of spells, a third row of members across the palette split), and every screen is the model's.
+
+Drawing four blocks takes half a second, so a level change draws them once and copies them to the other screen.
+
+![The PC game's screen, the CoCo's on level 1, and on level 8](docs/img/n4a-party.png)

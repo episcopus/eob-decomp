@@ -15,13 +15,14 @@ what=${1:-build}
 build() {
   mkdir -p $O
   "$PY" tools/nbake.py level 1 $O --png > $O/bake.log
-  if [ ! -f $O/LEVELS.PAK ] || [ tools/nbake.py -nt $O/LEVELS.PAK ] || [ tools/npal.py -nt $O/LEVELS.PAK ] || [ tools/nslots.py -nt $O/LEVELS.PAK ]; then
+  if [ ! -f $O/LEVELS.PAK ] || [ tools/nbake.py -nt $O/LEVELS.PAK ] || [ tools/npal.py -nt $O/LEVELS.PAK ] || [ tools/nslots.py -nt $O/LEVELS.PAK ] || [ tools/nui.py -nt $O/LEVELS.PAK ]; then
     "$PY" tools/nbake.py levels $O/LEVELS.PAK
   fi
   docker_run sh -c "set -e
     lwasm --6809 -fobj -Isrc/kern -o $O/ide.o src/kern/ide.asm
     lwasm --6809 -fobj -I$O -Isrc/kern -o $O/n1.o --list=$O/n1.lst --symbols src/kern/n1.asm
-    lwlink --format=decb --script=src/kern/n1.link --map=$O/n1.map -o $O/GAME.BIN $O/n1.o $O/ide.o
+    lwasm --6809 -fobj -I$O -Isrc/kern -o $O/ui.o --list=$O/ui.lst --symbols src/kern/ui.asm
+    lwlink --format=decb --script=src/kern/n1.link --map=$O/n1.map -o $O/GAME.BIN $O/n1.o $O/ui.o $O/ide.o
     lwasm --6809 -fobj -Isrc/kern -o $O/boot1.o src/boot/boot1.asm
     lwlink --format=decb --script=src/boot/boot1.link --map=$O/boot1.map -o $O/BOOT1.BIN $O/boot1.o $O/ide.o
     rm -f $O/BOOT.DSK
@@ -43,7 +44,8 @@ case $what in
     maze=$(awk '/^L_MAZE/ {sub(/\$/, "0x", $3); print $3}' $O/level.inc)
     monsat=$(awk '/^L_MONS/ {sub(/\$/, "0x", $3); print $3}' $O/level.inc)
     mons=$("$PY" tools/n1check.py mons)
-    docker_run env N1_OUT=/work/$O/shots ${KEYS:+N1_KEYS="$KEYS"} N1_POKES="$pokes" N1_DOORS="$doors" N1_MAZE="$maze" N1_MONS="$mons" N1_MONSAT="$monsat" \
+    party=$("$PY" tools/n1check.py party)
+    docker_run env N1_OUT=/work/$O/shots ${N1_DEBUG:+N1_DEBUG=1} ${KEYS:+N1_KEYS="$KEYS"} N1_POKES="$pokes" N1_DOORS="$doors" N1_MAZE="$maze" N1_MONS="$mons" N1_MONSAT="$monsat" N1_PARTY="$party" \
       mame coco3 -rompath /work/roms -ramsize 512K -ext multi -ext:multi:slot1 ide -ext:multi:slot4 fdc \
         -flop1 /work/$O/BOOT.DSK -hard3 /work/$O/CARD.chd -video none -sound none -nothrottle -skip_gameinfo -window \
         -nvram_directory /tmp/mame -cfg_directory /tmp/mame -homepath /tmp/mame -diff_directory /tmp/mamediff \

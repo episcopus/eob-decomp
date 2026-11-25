@@ -243,6 +243,84 @@ After the memory plan (M2, `docs/MEMORY.md` section 8), the decorations are spri
 gone, every slot's list is sprite commands, a mirrored monster frame is its frame drawn mirrored, and the piece runs
 and the lists share one window. A level takes 28 to 34 pages (it was 36 to 48), the program 5.6 KB.
 
+### 4.4 The interface (N4): the plan
+
+Everything outside the 3D view: the six party blocks, the message window, the pointer and the mouse, the
+inventory and character screens, the menus' frames. The decomp draws all of it from a handful of primitives
+(filled rectangles, lines, bevelled panels, text in two fixed-width fonts, shapes) at fixed places
+(whitepaper 5.10, 5.13), and redraws a piece only when what it shows changes. The CoCo does the same: the
+interface is not baked as screens, it is drawn by the program from the game's own shapes and fonts, with the
+decomp's routines transcribed (`RedrawMember`, `DrawHandSlot`, `DrawText` and so on), because what it shows
+(hit points, items, names, messages) is the rules' state.
+
+Steps, each with its proofs (the model, `tools/nui.py`, against the host port's shots; the CoCo's screens in
+MAME against the model through the colour rule below, the harness setting the states to show):
+
+| Step | What |
+|---|---|
+| N4a | the party blocks on the play screen: names, portraits, hand slots with their icons, hit points, frames, the damage number; from the fixture save's party until the rules (N5) keep it |
+| N4b | the message window: the 6 by 6 font, `DrawText`'s word wrap, colours and scrolling, the game's strings |
+| N4c | the pointer (a shape over both screens, with what it covers saved), the mouse or joystick, the screen's hit rectangles turned into keys as `DispatchNodeEvent` does |
+| N4d | the inventory (`gPanelMode` 1): the panel, the 27 item places, the food bar, the status line; a portrait click opens it |
+| N4e | the character information (`gPanelMode` 2) |
+| N4f | the menus' frames and buttons (`DrawFramedPanel`), for camp and the others (their contents are N7's) |
+
+Colours. The rule of section 4.1 extended to what the program draws: a solid interface colour (text, fills,
+lines, panels, bars) is the nearest of the colours its line may use (the five shared above line 124, the
+interface's sixteen below), never dithered, so panels stay clean; a picture (a portrait, an item icon) is
+dithered at its place on screen through the colours of its line: the level's sixteen above the split, the
+shared five on the guard lines, the interface's sixteen below. The level's palette stays chosen for the view
+alone (D4), so a portrait above the split takes no colour from the view; it is drawn with what the view's
+colours allow. The third row of party blocks (lines 106 to 155) crosses the split, so its portraits change
+palette at line 120 as everything else does.
+
+Data. The pictures are kept as the PC keeps them: a shape is 4-bit codes and its own table of 16 VGA colours
+(the cutter's). The program converts while it draws: per shape, its 16 codes to slots at each of the four
+dither places of the line's band (64 bytes, made once per draw), then a lookup a pixel. Nothing per level but
+the level's dither table (1 KB, kept in RAM from a level change); the shapes, fonts and the interface's tables
+are the game's, in pages START.IMG loads once: the 88 item icons (about 13 KB), the portraits (about 16 KB for
+`CHARGENA`'s, more for `OUTTAKE`'s faces), the two fonts (2 KB), the interface's other shapes. They take the
+physical blocks $2A to $2F, which leave the levels' pool (a level needs at most 34 of the 46 left).
+
+The CPU's map while the interface draws: $2000 the interface's data page, $4000 a shape's page, $6000 to $DFFF
+the whole screen drawn on (32 KB). The level's tables are put back after. A change is drawn into both screens,
+so that the next flip shows it as well.
+
+**N4a, done (2026-11-24).** The party blocks. The model (`tools/nui.py`: `RedrawMember` case 0 with
+`DrawMemberPortrait`, `DrawHandSlot`, `DrawActionLabel`, `CanUseHand`, `DrawMemberHp`, `DrawRatioBar`,
+`DrawMemberFrame`, the driver's text and glyph routines) draws the fixture save's party exactly as the host
+port's play screen shows it: all six blocks, 0 pixels differ. Facts on the way: `gBarGraphsOn` comes from the
+save (byte 80ECh, `LoadGame`), 0 here, so hit points are the text "%3d of %-3d"; the 6 by 6 font's lower case
+glyphs are copies of the capitals; portraits are cut by `GetSpriteCellRle`, one byte a pixel with no limit of 16
+colours, so the CoCo keeps every shape one byte a pixel (the plan above said 4-bit codes).
+
+On the CoCo (`src/kern/ui.asm`) the blocks are drawn from the party's table (196 bytes in RAM, the rules' until
+N5) by the decomp's routines transcribed over five primitives: a solid fill, lines and bevelled panels made of
+it, text (two pixels a byte from four precomputed pairs when there is a background), and shapes converted
+while drawn, two pixels a byte where both are opaque. A block's background is INVENT's art, already converted,
+copied. The interface's six pages hold the guard lines' and the interface's tables, the font, the compass (out
+of the program), 88 item icons, the small shapes, the backgrounds and the party's portraits; the level brings
+its own dither and solid tables (1.25 KB, copied to RAM at a level change). Proofs: every MAME screen of
+`scripts/n1.sh check` now includes the blocks (146 screens, the twelve levels' palettes), and seven party states
+written by the harness into the program's table cover every branch (wounded, unconscious, dead, poisoned, the
+bar graphs in their three colours, the damage number, the four action labels and a number, a busy hand,
+CanUseHand 0, paralysis, the three frames, invisibility, "Swapping", empty hands, the third row across the
+split): each the model's from the same table, pixel for pixel.
+
+The blocks above the split are dithered from the level's colours, which are chosen for the view (D4): on a
+level whose palette has no skin tones the faces lose theirs (on level 8, the drow levels, they turn yellow).
+The panels' solid colours come out the same with the five shared colours or the level's sixteen (they are in
+the shared five), so the shared rule stays and the panels are the same on every level.
+
+Cost: a block takes 125 ms to draw. A level change draws the four on the hidden screen before it is shown and
+copies them to the other after (156 lines of 72 bytes): the change takes 2.1 s (1.56 before); a view's redraw
+without one is as before (83 ms at the least). The program is 6.5
+KB of 7.5; the level's tables 16,297 bytes of 16,384.
+
+Not done in N4a: the states' model is proven against the host only for the fixture's state (the other states
+are the decomp's code transcribed, then the CoCo against that); `DrawItemIcon`'s remapped icons
+(`gPartySpellFlags` bit 0) and the mouse-less cursor frame (N4c).
+
 Not done in N1, in order of the plan: decorations, doors' leaves, items, monsters, the compass, the pointer; the other
 eleven levels; only changed blocks redrawn; the copy by stack moves (about half the cycles).
 
@@ -266,7 +344,7 @@ The project's rule holds here: evidence or it did not happen, and tools write th
 | N2 | the whole view: decorations, doors and their animation, items on the floor, the compass; all twelve levels baked (five wall sets); the level pack read from the card on a level change; stairs | every view of every level equals the model; the model equals the host's shots (decorations, doors, items included). Done so far: N2a, the walls of all twelve levels (4,096 views each against the model), `LEVELS.PAK` and the engine's loader, N and P for the stairs until the scripts (N6); N2b, the wall decorations as overlay blocks (section 4.2), every view of every level against the model, the model against the host's shots; N2c, the doors as sprites in all their states, the same proofs and the door states in MAME on levels 1, 4, 8 and 10. N2d, the compass (DrawCompass's icons baked per facing, drawn when a screen shows another) and SPACE to open or close the door ahead through its five states; the program moved to $E000 (7.5 KB). N2e, the items on the floor (DrawSlotItems: the cell rings in item order, the places, sizes, jitter and the door clip) as sprites, from a new game's ITEM.DAT, the model equal to the host's shots with the save's items. N2 is done but for the stairs (N6) |
 | N3 | monsters in the view: pictures pre-scaled and pre-mirrored, masked blits; their records and movement | views with monsters against the host's. Done (section 4.3) but the movement, which is the rules' (N5) |
 | M2 | the memory plan's view changes (`docs/MEMORY.md`): decorations as sprites, monsters mirrored while drawn, one window | done: every level at most 34 pages, the same proofs |
-| N4 | the interface: portraits, panels, text and fonts, the pointer (save-under on two screens), the mouse and joystick, the inventory and character screens | the playtests' menus and screens on the CoCo against the host's |
+| N4 | the interface: portraits, panels, text and fonts, the pointer (save-under on two screens), the mouse and joystick, the inventory and character screens | the playtests' menus and screens on the CoCo against the host's. Done so far: N4a, the party blocks (section 4.4) |
 | N5 | the rules: characters, items, combat, spells, monsters' turns, in native C, with the host build beside the decomp's port | level D passes on the goldens and playtests |
 | N6 | the level scripts (Westwood's bytecode, 26 opcodes), timers, level state | the scripts' effects equal the decomp's on every level |
 | N7 | camp, rest, saves (native; a host tool imports a PC `EOBDATA.SAV`), character generation | a save from the PC loads and plays the same |

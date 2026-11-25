@@ -127,7 +127,9 @@ and to use the extra memory as a cache when the machine has it (detected at boot
 
 - The rules' code size is an estimate until N5 writes them; if it is much larger, more of it becomes cold
   code on the card, or the 2 MB cache becomes more than a cache.
-- The level's tables are 15 of 16 KB; the scripts (N6) need the level's bytecode (2 to 6 KB). They go in the
+- The level's tables are 16,297 bytes of 16,384 since N4a added the level's interface tables (1.25 KB); the
+  scripts (N6) need the level's bytecode (2 to 6 KB). `L_DEC` (6.9 KB, read only while the slots are drawn) can
+  move into the window to make room. They go in the
   level's windows' pages, read while the rules run, or the tables move to three pages.
 - The program has 1.4 KB left at $E000; the compass's 1.9 KB and the level loader move to a bank first.
 

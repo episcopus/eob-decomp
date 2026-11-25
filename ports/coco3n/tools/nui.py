@@ -1,0 +1,799 @@
+#!/usr/bin/env python3
+"""nui.py: the model of the play screen's party blocks (step N4), the decomp's drawing transcribed as
+nbake.py's model_map transcribes BuildViewBlockMap.
+
+`EnterMapScreen` (0ACD:0F72, src/E0ACD.C) loads PLAYFLD to the screen (page 0) and INVENT to page 2,
+selects the 6 by 6 font, sets gDrawPage to 0 and calls `RedrawCharacters` (0D1C:0583), which calls
+`RedrawMember` (1547:0991) for members 0 to 5; then `DrawViewFrame(1)` draws the view and the compass.
+RedrawMember returns for a member without status bit 0 (`MemberIs(who, 1)`, 0D1C:0670). With gPanelMode 0
+(src/E1547.C, case 0) it composes the member's 64 by 50 block on page 2 at column gMemberBlockCol (1 or
+10, ds:5D4B) and line gMemberBlockY (2, 54, 106, ds:5D4F), and copies it to the screen at column
+gMemberScreenCol (23 or 32, ds:5D4D):
+
+  1. the background: INVENT's pieces at column 22, line 168 (24 lines) and column 30, line 168 (26
+     lines), each 8 columns wide (`CopyRegion(0x16, 0xA8, ..)`, `CopyRegion(0x1E, 0xA8, ..)`, page 2 to 2)
+  2. gDrawPage = 2; the name at (x + 2, y + 2), colour 0Ch (8 when status bit 1 or 2 is set), background
+     gPanelFillColour; "Swapping" in colour 8 while the member is gMovingMember (-1 after a load)
+  3. DrawMemberPortrait (1547:0544): the portrait shape at (gPortraitX, gPortraitY) (ds:5D2C, 5D2E); the
+     dead face at hp -10; a fill in 0Ch for effectFlags bit 2; the unconscious face over it at hp < 1
+  4. DrawHandSlot (1547:07E7) for hands 0 and 1 at (gHandSlotX, gHandSlotY[(who & 6) + hand]) (ds:5D31,
+     5D33): DrawFilledPanel (082C:09D5) 31 by 16 in gPanelHighlight, gPanelShadow, gPanelFillColour; the
+     result label (DrawActionLabel, 1547:0642) when lastAction[hand] is set, else the item's icon
+     (DrawItemIcon, 0D1C:070F) or gEmptySlotIcons[hand] at x + 8, then gHandShadeIcon over the slot when
+     m1E has the hand's bit, CanUseHand (0D1C:07DB) is 0, hp <= 0 or status bit 2 is set
+  5. DrawMemberHp (1547:033F): with gBarGraphsOn, "HP" and DrawRatioBar (1547:028C); without, the text
+     "%3d of %-3d" (hp, maxHp) at (gHpLineX - 13, gHpLineY - 1) (ds:5D24, 5D26), colour 0Ch on the fill
+  6. DrawMemberFrame (1547:0009): four lines, or the outline and hatch rectangles of the spell states
+  7. lastDamage > 0: gThrownIcon3 at (x + 13, y + 30) and the number, centred on x + 34, at y + 42
+  8. gDrawPage back to 0, and `CopyRegion(x >> 3, y, gMemberScreenCol, y, 8, 0x32, 2, 0)`.
+
+The routines that draw with gDrawPage 0 add 0B0h to x; inside RedrawMember the page is 2, so none does.
+
+The primitives are the driver's (MCGA.OVL, port/drivers/): gFillRect fills its rectangle corners
+included (09F5); gDrawLine draws both ends (only level and upright lines are modelled; the interface
+uses no others); gDrawText (2543) draws each character & 7Fh through DrawGlyph (241E): a glyph row is
+one byte a line for widths up to 8, the most significant bit leftmost, the set bits in the text colour
+and the clear ones in the background unless it is 0 (transparent), so a non-zero background paints the
+whole 6 by 6 cell. DrawShape (1A29:000F, MCGA.OVL 1CAB) draws a shape's pixels and skips colour 0: a
+GetSpriteCell shape (4-bit codes, the colours past the sixteenth code 0, nslots.Shape) or a
+GetSpriteCellRle one (the portraits, LoadGame ovl3:15B9: one byte a pixel, 0 transparent).
+
+The pictures: the portraits are CHARGENA's cell at column (i % 10) * 4, line (i / 10) * 32, 4 columns
+by 32 lines, or OUTTAKE's at column -(i + 1) * 4, line 160 for a negative portraitIndex (LoadGame).
+LoadItemSheets (ovl2:0171): gItemIcons[i] is ITEMICN's cell at column (i % 20) * 2, line (i / 20) * 16,
+2 by 16 (i 1 to 88), and gEmptySlotIcons (ds:DF38) is gItemIcons[85] and [86], the same array;
+gThrownIcon3 and 4 are THROWN's (16, 144, 5, 24) and (16, 168, 5, 16). LoadDecorateIcons (ovl2:0577):
+gDeadPortraitIcon, gUnconsciousIcon and gHandShadeIcon are DECORATE's (0, 88, 4, 32), (4, 88, 4, 32)
+and (8, 88, 4, 16). The UI colours are SetUiPalette's (ovl2:0937) for VGA. gBarGraphsOn is the save's
+byte at 80ECh (LoadGame; StartupAlloc's 1 is overwritten), 0 in the fixture save.
+
+Each pixel's `kind` says what drew it last: 0 the play screen picture (PLAYFLD), 1 a solid UI colour
+(a fill, a line, text), 2 a shape (DrawShape), 3 INVENT's panel art copied into a block.
+
+  nui.py check [SHOT.png] [--out DIR]   the model against the host port's play screen for the fixture
+                                        save (default: the inventory playtest's first shot), every pixel
+                                        but the 3D view's; the mouse pointer is found and counted apart
+
+The host port (`make port`, tools/port/playtest.py) is the decomp itself, compiled: a block the model
+draws as the host does is the original's.
+"""
+from __future__ import annotations
+
+import argparse
+import struct
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parents[2]
+sys.path.insert(0, str(HERE))
+import nbake as nb  # noqa: E402
+import nslots  # noqa: E402
+import wwfmt  # noqa: E402
+
+W, H = 320, 200
+SHOT = Path("<your clone>/build/port/playtest/inventory/00-start.png")
+VIEW = (0, 0, 175, 119)                    # the 3D view, modelled by nbake.py and nslots.py
+
+# SetUiPalette (ovl2:0937), the VGA branch
+PANEL_FILL, PANEL_HIGHLIGHT, PANEL_SHADOW, BAR_EMPTY = 0x84, 0x82, 0x87, 0x85
+ALT_FILL, FAIL_LIGHT, FAIL_SHADOW, FAIL_FILL = 0xB4, 0x11, 0x17, 0x14
+GRAPHICS_CHOICE = 3                        # VGA
+
+# src/E1547.C's data, ds:5D1C to 5D4F
+HP_BAR_COLOURS = (3, 5, 8)                 # gHpBarColours
+FRAME_X, FRAME_Y = (8, 80), (2, 54, 106)   # gMemberFrameX, gMemberFrameY
+HP_X, HP_Y = (23, 95), (46, 98, 150)       # gHpLineX, gHpLineY
+PORTRAIT_X, PORTRAIT_Y = (8, 80), (11, 63, 115)
+HAND_X, HAND_Y = (40, 112), (11, 27, 63, 79, 115, 131)
+BLOCK_COL, SCREEN_COL, BLOCK_Y = (1, 10), (23, 32), (2, 54, 106)
+
+KIND_PICTURE, KIND_SOLID, KIND_SHAPE, KIND_PANEL = 0, 1, 2, 3
+
+
+# ---- pages and the driver's primitives
+
+class Page:
+    """a 320 by 200 page of VGA indices and, for each pixel, the kind of what drew it last"""
+
+    def __init__(self, pix: bytes, kind: int):
+        self.pix = bytearray(pix[:W * H])
+        self.kind = [kind] * (W * H)
+
+    def put(self, x, y, c, k):
+        if 0 <= x < W and 0 <= y < H:
+            self.pix[y * W + x] = c
+            self.kind[y * W + x] = k
+
+
+def fill(pg: Page, x1, y1, x2, y2, c):
+    """gFillRect (MCGA.OVL 09F5): corners included; x1 or y1 past the screen, or x2 or y2 past it, fill
+    nothing; negative ones are 0; x1 > x2 or y1 > y2 fill nothing"""
+    if x1 >= W or y1 >= H or x2 >= W or y2 >= H:
+        return
+    x1, y1, x2, y2 = max(x1, 0), max(y1, 0), max(x2, 0), max(y2, 0)
+    if x1 > x2 or y1 > y2:
+        return
+    for y in range(y1, y2 + 1):
+        for x in range(x1, x2 + 1):
+            pg.put(x, y, c & 0xFF, KIND_SOLID)
+
+
+def line(pg: Page, x1, y1, x2, y2, c):
+    """gDrawLine (MCGA.OVL, DrawClippedLine) for a level or upright line: both ends drawn"""
+    if y1 == y2:
+        for x in range(min(x1, x2), max(x1, x2) + 1):
+            pg.put(x, y1, c & 0xFF, KIND_SOLID)
+    elif x1 == x2:
+        for y in range(min(y1, y2), max(y1, y2) + 1):
+            pg.put(x1, y, c & 0xFF, KIND_SOLID)
+    else:
+        raise NotImplementedError("nui: a slanted line (%d, %d)-(%d, %d)" % (x1, y1, x2, y2))
+
+
+def rect(pg: Page, x1, y1, x2, y2, c):
+    """DrawRect (082C:04C4): four lines, top, bottom, left, right"""
+    line(pg, x1, y1, x2, y1, c)
+    line(pg, x1, y2, x2, y2, c)
+    line(pg, x1, y1, x1, y2, c)
+    line(pg, x2, y1, x2, y2, c)
+
+
+def filled_panel(pg: Page, x1, y1, x2, y2, a, b, fill_colour):
+    """DrawFilledPanel (082C:09D5): the inside unless fill is -1, the top and right in a, the left and
+    bottom in b"""
+    if fill_colour != -1:
+        fill(pg, x1 + 1, y1 + 1, x2 - 1, y2 - 1, fill_colour)
+    line(pg, x1 + 1, y1, x2, y1, a)
+    line(pg, x2, y1, x2, y2 - 1, a)
+    line(pg, x1, y1, x1, y2, b)
+    line(pg, x1, y2, x2, y2, b)
+
+
+class Font:
+    """a .FNT as LoadFont (1A47:0005) keeps it: u16 length, u16 offsets[128] (from the file's start) of
+    the glyphs, the height at 102h, the width at 103h; a glyph is height rows of (width + 7) / 8 bytes"""
+
+    def __init__(self, raw: bytes):
+        self.raw = raw
+        self.h, self.w = raw[0x102], raw[0x103]
+        self.offs = struct.unpack_from("<128H", raw, 2)
+        self.bpr = (self.w - 1) // 8 + 1
+
+    def rows(self, ch):
+        o = self.offs[ch & 0x7F]
+        return [self.raw[o + r * self.bpr:o + (r + 1) * self.bpr] for r in range(self.h)]
+
+
+_FONT6 = None
+
+
+def font6() -> Font:
+    global _FONT6
+    if _FONT6 is None:
+        _FONT6 = Font((REPO / "eob" / "FONT6.FNT").read_bytes())
+    return _FONT6
+
+
+def glyph(pg: Page, f: Font, ch, x, y, c, back):
+    """DrawGlyph (MCGA.OVL 241E): not drawn past the screen; set bits in c, clear bits in back, each
+    unless 0"""
+    if x >= W or x + f.w > W or y >= H or y + f.h > H or not 0 < f.w <= 24:
+        return
+    for r, row in enumerate(f.rows(ch)):
+        for i in range(f.w):
+            on = row[i >> 3] & (0x80 >> (i & 7))
+            if on and c:
+                pg.put(x + i, y + r, c, KIND_SOLID)
+            elif not on and back:
+                pg.put(x + i, y + r, back, KIND_SOLID)
+
+
+def text(pg: Page, f: Font, s, x, y, c, back):
+    """gDrawText (MCGA.OVL 2543): CR goes back to x and down a line; a character that would pass x 320
+    does the same first; ends at the string's end or when y reaches 200"""
+    if isinstance(s, str):
+        s = s.encode("latin-1")
+    x, y = max(x, 0), max(y, 0)
+    if x >= W or y >= H:
+        return
+    left = x
+    for ch in s:
+        if ch == 0:
+            break
+        if ch == 0x0D:
+            x, y = left, y + f.h
+            continue
+        if x + f.w > W:
+            x, y = left, y + f.h
+        if y >= H:
+            break
+        glyph(pg, f, ch & 0x7F, x, y, c & 0xFF, back & 0xFF)
+        x += f.w
+
+
+class RleShape:
+    """a GetSpriteCellRle shape (MCGA.OVL 0C8D) as DrawShape draws it: one byte a pixel, 0 not drawn"""
+
+    def __init__(self, page: bytes, col: int, y: int, cols: int, rows: int):
+        self.w, self.h = cols * 8, rows
+        self.px = [page[(y + r) * W + col * 8 + c] or None for r in range(rows) for c in range(cols * 8)]
+
+
+def shape(pg: Page, sh, x, y):
+    """DrawShape (1A29:000F) in region 0, the whole screen"""
+    if sh is None:
+        return
+    for r in range(sh.h):
+        for c in range(sh.w):
+            v = sh.px[r * sh.w + c]
+            if v is not None:
+                pg.put(x + c, y + r, v, KIND_SHAPE)
+
+
+def copy_region(src: Page, scol, sy, dst: Page, dcol, dy, cols, rows):
+    """CopyRegion (19F3:000E): columns of 8 pixels, lines (the front end's clips are not needed here)"""
+    for r in range(rows):
+        if not (0 <= sy + r < H and 0 <= dy + r < H):
+            continue
+        s, d = (sy + r) * W + scol * 8, (dy + r) * W + dcol * 8
+        dst.pix[d:d + cols * 8] = src.pix[s:s + cols * 8]
+        dst.kind[d:d + cols * 8] = src.kind[s:s + cols * 8]
+
+
+def picture(name: str, lv) -> bytes:
+    page, _ = wwfmt.unpack(nslots.find(name + ".CPS", lv))
+    return page[:W * H]
+
+
+# ---- the game's state from a save
+
+def s8(v):
+    return v - 256 if v > 127 else v
+
+
+class Member:
+    """the fields of struct CharRec (243 bytes, whitepaper 5.1.1) the party block reads"""
+
+    def __init__(self, raw: bytes):
+        self.raw = raw
+        self.status = raw[0x01]
+        self.name = raw[0x02:0x0D].split(b"\0")[0]
+        self.hp, self.max_hp = s8(raw[0x1B]), s8(raw[0x1C])
+        self.m1e = raw[0x1E]
+        self.class_index = raw[0x20]
+        self.portrait_index = s8(raw[0x22])
+        self.items = list(struct.unpack_from("<27h", raw, 0x77))
+        self.m_df, self.m_e0 = raw[0xDF], raw[0xE0]
+        self.effect_flags = struct.unpack_from("<I", raw, 0xE3)[0]
+        self.last_damage = s8(raw[0xE7])
+        self.last_action = [s8(b) for b in raw[0xE8:0xF3]]
+
+
+class Game:
+    """what a save holds for the party blocks (whitepaper 5.11.1): the six records, the header at 05B2h
+    (the level, the party's cell and facing, the item on the pointer, the saved levels, gPartySpellFlags
+    at 05BCh), the items at 05F2h (14 bytes each: flags +2, icon +3, type +4), the options at 80EAh"""
+
+    def __init__(self, lv, save: bytes):
+        self.members = [Member(save[243 * i:243 * (i + 1)]) for i in range(6)]
+        self.level, self.cell, self.facing = struct.unpack_from("<3H", save, 0x5B2)
+        self.spell_flags = save[0x5BC]
+        self.items = [save[0x5F2 + 14 * i:0x5F2 + 14 * (i + 1)] for i in range(500)]
+        self.tunes_on, self.sound_on, self.bar_graphs_on = save[0x80EA:0x80ED]
+        it = nslots.find("ITEMTYPE.DAT", lv)
+        n = struct.unpack_from("<H", it, 0)[0]
+        self.types = [it[2 + 16 * i:2 + 16 * (i + 1)] for i in range(n)]
+        self.moving_member = -1            # gMovingMember: InitGameTables (ovl2:0496) sets 0FFh
+        self.mouse_disabled = 0            # gMouseDisabled: the host shots are taken with a mouse
+        self.inventory_member, self.cursor_slot = 0, 0   # EnterMapScreen sets gInventoryMember 0
+        self.panel_mode = 0
+        # when the state comes from the program's party table (from_table): each hand's icon and CanUseHand,
+        # each member's portrait slot, as the table holds them
+        self.hand_icons = self.canuse = self.port = None
+
+    def from_table(self, t: bytes):
+        """the state the program's party table holds (src/kern/ui.asm P_ fields, written by member_record and
+        changed by the harness), over the save's"""
+        self.hand_icons, self.canuse, self.port = [], [], []
+        for w, m in enumerate(self.members):
+            r = t[MEMBER * w:MEMBER * (w + 1)]
+            m.status, m.name = r[0], r[1:12].split(b"\0")[0]
+            m.hp, m.max_hp, m.m1e, m.last_damage = s8(r[12]), s8(r[13]), r[14], s8(r[15])
+            m.last_action = [s8(r[16]), s8(r[17])] + m.last_action[2:]
+            self.hand_icons.append((r[18], r[19]))
+            self.canuse.append((r[20], r[21]))
+            m.effect_flags = struct.unpack_from(">H", r, 22)[0]
+            m.m_df, m.m_e0 = r[24], r[25]
+            self.port.append(r[26])
+        self.spell_flags, self.bar_graphs_on, self.moving_member = t[192], t[193], s8(t[194])
+        return self
+
+    def type_of(self, item: int) -> bytes:
+        """gItemTypes[gItems[item].type] (gItems[0] for no item, as the code reads it)"""
+        return self.types[self.items[item][4]]
+
+
+CLASS_BASE_BITS = nslots.sbytes(0x1231, 15)    # gClassBaseBits (src/D07C8.C)
+
+
+def item_class_allowed(g: Game, who: int, item: int) -> int:
+    """ItemClassAllowed (0BD2:11FD): 1 for no item, else the type's class bits (m05) & the class's"""
+    if item == 0:
+        return 1
+    return s8(g.type_of(item)[5] & CLASS_BASE_BITS[g.members[who].class_index] & 0xFF)
+
+
+def can_use_hand(g: Game, who: int, flag: int) -> int:
+    """CanUseHand (0D1C:07DB). gItemTypesClasses (ds:A9F5) is gItemTypes (ds:A9F0) + 5: its m01 is a
+    type's byte 6, its m09 the word at byte 14"""
+    m = g.members[who]
+    slot0 = m.items[0]
+    result0 = item_class_allowed(g, who, slot0)
+    t0 = g.type_of(slot0)
+    if flag == 0:
+        return int(slot0 == 0 or result0 != 0)
+    slot1 = m.items[1]
+    result1 = item_class_allowed(g, who, slot1)
+    t1 = g.type_of(slot1)
+    if slot0 != 0 and s8(t0[6]) == 2:
+        return 0
+    if slot1 == 0:
+        return 1
+    if 0 < (t1[14] & 0x7F) < 4:
+        return result1 if s8(t1[6]) == 0 else 0
+    return result1
+
+
+def member_is(g: Game, who: int, mask: int) -> int:
+    """MemberIs (0D1C:0670)"""
+    m = g.members[who]
+    ok = 1
+    if mask & 1:
+        ok &= m.status & 1
+    if mask & 2:
+        ok &= m.hp > -10
+    if mask & 4:
+        ok &= m.hp > 0
+    if mask & 8:
+        ok &= (m.status & 4) == 0
+    if mask & 16:
+        ok &= (m.status & 2) == 0
+    return ok
+
+
+# ---- the pictures
+
+class Pictures:
+    """the shapes the blocks draw, cut as the game cuts them"""
+
+    def __init__(self, lv, g: Game):
+        icn = picture("ITEMICN", lv)
+        self.items = [None] + [nslots.Shape(icn, (i % 20) * 2, (i // 20) * 16, 2, 16) for i in range(1, 0x59)]
+        self.pointer = nslots.Shape(icn, 0, 0, 2, 16)            # SetPointerShape (ovl2:0000): gItemIcons[0]
+        self.empty = (self.items[0x55], self.items[0x56])       # gEmptySlotIcons, ds:DF38 = gItemIcons + 55h * 4
+        thrown = picture("THROWN", lv)
+        self.thrown3 = nslots.Shape(thrown, 0x10, 0x90, 5, 0x18)
+        self.thrown4 = nslots.Shape(thrown, 0x10, 0xA8, 5, 0x10)
+        dec = picture("DECORATE", lv)
+        self.dead = nslots.Shape(dec, 0, 0x58, 4, 0x20)
+        self.unconscious = nslots.Shape(dec, 4, 0x58, 4, 0x20)
+        self.hand_shade = nslots.Shape(dec, 8, 0x58, 4, 0x10)
+        self.compass = nb.compass_shapes()
+        self.portraits = [None] * 6
+        sheet = picture("CHARGENA", lv)
+        for i, m in enumerate(g.members):
+            if m.status and m.portrait_index >= 0:
+                p = m.portrait_index
+                self.portraits[i] = RleShape(sheet, (p % 10) * 4, (p // 10) * 32, 4, 0x20)
+        if any(m.status and m.portrait_index < 0 for m in g.members):
+            sheet = picture("OUTTAKE", lv)
+            for i, m in enumerate(g.members):
+                if m.status and m.portrait_index < 0:
+                    self.portraits[i] = RleShape(sheet, -(m.portrait_index + 1) * 4, 0xA0, 4, 0x20)
+
+
+# ---- RedrawMember, gPanelMode 0
+
+def draw_member_frame(pg: Page, g: Game, who: int):
+    """DrawMemberFrame (1547:0009), gDrawPage 2"""
+    m = g.members[who]
+    colour = 3 if GRAPHICS_CHOICE == 0 else 6
+    x, y = FRAME_X[who & 1], FRAME_Y[who >> 1]
+    outline = bool(m.effect_flags & 0x302) or m.m_df or m.m_e0
+    hatch = bool(m.effect_flags & 0x4C8) or bool(g.spell_flags & 0x30)
+    if not outline and not hatch:
+        line(pg, x, y, x + 0x3E, y, PANEL_HIGHLIGHT)
+        line(pg, x, y + 0x31, x + 0x3E, y + 0x31, PANEL_SHADOW)
+        line(pg, x, y, x, y + 0x33, 0xC)
+        line(pg, x + 0x3F, y, x + 0x3F, y + 0x33, 0xC)
+    elif outline and not hatch:
+        rect(pg, x, y, x + 0x3F, y + 0x31, colour)
+    elif hatch and not outline:
+        rect(pg, x, y, x + 0x3F, y + 0x31, 5)
+    else:
+        for i in range(0, 0x40, 0x10):
+            xx = x + i
+            if outline:
+                line(pg, xx, y, xx + 7, y, colour)
+                line(pg, xx + 8, y + 0x31, xx + 0xF, y + 0x31, colour)
+            if hatch:
+                line(pg, xx + 8, y, xx + 0xF, y, 5)
+                line(pg, xx, y + 0x31, xx + 7, y + 0x31, 5)
+        for i in range(1, 0x30, 0xC):
+            yy = y + i - 1
+            if hatch:
+                line(pg, x, yy + 1, x, yy + 6, 5)
+                line(pg, x + 0x3F, yy + 7, x + 0x3F, yy + 0xC, 5)
+            if outline:
+                line(pg, x, yy + 7, x, yy + 0xC, colour)
+                line(pg, x + 0x3F, yy + 1, x + 0x3F, yy + 6, colour)
+
+
+def draw_ratio_bar(pg: Page, x, y, value, mx, width, height, filled, empty):
+    """DrawRatioBar (1547:028C); C's division truncates toward 0"""
+    if mx < 1:
+        return
+    amount = min(max(value, 0), mx)
+    part = int(width * amount / mx)
+    if part <= 0 and amount > 0:
+        part = 1
+    height -= 1
+    filled_panel(pg, x - 1, y - 1, x + width + 1, y + height + 1, PANEL_SHADOW, PANEL_HIGHLIGHT, -1)
+    if part > 0:
+        fill(pg, x, y, x + part, y + height, filled)
+    if part < width:
+        fill(pg, x + part, y, x + width, y + height, empty)
+
+
+def draw_member_hp(pg: Page, g: Game, who: int):
+    """DrawMemberHp (1547:033F), gPanelMode 0, gDrawPage 2"""
+    if not member_is(g, who, 1):
+        return
+    m = g.members[who]
+    x, y, width, height = HP_X[who & 1], HP_Y[who >> 1], 0x26, 3
+    if g.bar_graphs_on:
+        value, mx = m.hp + 10, m.max_hp + 10
+        state = 0
+        if int(mx / 3) > value:
+            state = 1
+        if value <= 10:
+            state = 2
+        text(pg, font6(), "HP", x - 0xD, y - 1, 0xC, PANEL_FILL)
+        draw_ratio_bar(pg, x, y, value, mx, width, height, HP_BAR_COLOURS[state], BAR_EMPTY)
+    else:
+        text(pg, font6(), "%3d of %-3d" % (m.hp, m.max_hp), x - 0xD, y - 1, 0xC, PANEL_FILL)
+
+
+def draw_member_portrait(pg: Page, g: Game, pics: Pictures, who: int):
+    """DrawMemberPortrait (1547:0544), gPanelMode 0, gDrawPage 2"""
+    m = g.members[who]
+    if not member_is(g, who, 1):
+        return
+    x, y = PORTRAIT_X[who & 1], PORTRAIT_Y[who >> 1]
+    if m.hp == -10:
+        shape(pg, pics.dead, x, y)
+        return
+    if m.effect_flags & 4:
+        fill(pg, x, y, x + 0x1F, y + 0x1F, 0xC)
+        return
+    shape(pg, pics.portraits[who], x, y)
+    if m.hp < 1:
+        shape(pg, pics.unconscious, x, y)
+
+
+def draw_action_label(pg: Page, pics: Pictures, x, y, result):
+    """DrawActionLabel (1547:0642)"""
+    colour = 2 if GRAPHICS_CHOICE == 0 else 0xF
+    if result > -3:
+        shape(pg, pics.thrown4, x - 1, y)
+    else:
+        filled_panel(pg, x, y, x + 0x1E, y + 0xF, FAIL_LIGHT, FAIL_SHADOW, FAIL_FILL)
+    suffix = ""
+    if result == -1:
+        y += 1
+        name = "MISS"
+    elif result == -2:
+        name = "HACK"
+    elif result == -3:
+        name, suffix = "CAN'T", "REACH"
+    elif result == -4:
+        name, suffix = "NO", "AMMO"
+    else:
+        name = "%d" % result
+    indent = 0x10 - len(name) * 6 // 2
+    if not suffix:
+        text(pg, font6(), name, x + indent, y + 5, colour, 0)
+    else:
+        text(pg, font6(), name, x + indent, y + 2, colour, 0)
+        text(pg, font6(), suffix, x + 0x10 - len(suffix) * 6 // 2, y + 9, colour, 0)
+
+
+def hand_shaded(g: Game, who: int, hand: int) -> bool:
+    """DrawHandSlot's test for gHandShadeIcon (only when no result label is shown)"""
+    m = g.members[who]
+    can = g.canuse[who][hand] if g.canuse else can_use_hand(g, who, hand)
+    return bool((m.m1e & (1 << hand)) or can == 0 or m.hp <= 0 or (m.status & 4))
+
+
+def draw_hand_slot(pg: Page, g: Game, pics: Pictures, who: int, hand: int):
+    """DrawHandSlot (1547:07E7), gDrawPage 2"""
+    m = g.members[who]
+    x, y = HAND_X[who & 1], HAND_Y[(who & 6) + hand]
+    item = m.items[hand]
+    filled_panel(pg, x, y, x + 0x1E, y + 0xF, PANEL_HIGHLIGHT, PANEL_SHADOW, PANEL_FILL)
+    if g.mouse_disabled and who == g.inventory_member and hand == g.cursor_slot:
+        rect(pg, x, y, x + 0x1E, y + 0xF, 0xF)
+    if m.last_action[hand] != 0:
+        draw_action_label(pg, pics, x, y, m.last_action[hand])
+        return
+    if g.hand_icons:
+        icon = g.hand_icons[who][hand]
+        shape(pg, pics.empty[hand] if icon == NO_ITEM else pics.items[s8(icon)], x + 8, y)
+    elif item:
+        rec = g.items[item]
+        if (g.spell_flags & 1) and (rec[2] & 0x80):
+            raise NotImplementedError("nui: DrawItemIcon's remapped icon (gPartySpellFlags bit 0)")
+        shape(pg, pics.items[s8(rec[3])], x + 8, y)     # DrawItemIcon (0D1C:070F)
+    else:
+        shape(pg, pics.empty[hand], x + 8, y)
+    if hand_shaded(g, who, hand):
+        shape(pg, pics.hand_shade, x, y)
+
+
+def redraw_member(screen: Page, page2: Page, g: Game, pics: Pictures, who: int):
+    """RedrawMember (1547:0991), gPanelMode 0, entered with gDrawPage 0"""
+    if not member_is(g, who, 1):
+        return
+    m = g.members[who]
+    colour = 8 if m.status & 6 else 0xC
+    col, y = BLOCK_COL[who & 1], BLOCK_Y[who >> 1]
+    copy_region(page2, 0x16, 0xA8, page2, col, y, 8, 0x18)
+    copy_region(page2, 0x1E, 0xA8, page2, col, y + 0x18, 8, 0x1A)
+    x = col << 3
+    if g.moving_member == who:
+        text(page2, font6(), "Swapping", x + 2, y + 2, 8, PANEL_FILL)
+    else:
+        text(page2, font6(), m.name, x + 2, y + 2, colour, PANEL_FILL)
+    draw_member_portrait(page2, g, pics, who)
+    draw_hand_slot(page2, g, pics, who, 0)
+    draw_hand_slot(page2, g, pics, who, 1)
+    draw_member_hp(page2, g, who)
+    draw_member_frame(page2, g, who)
+    if m.last_damage > 0:
+        s = "%d" % m.last_damage
+        shape(page2, pics.thrown3, x + 0xD, y + 0x1E)
+        text(page2, font6(), s, x + 0x22 - len(s) * 3, y + 0x2A, 0xC if GRAPHICS_CHOICE == 0 else 0xF, 0)
+    copy_region(page2, col, y, screen, SCREEN_COL[who & 1], y, 8, 0x32)
+
+
+def draw_compass(pg: Page, pics: Pictures, d: int):
+    """DrawCompass (ovl4:1EDE), from DrawViewFrame: the three icons of facing d. Their pixels keep the play
+    screen's kind: the CoCo's compass is baked with the play screen's colour rule (nbake.compass_bin)"""
+    for i in range(3):
+        shape(pg, pics.compass[i][d], nb.COMPASS_X[i], nb.COMPASS_Y[i])
+        sh = pics.compass[i][d]
+        for y in range(nb.COMPASS_Y[i], nb.COMPASS_Y[i] + nb.COMPASS_HS[i]):
+            for x in range(nb.COMPASS_X[i], nb.COMPASS_X[i] + 24):
+                if pg.kind[y * W + x] == KIND_SHAPE:
+                    pg.kind[y * W + x] = KIND_PICTURE
+
+
+def party_page(lv, save_bytes: bytes, facing: int | None = None, game: Game | None = None):
+    """the play screen after EnterMapScreen for the save's party (or `game`, a Game whose fields were
+    changed): (page, kind), 320 by 200 each; the compass for `facing` (the save's when None); the 3D view
+    is left as PLAYFLD has it"""
+    g = game or Game(lv, save_bytes)
+    pics = Pictures(lv, Game(lv, save_bytes))
+    if g.port:
+        pics.portraits = [pics.portraits[g.port[w]] for w in range(6)]
+    screen = Page(nb.playfield_page(), KIND_PICTURE)
+    page2 = Page(picture("INVENT", lv), KIND_PANEL)
+    for who in range(6):
+        redraw_member(screen, page2, g, pics, who)
+    draw_compass(screen, pics, g.facing if facing is None else facing)
+    return bytes(screen.pix), screen.kind
+
+
+# ---- the CoCo's interface data (step N4a): what START.IMG loads into PHYS_UI and the five blocks after it
+
+PHYS_UI = 0x2A
+UI_BASE = 0x2000             # the data page, in the CPU's slot 1 while the interface draws (src/kern/ui.asm)
+SHAPE_BASE = 0x4000          # a shape's page, in slot 2
+MEMBER = 32                  # a member's record in the program's party table (src/kern/ui.asm P_ fields)
+NO_ITEM = 0xFF
+
+
+def shape_bytes(sh) -> bytes:
+    """a shape as ushape draws it: width, height, then a byte a pixel (its VGA colour; 0 not drawn)"""
+    return bytes([sh.w, sh.h]) + bytes(0 if v is None else v for v in sh.px)
+
+
+def member_record(g: Game, who: int) -> bytes:
+    """the fields RedrawMember reads, in the program's party table (src/kern/ui.asm, P_ offsets): status,
+    name (11), hp, maxHp, m1E, lastDamage, lastAction 0 and 1, the hands' icons (NO_ITEM: empty), CanUseHand
+    for each hand (the rules' answer: kept with the state until N5 computes it), effectFlags' low word,
+    mDF, mE0, the portrait's slot"""
+    m = g.members[who]
+    if not m.status & 1:
+        return bytes(MEMBER)
+    icons = []
+    for hand in (0, 1):
+        item = m.items[hand]
+        icons.append(g.items[item][3] if item else NO_ITEM)
+    r = bytes([m.status]) + m.name[:10].ljust(11, b"\0")
+    r += bytes([m.hp & 0xFF, m.max_hp & 0xFF, m.m1e, m.last_damage & 0xFF, m.last_action[0] & 0xFF,
+                m.last_action[1] & 0xFF, icons[0], icons[1], int(bool(can_use_hand(g, who, 0))),
+                int(bool(can_use_hand(g, who, 1)))])
+    r += struct.pack(">H", m.effect_flags & 0xFFFF) + bytes([m.m_df, m.m_e0, who])
+    return r.ljust(MEMBER, b"\0")
+
+
+def ui_bake(lv, save: bytes, top, bottom, view, play: bytes):
+    """the interface's six pages and their symbols: the data page (the guard lines' and the interface's
+    dither and solid tables, the 6 by 6 font, the compass, the shapes' directory, the party's first state),
+    three pages of item icons, the small shapes and the blocks' background, the party's portraits"""
+    import npal
+    g = Game(lv, save)
+    pics = Pictures(lv, g)
+    cols = lv.cols
+    sym = {"PHYS_UI": PHYS_UI}
+    data = bytearray(8192)
+    at = 0
+
+    def put(name, b, align=1):
+        nonlocal at
+        at = (at + align - 1) // align * align
+        sym[name] = UI_BASE + at
+        data[at:at + len(b)] = b
+        at += len(b)
+
+    def dither(pal):
+        return b"".join(bytes(npal.dither_slot(cols[v], pal, p & 1, p >> 1) for v in range(256)) for p in range(4))
+
+    put("U_DGRD", dither(top[:npal.NSHARED]), 256)
+    put("U_DBOT", dither(bottom), 256)
+    put("U_SGRD", bytes(npal.solid_slot(cols, top, bottom, npal.GUARD[0], v) for v in range(256)), 256)
+    put("U_SBOT", bytes(npal.solid_slot(cols, top, bottom, npal.GUARD[1], v) for v in range(256)), 256)
+    f = font6()
+    put("U_FONT6", b"".join(bytes(r[0] for r in f.rows(c)) for c in range(128)))
+    put("U_CDATA", nb.compass_bin(play, cols, top, bottom, view))
+    # the shapes: pages of shapes, none across a page; a directory entry is (physical block, address)
+    pages = [bytearray() for _ in range(5)]
+
+    def place(sh, first, last):
+        b = shape_bytes(sh)
+        for k in range(first, last + 1):
+            if len(pages[k]) + len(b) <= 8192:
+                addr = SHAPE_BASE + len(pages[k])
+                pages[k] += b
+                return struct.pack(">BH", PHYS_UI + 1 + k, addr)
+        raise SystemExit("nui: the shapes do not fit their pages")
+
+    put("U_ICONS", b"".join(place(sh, 0, 2) if sh else b"\0\0\0" for sh in pics.items))
+    small = [pics.dead, pics.unconscious, pics.hand_shade, pics.thrown3, pics.thrown4]
+    put("U_SMALL", b"".join(place(sh, 3, 3) for sh in small))
+    # the blocks' background: INVENT's two pieces (RedrawMember's CopyRegion from page 2) as the GIME shows
+    # them by the solid rule, for the top two rows (every line above the guard) and for the third (106 to 155)
+    inv = picture("INVENT", lv)
+    bgs = b""
+    for y0 in (BLOCK_Y[0], BLOCK_Y[2]):
+        for r in range(50):
+            sr, scol = (r, 0x16) if r < 0x18 else (r - 0x18, 0x1E)
+            row = inv[(0xA8 + sr) * W + scol * 8:][:64]
+            sl = [npal.solid_slot(cols, top, bottom, y0 + r, v) for v in row]
+            bgs += bytes((sl[2 * k] << 4) | sl[2 * k + 1] for k in range(32))
+    addr = SHAPE_BASE + len(pages[3])
+    pages[3] += bgs
+    sym["U_BGPAGE"], sym["U_BG0"], sym["U_BG1"] = PHYS_UI + 4, addr, addr + 1600
+    put("U_PORTS", b"".join(place(sh, 4, 4) if sh else b"\0\0\0" for sh in pics.portraits))
+    put("U_PINIT", b"".join(member_record(g, w) for w in range(6))
+        + bytes([g.spell_flags, g.bar_graphs_on, g.moving_member & 0xFF, 0]))
+    if at > 8192:
+        raise SystemExit("nui: the interface's data page is %d bytes" % at)
+    return [bytes(data)] + [bytes(pg).ljust(8192, b"\0") for pg in pages], sym
+
+
+# ---- the proof
+
+def blocks():
+    """the six party blocks on the screen: (who, x0, y0, x1, y1)"""
+    return [(w, SCREEN_COL[w & 1] * 8, BLOCK_Y[w >> 1], SCREEN_COL[w & 1] * 8 + 63, BLOCK_Y[w >> 1] + 49)
+            for w in range(6)]
+
+
+def find_pointer(shot, cols, pointer):
+    """where the default pointer (gItemIcons[0], hot spot 0, 0; ShowPointer draws it unclipped by the
+    game's regions) is in the shot: the place where all its opaque pixels are the shot's, or none.
+    Returns ((x, y), the screen offsets it covers)"""
+    opaque = [(c, r, cols[pointer.px[r * pointer.w + c]]) for r in range(pointer.h) for c in range(pointer.w)
+              if pointer.px[r * pointer.w + c] is not None]
+    c0, r0, v0 = opaque[0]
+    for i in range(W * H):
+        if shot[i] != v0:
+            continue
+        px, py = i % W - c0, i // W - r0
+        if all(0 <= px + c < W and 0 <= py + r < H and shot[(py + r) * W + px + c] == v
+               for c, r, v in opaque):
+            return (px, py), {(py + r) * W + px + c for c, r, _ in opaque}
+    return None, set()
+
+
+def cmd_check(a) -> int:
+    from PIL import Image
+    lv = nb.Level(1)
+    save = (REPO / "eob" / "EOBDATA.SAV").read_bytes()
+    page, kind = party_page(lv, save)
+    im = Image.open(a.shot).convert("RGB")
+    if im.size != (W, H):
+        raise SystemExit("nui: %s is %dx%d, not 320x200" % (a.shot, *im.size))
+    shot = [im.getpixel((x, y)) for y in range(H) for x in range(W)]
+    model = [lv.cols[v] for v in page]
+    g = Game(lv, save)
+    pics = Pictures(lv, g)
+    where, ptr = find_pointer(shot, lv.cols, pics.pointer)
+    in_view = lambda i: VIEW[0] <= i % W <= VIEW[2] and VIEW[1] <= i // W <= VIEW[3]   # noqa: E731
+    diff = [i for i in range(W * H) if shot[i] != model[i] and not in_view(i)]
+    print("nui check: %s against the model of level %d, cell %d, facing %d (gBarGraphsOn %d)"
+          % (Path(a.shot).name, g.level, g.cell, g.facing, g.bar_graphs_on))
+    if where:
+        print("  the pointer at (%d, %d): %d pixels drawn (%d of them outside the view)"
+              % (where[0], where[1], len(ptr), sum(1 for i in ptr if not in_view(i))))
+    else:
+        print("  no pointer found")
+    owner = {}
+    for w, x0, y0, x1, y1 in blocks():
+        for y in range(y0, y1 + 1):
+            for x in range(x0, x1 + 1):
+                owner[y * W + x] = w
+    counts = {w: 0 for w in range(6)}
+    counts["else"] = 0
+    total = 0
+    for i in diff:
+        if i in ptr:
+            continue
+        counts[owner.get(i, "else")] += 1
+        total += 1
+    for w, x0, y0, x1, y1 in blocks():
+        st = "member %d" % w if g.members[w].status & 1 else "empty   "
+        print("  block %d (%s, x %3d to %3d, y %3d to %3d): %5d of 3,200 pixels differ" % (w, st, x0, x1, y0, y1, counts[w]))
+    print("  elsewhere (outside the 3D view):               %5d pixels differ" % counts["else"])
+    for w in range(6):
+        if g.members[w].status & 1:
+            print("  member %d: hands shaded %s, CanUseHand %d %d"
+                  % (w, [hand_shaded(g, w, h) for h in (0, 1)], can_use_hand(g, w, 0), can_use_hand(g, w, 1)))
+    if a.out:
+        out = Image.new("RGB", (W * 3, H))
+        px = out.load()
+        for i in range(W * H):
+            x, y = i % W, i // W
+            px[x, y] = shot[i]
+            px[W + x, y] = model[i]
+            if i in ptr:
+                c = (255, 0, 0)
+            elif in_view(i):
+                c = (40, 40, 40)
+            elif shot[i] != model[i]:
+                c = (255, 255, 255)
+            else:
+                c = (0, 0, 0)
+            px[2 * W + x, y] = c
+        Path(a.out).mkdir(parents=True, exist_ok=True)
+        dest = Path(a.out) / ("nui-" + Path(a.shot).name)
+        out.resize((W * 6, H * 2), Image.NEAREST).save(dest)
+        print("  wrote %s (the shot, the model, the differences: white, the pointer red)" % dest)
+    return 0 if total == 0 else 1
+
+
+def main(argv) -> int:
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = p.add_subparsers(dest="cmd", required=True)
+    c = sub.add_parser("check")
+    c.add_argument("shot", nargs="?", default=str(SHOT))
+    c.add_argument("--out")
+    a = p.parse_args(argv[1:])
+    return cmd_check(a)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
