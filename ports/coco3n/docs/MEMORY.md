@@ -114,16 +114,14 @@ with room for several levels to stay in memory, so going back to a level just vi
 cold code can stay resident. The proposal is to build for 512 KB, which every CoCo 3 upgraded to 512 KB can run,
 and to use the extra memory as a cache when the machine has it (detected at boot).
 
-## 6. Decisions for the host
+## 6. Decisions (the host, 2026-11-24)
 
-- **M1.** Is 512 KB the target, with 2 MB used as a cache when present (proposed)? Or is 2 MB required? This
-  depends on which CoCo 3 the game is for: how much memory does your machine have?
-- **M2.** A, B and C of section 3 (decorations as sprites, monsters mirrored while drawn, one window): proposed
-  as the next step, with the same proofs as before (every view of every level against the model, MAME).
-- **M3.** The rules' cold code read from the card into a 16 KB overlay area when it runs (character creation,
-  camp, load and save, level change), as the PC game does: proposed. Each read is under 0.1 s.
-- **M4.** The other levels' changes kept on the card, written at each level change, as the PC keeps
-  `LEVELS.TMP`: proposed.
+- **M1.** The target is a CoCo 3 with 512 KB and a 6809: the game must run on it, which is the host's machine.
+  Where a machine has more, the game uses it: a 6309 in its native mode (detected at boot; the same code runs
+  faster, and the hot loops may have 6309 versions), and 2 MB as the cache of section 5. Neither may be needed.
+- **M2.** A, B and C of section 3: done, section 8.
+- **M3.** The rules' cold code read from the card into a 16 KB overlay area when it runs: agreed (N5).
+- **M4.** The other levels' changes kept on the card, written at each level change: agreed (N6, N7).
 
 ## 7. Risks
 
@@ -132,3 +130,48 @@ and to use the extra memory as a cache when the machine has it (detected at boot
 - The level's tables are 15 of 16 KB; the scripts (N6) need the level's bytecode (2 to 6 KB). They go in the
   level's windows' pages, read while the rules run, or the tables move to three pages.
 - The program has 1.4 KB left at $E000; the compass's 1.9 KB and the level loader move to a bank first.
+
+## 8. M2 done: what A, B and C gave (2026-11-24)
+
+Measured by the baker on every level (`nbake.py`), proven as before: all 4,096 views of each of the twelve levels
+equal the model (and planted faults, a mirrored draw drawn unmirrored, the model's dither without its column
+flip, a decoration's last draw dropped, are each caught); `scripts/n1.sh check`'s MAME screens all the baker's.
+
+| Level | walls' blocks | sprites | window | tables | the pack, pages | before |
+|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 10 | 12 | 4 | 2 | 28 | 36 |
+| 2 | 10 | 15 | 4 | 2 | 31 | 43 |
+| 3 | 10 | 17 | 5 | 2 | 34 | 46 |
+| 4 | 12 | 14 | 4 | 2 | 32 | 46 |
+| 5 | 12 | 12 | 4 | 2 | 30 | 41 |
+| 6 | 12 | 15 | 4 | 2 | 33 | 47 |
+| 7 | 10 | 13 | 5 | 2 | 30 | 40 |
+| 8 | 10 | 15 | 5 | 2 | 32 | 48 |
+| 9 | 10 | 15 | 5 | 2 | 32 | 46 |
+| 10 | 12 | 13 | 5 | 2 | 32 | 43 |
+| 11 | 12 | 14 | 5 | 2 | 33 | 45 |
+| 12 | 10 | 14 | 4 | 2 | 30 | 43 |
+
+At most 34 pages, as section 3 said. How:
+
+- A. A decoration is a sprite, its shape dithered at its line's parity and stored once for every slot that draws
+  it; a slot's list is the decomp's draws as commands (sprite, x, y, clip), the same format as the doors'. The
+  program's overlay blocks and their 64-byte blit are gone (the program went from 6.1 to 5.6 KB).
+- B. A monster's mirrored frames are its frames drawn mirrored: the command's address has bit 15 set, and `spr`
+  draws each line from its last pair to its first, each mask and pixel byte through a 256-byte nibble-swap table
+  (`SWAP`, made at start-up). The dither then runs the other way across the shape: the model says so with a
+  second bit in its flip map (the column's parity, beside the line's), so the proof stays exact. The cost is 22
+  cycles a byte more than the plain blit (49 against 27), for mirrored monsters only.
+- C. The draw lists and the piece runs share one window, as many blocks as they need (4 or 5): the lists and
+  their fixed tables from `PHYS_WIN`, the piece runs from the block the lists end in (`L_PWIN`). The window's
+  blocks a level leaves free go to its sprites.
+- And the sprites are packed largest first, each into the first page with room (3 pages fewer on level 3 than
+  in the order they were made).
+
+In MAME the redraw is as before, 113.9 ms on average (83 to 167, it was 83 to 183: the walls' blit is the same
+and a decoration's sprite draws no more bytes than its blocks did); a level change takes 1.56 s (it was 2.1: a
+smaller pack to read), and the first view is shown 7.1 s after the LOADM.
+
+Kept in reserve, not done: decorations and doors drawn mirrored too would save their mirrored copies, 3 to 13
+KB a level (up to two pages, the most on the brick levels), at the mirrored blit's cost; and the walls' blocks
+unmirrored (section 3), which would slow the redraw itself.

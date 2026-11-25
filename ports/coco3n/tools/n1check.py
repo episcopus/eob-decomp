@@ -83,14 +83,14 @@ def main(argv) -> int:
         if n not in levels:
             levels[n] = nb.Baked(n, play)
             mazes[n] = bytes(levels[n].lv.maze)
-            monsters[n] = list(levels[n].decor[8].recs)
+            monsters[n] = list(levels[n].decor.mons.recs)
         b = levels[n]
         if prev is not None and prev[0] != n:
             b.lv.maze[:] = mazes[n]           # a level's pack read again: its maze and monsters as the file has them
-            b.decor[8].recs = list(monsters[n])
+            b.decor.mons.recs = list(monsters[n])
         for e in row[4:]:
             if e.startswith("M="):            # a MONS shot: the harness set the level's monsters
-                b.decor[8].recs = from_engine(bytes.fromhex(e[2:]))
+                b.decor.mons.recs = from_engine(bytes.fromhex(e[2:]))
                 continue
             dc, ds, k = (int(v) for v in e.split(":"))   # a DOOR shot: the harness set a wall type in the maze
             b.lv.maze[dc * 4 + ds] = k

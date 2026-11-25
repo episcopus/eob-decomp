@@ -658,7 +658,9 @@ def model_slots(lv, dec: Decor, cell: int, d: int, view: list[int], record=None,
                 draw_shape(view, sh, x, y, dclip, fl, flip=flip, fv=0)
         if mons and slot < 15 and mons.count(cells[slot]) & 7:
             for sh, x, y, fl in monster_draws(lv, mons, cells, d, slot):
-                draw_shape(view, sh, x & -2, y, clip, fl, flip=flip, fv=y & 1)   # dithered from its own top
+                # dithered from its own top line; mirrored, drawn from the unmirrored sprite (nbake.blit_sprite), so
+                # with the dither's columns the other way round
+                draw_shape(view, sh, x & -2, y, clip, fl, flip=flip, fv=(y & 1) | (2 if fl else 0))
         if record:
             record(slot, clip, draws)
     return view

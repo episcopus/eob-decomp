@@ -5,9 +5,9 @@
 * stores its run of blocks for the wall set it draws), and copies 330 blocks of 32 bytes to the
 * hidden screen, which is shown at the next vertical sync.
 *
-* Boot: boot1 (src/boot/boot1.asm, from ports/coco3) loads this program (GAME.BIN) and START.IMG,
-* whose blocks it puts in physical memory: the native blocks from $00, the level's tables at $20 and
-* $21, the piece runs at $22 to $24, the play screen in both screens ($30 to $33, $34 to $37).
+* Boot: boot1 (src/boot/boot1.asm, from ports/coco3) loads this program (GAME.BIN) and START.IMG, the
+* play screen in both screens ($30 to $33, $34 to $37); the program reads level 1's pack itself: the
+* native blocks and sprites from $00, the level's tables at $20 and $21, the window from $22.
 *
 * The CPU's map while the game runs:
 *   $0000-$00FF  direct page: variables (ide.asm keeps $78 to $7B), the harness's words at $F0 to $FF
@@ -15,8 +15,9 @@
 *   $0C00-$0FFF  the view's map: 330 block numbers (physical block, 32-byte slot)
 *   $1000-$1FFF  free
 *   $2000-$5FFF  the level's tables (physical $20, $21)
-*   $6000-$7FFF  the window a native block is read through (one physical block of 256 blocks)
-*   $8000-$DFFF  the piece runs while the map is built, then the hidden screen's first 24 KB
+*   $6000-$7FFF  the window a native block or a sprite is read through
+*   $6000-$DFFF  while the map is built: the window (tools/nbake.py level_image), the draw lists from
+*                PHYS_WIN, then the piece runs from L_PWIN; then the hidden screen's first 24 KB at $8000
 *   $E000-$FDFF  this program (physical $3F, where Disk BASIC's copy of the ROM was)
 *   $FE00-$FFFF  the constant page (the vectors' jumps) and the I/O
 * Colours (tools/npal.py): two palettes a frame. The vertical border's interrupt (irq) sets the
@@ -40,9 +41,10 @@
 
 MAP             EQU     $0C00
 BUF             EQU     $0400           a sector: the card's directory, LEVELS.PAK's index, a pack's header
-OLIST           EQU     $0200           what the slots draw this frame, in order: an overlay (its screen address,
-*                                       its block) or a sprite ($0001, then its command, 11 bytes); 0 ends
-OLIST_END       EQU     $0800           (384 entries; BUF is used only while a level loads)
+OLIST           EQU     $0200           what the slots draw this frame, in order: sprite commands of 11 bytes
+*                                       (spr); an address of 0 ends
+OLIST_END       EQU     $0800           (139 commands; BUF is used only while a level loads)
+SWAP            EQU     $1100           256 bytes: at SWAP+128+b (b signed), b's two pixels the other way round
 BWIN            EQU     $6000
 BWINREG         EQU     $FFA3
 SWIN            EQU     $8000
@@ -93,6 +95,9 @@ shi             EQU     $92             and the byte after its last
 rl              EQU     $93             the line's first byte drawn
 rc0             EQU     $9D             the line's bytes drawn: rc0 to rc1 - 1
 rc1             EQU     $F5
+smir            EQU     $86             spr's, over build's parity: bit 7 set, the sprite is drawn mirrored
+spx             EQU     $87             the mirrored line: a byte's pixels
+scnt            EQU     $88             its bytes left
 shead           EQU     colc            span: its front wall type
 vcell           EQU     $A0             18 words: the maze address of each view cell (to $C3)
 palt            EQU     $C4             16: the registers above the split (irq), from L_PALTOP
@@ -144,6 +149,25 @@ start   orcc    #$50
 @z      clr     ,x+
         cmpx    #$0100
         bne     @z
+        ldx     #SWAP                   the nibble-swap table (spr's mirrored lines)
+        clrb
+@sw     tfr     b,a
+        eora    #$80
+        sta     <tmp
+        lsla
+        lsla
+        lsla
+        lsla
+        pshs    a
+        lda     <tmp
+        lsra
+        lsra
+        lsra
+        lsra
+        ora     ,s+
+        sta     ,x+
+        incb
+        bne     @sw
         lda     #PHYS_LEVEL             the level's tables
         sta     $FFA1
         inca
@@ -691,7 +715,7 @@ build   lda     <dir
         std     ,u++
         leay    -1,y
         bne     @vc
-        lda     #PHYS_PIECES            the piece runs and overlay lists in slots 3 to 6
+        lda     L_PWIN                  the piece runs in slots 3 to 6
         sta     $FFA3
         inca
         sta     $FFA4
@@ -829,10 +853,11 @@ W       MACRO                           A = the wall type on side \2 of view cel
         lbsr    put
 @o24    lbra    slots
 
-* slots: DrawViewSlots (ovl4:1E18), the decorations and the doors: for each slot in the draw order,
-* its three overlay lists (its two faces' decorations, its door) for the wall type on each one's side
-* (the baker's, tools/nbake.py bake_decor), the entries whose column is in the slot's span, into OLIST
-slots   lda     #PHYS_LISTS             the overlay lists in slots 3 to 6, where the piece runs were
+* slots: DrawViewSlots (ovl4:1E18), the decorations, items, doors and monsters: for each slot in the draw
+* order, its three draw lists (its two faces' decorations, its door) for the wall type on each one's side
+* (the baker's, tools/nbake.py bake_decor), each draw a sprite command into OLIST, its clip narrowed to the
+* slot's span
+slots   lda     #PHYS_WIN               the draw lists in slots 3 to 6, where the piece runs were
         sta     $FFA3
         inca
         sta     $FFA4
@@ -896,38 +921,15 @@ slots   lda     #PHYS_LISTS             the overlay lists in slots 3 to 6, where
 @have   lda     <sright
         cmpa    <sleft
         lblt    @ns                     nothing of the slot is seen
-        lda     <ofi
-        cmpa    #2
-        beq     @door
-        ldu     <optr
-@e      lda     ,x+                     the entry's column, $FF ends
-        cmpa    #$FF
-        lbeq    @ed
-        cmpa    <sleft
-        lblo    @sk
-        cmpa    <sright
-        lbhs    @sk
-        cmpu    #OLIST_END-4
-        lbhs    @sk
-        ldd     ,x
-        std     ,u++
-        ldd     2,x
-        std     ,u++
-@sk     leax    4,x
-        lbra    @e
-@ed     stu     <optr
-        lbra    @nf
-@door   ldb     ,x+                     a door: its draws (DrawSlotDoor), each a sprite with its clip
+        ldb     ,x+                     the draws (DrawSlotDecorations, DrawSlotDoor), each a sprite with its clip
         stb     <tmp
         ldu     <optr
-@dc     cmpu    #OLIST_END-15
+@dc     cmpu    #OLIST_END-12
         bhs     @dd
-        ldd     #1                      a sprite's marker
+        ldd     ,x                      its address (and mirror bit), its physical block
         std     ,u++
-        lda     ,x                      its physical block, its address
+        lda     2,x
         sta     ,u+
-        ldd     1,x
-        std     ,u++
         ldd     3,x                     x, y
         std     ,u++
         ldd     5,x
@@ -1157,168 +1159,31 @@ blit    lda     <shown                  the hidden screen's first three blocks i
         lbne    @row
         rts
 
-* ovl: OLIST's overlays onto the hidden screen (still in slots 4 to 6 after blit), in order: each 8 by 8
-* block's pixels where its mask is 0, the screen's where it is F
+* ovl: OLIST's sprites onto the hidden screen (still in slots 4 to 6 after blit), in order
 ovl     ldy     #OLIST
-@o      ldu     ,y++                    the block's address in the screen window, 1 a sprite, 0 ends
-        lbeq    @x
-        cmpu    #1
-        bne     @ov
+@o      ldd     ,y                      0 ends
+        beq     @x
         lbsr    spr
         leay    11,y
         bra     @o
-@ov
-        ldd     ,y++                    the overlay block: A its physical block, B its 64-byte slot
-        cmpa    <curpg
-        beq     @s
-        sta     BWINREG
-        sta     <curpg
-@s      lda     #64
-        mul
-        adda    #BWIN/256
-        tfr     d,x
-        lda     0,u
-        anda    32,x
-        ora     0,x
-        sta     0,u
-        lda     1,u
-        anda    33,x
-        ora     1,x
-        sta     1,u
-        lda     2,u
-        anda    34,x
-        ora     2,x
-        sta     2,u
-        lda     3,u
-        anda    35,x
-        ora     3,x
-        sta     3,u
-        lda     160,u
-        anda    36,x
-        ora     4,x
-        sta     160,u
-        lda     161,u
-        anda    37,x
-        ora     5,x
-        sta     161,u
-        lda     162,u
-        anda    38,x
-        ora     6,x
-        sta     162,u
-        lda     163,u
-        anda    39,x
-        ora     7,x
-        sta     163,u
-        lda     320,u
-        anda    40,x
-        ora     8,x
-        sta     320,u
-        lda     321,u
-        anda    41,x
-        ora     9,x
-        sta     321,u
-        lda     322,u
-        anda    42,x
-        ora     10,x
-        sta     322,u
-        lda     323,u
-        anda    43,x
-        ora     11,x
-        sta     323,u
-        lda     480,u
-        anda    44,x
-        ora     12,x
-        sta     480,u
-        lda     481,u
-        anda    45,x
-        ora     13,x
-        sta     481,u
-        lda     482,u
-        anda    46,x
-        ora     14,x
-        sta     482,u
-        lda     483,u
-        anda    47,x
-        ora     15,x
-        sta     483,u
-        lda     640,u
-        anda    48,x
-        ora     16,x
-        sta     640,u
-        lda     641,u
-        anda    49,x
-        ora     17,x
-        sta     641,u
-        lda     642,u
-        anda    50,x
-        ora     18,x
-        sta     642,u
-        lda     643,u
-        anda    51,x
-        ora     19,x
-        sta     643,u
-        lda     800,u
-        anda    52,x
-        ora     20,x
-        sta     800,u
-        lda     801,u
-        anda    53,x
-        ora     21,x
-        sta     801,u
-        lda     802,u
-        anda    54,x
-        ora     22,x
-        sta     802,u
-        lda     803,u
-        anda    55,x
-        ora     23,x
-        sta     803,u
-        lda     960,u
-        anda    56,x
-        ora     24,x
-        sta     960,u
-        lda     961,u
-        anda    57,x
-        ora     25,x
-        sta     961,u
-        lda     962,u
-        anda    58,x
-        ora     26,x
-        sta     962,u
-        lda     963,u
-        anda    59,x
-        ora     27,x
-        sta     963,u
-        lda     1120,u
-        anda    60,x
-        ora     28,x
-        sta     1120,u
-        lda     1121,u
-        anda    61,x
-        ora     29,x
-        sta     1121,u
-        lda     1122,u
-        anda    62,x
-        ora     30,x
-        sta     1122,u
-        lda     1123,u
-        anda    63,x
-        ora     31,x
-        sta     1123,u
-        lbra    @o
 @x      rts
 
-* spr: Y -> a sprite command (its physical block, its address in the block window, x and y as signed
-* words, the clip's columns x0 and x1 in 8-pixel columns, its lines y0 and y1): the sprite onto the hidden
-* screen inside the clip, each byte (screen AND mask) OR pixels (tools/nbake.py blit_sprite): each line
-* of the sprite is its first byte drawn, the count, the (mask, pixels) pairs. Keeps Y
+* spr: Y -> a sprite command (its address in the block window, bit 15 set to draw it mirrored; its
+* physical block; x and y as signed words; the clip's columns x0 and x1 in 8-pixel columns, its lines y0
+* and y1): the sprite onto the hidden screen inside the clip, each byte (screen AND mask) OR pixels
+* (tools/nbake.py blit_sprite): each line of the sprite is its first byte drawn, the count, the (mask,
+* pixels) pairs. Mirrored, a line is drawn from its last pair to its first, each byte's two pixels swapped
+* through SWAP (a monster's mirrored frames, step M2). Keeps Y
 spr     pshs    y
-        lda     ,y
+        lda     2,y
         cmpa    <curpg
         beq     @p
         sta     BWINREG
         sta     <curpg
-@p      ldx     1,y                     the sprite: its width in bytes, its height, its rows
+@p      ldd     ,y                      the sprite: its width in bytes, its height, its rows
+        sta     <smir
+        anda    #$7F
+        tfr     d,x
         ldd     3,y
         asra
         rorb
@@ -1384,11 +1249,12 @@ spr     pshs    y
         subd    <sy
         tstb
         beq     @r0
-@sk     lda     1,x
-        lsla
-        adda    #2
-        leax    a,x
-        decb
+        tfr     b,a
+@sk     ldb     1,x
+        lslb
+        addb    #2
+        abx
+        deca
         bne     @sk
 @r0     lda     <sra+1                  the screen: $8000 + y0 * 160 + x / 2
         ldb     #160
@@ -1396,8 +1262,11 @@ spr     pshs    y
         addd    #$8000
         addd    <sx
         std     <stmp
+        ldy     #SWAP+128
 @row    ldd     ,x                      the line: its first byte drawn, its count
         sta     <rl
+        tst     <smir
+        bmi     @mrow
         addb    <rl
         cmpb    <shi
         bls     @e1
@@ -1413,7 +1282,8 @@ spr     pshs    y
         suba    <rl
         lsla
         adda    #2
-        leax    a,x
+        tfr     a,b
+        abx
         ldu     <stmp
         ldb     <rc0
         leau    b,u
@@ -1426,16 +1296,59 @@ spr     pshs    y
         decb
         bne     @byte
         puls    x
-@nx     lda     1,x                     the next line
-        lsla
-        adda    #2
-        leax    a,x
+@nx     ldb     1,x                     the next line
+        lslb
+        addb    #2
+        abx
         ldd     <stmp
         addd    #160
         std     <stmp
         dec     <srows
         bne     @row
 @none   puls    y,pc
+* a mirrored line: its bytes are at wb - left - n to wb - left - 1 on screen, the first from its last pair
+@mrow   lda     <swb
+        suba    <rl
+        pshs    b
+        suba    ,s+                     A: the first byte, mirrored; B: the count
+        sta     <rc0
+        addb    <rc0
+        cmpb    <shi
+        bls     @m1
+        ldb     <shi
+@m1     stb     <rc1
+        cmpa    <slo
+        bhs     @m2
+        lda     <slo
+@m2     sta     <rc0
+        cmpa    <rc1
+        bhs     @nx
+        pshs    x
+        lda     <swb                    after the pair drawn first: 2 + 2 * (wb - rc0 - left)
+        suba    <rc0
+        suba    <rl
+        lsla
+        adda    #2
+        tfr     a,b
+        abx
+        ldu     <stmp
+        ldb     <rc0
+        leau    b,u
+        ldb     <rc1
+        subb    <rc0
+        stb     <scnt
+@mb     ldb     ,-x                     the pixels, swapped
+        lda     b,y
+        sta     <spx
+        ldb     ,-x                     the mask, swapped
+        lda     b,y
+        anda    ,u
+        ora     <spx
+        sta     ,u+
+        dec     <scnt
+        bne     @mb
+        puls    x
+        bra     @nx
 
 * items: DrawSlotItems (ovl4:0AD0) for the slot oslot, before its door: the cell's items (I_CELLS) as
 * sprite commands into OLIST, each at the place, size and clip the baker's tables give for the facing,
@@ -1581,14 +1494,12 @@ items   ldb     <oslot
         addd    it_y
         std     it_y
         ldu     <optr
-        cmpu    #OLIST_END-15
+        cmpu    #OLIST_END-12
         bhs     @inx
-        ldd     #1                      a sprite command
+        ldd     1,x                     a sprite command: the address, the physical block
         std     ,u++
         lda     ,x
         sta     ,u+
-        ldd     1,x
-        std     ,u++
         ldd     it_x
         andb    #$FE                    DrawShapeClipped: x even
         std     ,u++
@@ -1791,14 +1702,12 @@ monst   lda     <oslot
         addd    mn_y
         std     mn_y
         ldu     <optr
-        cmpu    #OLIST_END-15
+        cmpu    #OLIST_END-12
         bhs     @pn
-        ldd     #1
+        ldd     1,x                     the address (bit 15: mirrored), the physical block
         std     ,u++
         lda     ,x
         sta     ,u+
-        ldd     1,x
-        std     ,u++
         ldd     mn_x
         andb    #$FE
         std     ,u++

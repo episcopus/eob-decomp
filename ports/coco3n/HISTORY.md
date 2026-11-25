@@ -219,3 +219,22 @@ slots the renderer uses only while it draws; the code used rarely (character cre
 from the card into a 16 KB area, as the PC game's own overlays did; the other levels' changes live on the card,
 as the PC's `LEVELS.TMP`. The plan fits 512 KB with two pages to spare on the worst level and uses 2 MB, where a
 CoCo has it, as a cache.
+
+## M2: the view made smaller (2026-11-24)
+
+the host agreed to the memory plan and answered its question: his CoCo 3 has 512 KB and a 6809, and that is the machine
+the game must run on; a 6309 and 2 MB are welcome when present, never required.
+
+The three changes are in. Decorations are sprites now, like the doors: each shape stored once at the line parity it is
+drawn at, a slot's list the decomp's own draws as commands. Before, every draw had been pre-composed into 8 by 8
+blocks at its place, so a torch seen from three slots was stored three times over; the blocks and their blit are
+gone, and the program got smaller. A monster's mirrored frames are no longer a second copy: the sprite blitter draws
+the line backwards, each byte's two pixels swapped through a 256-byte table. That turns the dither around across the
+shape too, so the reference says so (a second bit beside the line's parity), and the proof is exact still. The piece
+runs and the lists share one window, sized to what they hold. Packing the sprites largest first saved three more
+pages on the worst level.
+
+Every level now takes 28 to 34 of the 64 pages, where the fullest took 48: room for the rules, the state, the
+interface and the sound. All 4,096 views of each level equal the model, three planted faults are caught, and the 139
+MAME screens are all the baker's, mirrored monsters among them. The redraw is unchanged at 114 ms; a level change
+went from 2.1 s to 1.6, because there is less to read.

@@ -239,6 +239,10 @@ The redraw averages 114 ms in MAME (83 to 183), a level change 2.1 s. Memory and
 limits to plan around: the rules (N5) need code banks and state, which do not fit beside a level's view as it
 is; section 3.4's budget is replaced by `docs/MEMORY.md` (the memory plan, with four decisions for the host).
 
+After the memory plan (M2, `docs/MEMORY.md` section 8), the decorations are sprites too: the overlay blocks above are
+gone, every slot's list is sprite commands, a mirrored monster frame is its frame drawn mirrored, and the piece runs
+and the lists share one window. A level takes 28 to 34 pages (it was 36 to 48), the program 5.6 KB.
+
 Not done in N1, in order of the plan: decorations, doors' leaves, items, monsters, the compass, the pointer; the other
 eleven levels; only changed blocks redrawn; the copy by stack moves (about half the cycles).
 
@@ -261,6 +265,7 @@ The project's rule holds here: evidence or it did not happen, and tools write th
 | N1 | the 3D view's walls, natively; walking level 1; the two palettes and the split (section 4.1) | done |
 | N2 | the whole view: decorations, doors and their animation, items on the floor, the compass; all twelve levels baked (five wall sets); the level pack read from the card on a level change; stairs | every view of every level equals the model; the model equals the host's shots (decorations, doors, items included). Done so far: N2a, the walls of all twelve levels (4,096 views each against the model), `LEVELS.PAK` and the engine's loader, N and P for the stairs until the scripts (N6); N2b, the wall decorations as overlay blocks (section 4.2), every view of every level against the model, the model against the host's shots; N2c, the doors as sprites in all their states, the same proofs and the door states in MAME on levels 1, 4, 8 and 10. N2d, the compass (DrawCompass's icons baked per facing, drawn when a screen shows another) and SPACE to open or close the door ahead through its five states; the program moved to $E000 (7.5 KB). N2e, the items on the floor (DrawSlotItems: the cell rings in item order, the places, sizes, jitter and the door clip) as sprites, from a new game's ITEM.DAT, the model equal to the host's shots with the save's items. N2 is done but for the stairs (N6) |
 | N3 | monsters in the view: pictures pre-scaled and pre-mirrored, masked blits; their records and movement | views with monsters against the host's. Done (section 4.3) but the movement, which is the rules' (N5) |
+| M2 | the memory plan's view changes (`docs/MEMORY.md`): decorations as sprites, monsters mirrored while drawn, one window | done: every level at most 34 pages, the same proofs |
 | N4 | the interface: portraits, panels, text and fonts, the pointer (save-under on two screens), the mouse and joystick, the inventory and character screens | the playtests' menus and screens on the CoCo against the host's |
 | N5 | the rules: characters, items, combat, spells, monsters' turns, in native C, with the host build beside the decomp's port | level D passes on the goldens and playtests |
 | N6 | the level scripts (Westwood's bytecode, 26 opcodes), timers, level state | the scripts' effects equal the decomp's on every level |
@@ -290,6 +295,9 @@ CoCo unchanged, and the reference for anything the native port gets wrong.
   each level (its wall set and its monsters) rather than one for the game; a mid-screen palette split, so that the
   interface from the compass down has colours of its own and takes none from the view; the interface panels in solid
   colours, never dithered. Section 4.1 is how.
+- **M1 to M4, memory** (`docs/MEMORY.md` section 6). The game runs on a 512 KB CoCo 3 with a 6809; a 6309 (its
+  native mode) and 2 MB are used when present. The view's three changes (done), the cold code from the card, the
+  other levels' state on the card.
 
 ## 9. Risks
 
