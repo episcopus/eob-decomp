@@ -48,14 +48,10 @@ PROBES = (
     ("DrawText", "E1DE7", "void DrawText(farptr text)"),
 )
 # faults of the decomp's port that level D's copy corrects, until the decomp's own fix: (unit, the generated text,
-# what replaces it, why). DrawItemName (0BD2:05B5, src/E0BD2.C:436-437) names its table by the literal far pointer
-# 1F28:0000, which tc2c keeps as it is; in EOB.EXE both segment words (0BD2:05E1 and 05F6) are in the relocation
-# table, so the original reads the names at the load segment + 1F28h (gItemNames, src/EOV2.C), where the port's
-# image has them. The port as built reads 1F28:0000 unrelocated and prints "taken." with no name
-PATCHES = (
-    ("E0BD2", "((farptr)((s32)522715136))", "TC_MKFP(tc_load_seg + 0x1F28u, 0)",
-     "DrawItemName's 1F28:0000, relocated as EOB.EXE relocates it"),
-)
+# what replaces it, why); a patch that finds nothing stops the build (fixed in the decomp: drop it). None now. The
+# first, DrawItemName's unrelocated 1F28:0000 (the port printed "taken." with no name), was fixed in the decomp
+# (unit e0bd2, merged 2026-11-26: playbook 80, note 5)
+PATCHES = ()
 # level D's own scenes (scenes()): an edited copy of the fixture save (as tools/hostshots.py makes them) and the
 # clicks on it. "heal": members 0 to 3 at 10 of 24, 27 of 28, 5 of 17 and 18 of 18 hit points, a potion in each hand (the
 # fixture's item 95, type 39, value 2: healing, 2d4+2; member 2's first value 3, extra healing, 3d8+3), each drunk by

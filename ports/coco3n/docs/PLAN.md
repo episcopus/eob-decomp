@@ -747,9 +747,11 @@ messages included. Level D: `SetMouseItem` probed with the text `DrawText` print
 carried item after, on the sessions and two new scenes ("take": each hand's item taken and put back, on the fixture
 and on the identified save). The probe found a fault of the decomp's port, not of the rules: `DrawItemName` names its
 table by the literal far pointer 1F28:0000 (`src/E0BD2.C:436`), which EOB.EXE relocates (both segment words are in
-its relocation table) and the port does not, so the port prints "taken." with no name. Level D's copy of the port
-corrects it (`nlevd.py PATCHES`) until the decomp fixes its source; with it, 77 calls of `SetMouseItem` (names, cursed
-and "+n" ones among them) are all the native rules', and all 227,601 checkpoints are the same. The bank sizes: the
+its relocation table) and the port did not, so the port printed "taken." with no name. Level D's copy of the port
+corrected it at first (`nlevd.py PATCHES`); the decomp then fixed its source (unit e0bd2, merged into main and from
+it into this branch, 2026-11-26: `DrawItemName` names `gItemNames`; playbook 80, note 5), so level D compares with the
+port as built again: 81 calls of `SetMouseItem` (names, cursed and "+n" ones among them) are all the native rules',
+and all 228,116 checkpoints are the same. The bank sizes: the
 common bank 955 bytes, bank 1 3,588, bank 2 3,318 (2,531 of them names); the resident program ends at $FD4C (180
 bytes left), the interface's bank at $3800 has 135 bytes free.
 
@@ -762,7 +764,7 @@ The project's rule holds here: evidence or it did not happen, and tools write th
 | A | the baker's model of a screen equals the host port's screenshot | `tools/viewref.py` (walls: three of the walk playtest's shots the same pixel for pixel, six more differ only by the 93 to 98 pixels of the pointer) |
 | B | the baked tables draw the model, everywhere | `tools/nbake.py check` (level 1: all 4,096 views, every cell and facing, the same) |
 | C | the CoCo draws the baked screen | `scripts/n1.sh check`: booted from Disk BASIC in headless MAME; every snapshot compared with the baker's screen pixel for pixel (67 of 67 the same: a walk of 26 keys and 40 places over the level) and every move with the decomp's rule (`StepIfOpen`) |
-| D | the rules: the native rules' host build beside the decomp's port, on the playtests and goldens, state compared at checkpoints (party, maze, monsters, items) | `tools/nlevd.py all`: every call of a native rule's function in the probed port (7 goldens, 18 playtests, 8 monkey runs, level D's scenes) made again on the host build, the answer and the state after compared (N5b2: 227,601 checkpoints of `RollDice`, `MemberIs`, `HealCharacter`, `ItemClassAllowed`, `CanUseHand`, `ScanListItem`, `SetMouseItem`, none different); `tools/nrules.py`: the host build against the decomp's `RollDice`, the CoCo's dice and party check against the host build |
+| D | the rules: the native rules' host build beside the decomp's port, on the playtests and goldens, state compared at checkpoints (party, maze, monsters, items) | `tools/nlevd.py all`: every call of a native rule's function in the probed port (7 goldens, 19 playtests, 8 monkey runs, level D's scenes) made again on the host build, the answer and the state after compared (N5b2: 228,116 checkpoints of `RollDice`, `MemberIs`, `HealCharacter`, `ItemClassAllowed`, `CanUseHand`, `ScanListItem`, `SetMouseItem`, none different); `tools/nrules.py`: the host build against the decomp's `RollDice`, the CoCo's dice and party check against the host build |
 | E | play: the host playtests' scripts played on the CoCo build (as `ports/coco3`'s `playtl.py` does), screens against the baker's model | to build (N4 on) |
 
 ## 6. Milestones

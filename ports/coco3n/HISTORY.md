@@ -501,5 +501,5 @@ The PC draws that icon with a small quirk of its own: near the left edge, at odd
 columns are not drawn. The model and the CoCo keep it, so the screens match the PC's to the pixel. Level D found
 something more interesting: the decomp's portable build prints "taken." with no name at all. The original game
 relocates the address of the names table when it loads, and the decomp's C source has that address as a plain
-number, so the portable build looks in the wrong place. Level D's copy of the port corrects it, and the decomp
-itself can be fixed apart.
+number, so the portable build looked in the wrong place. The decomp's source now names the table, its portable
+build prints the names, and level D compares against it with no correction: 228,116 checkpoints, all the same.
