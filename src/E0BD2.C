@@ -63,6 +63,7 @@ extern char far *SkipStrings(char far *text, int count); /*@ 0D1C:07A7 */
 extern char gPotionFeelings[]; /*@ ds:3893 */        /* the "feels ..." string table (0BD2:0D2D) */
 extern char far *gMageSpellNames[]; /*@ ds:1278 */   /* far item-name pointers indexed by m0B (0BD2:05B5) */
 extern char far *gClericSpellNames[]; /*@ ds:12E0 */   /* far item-name pointers indexed by m0B (0BD2:05B5) */
+extern unsigned char far gItemNames[]; /*@ 1F28:0000 */  /* the item names, 35 bytes each (src/EOV2.C, src/far/FARDATA.ASM) */
 extern char gRingNames[]; /*@ ds:37B4 */        /* a string table SkipStrings walks (0BD2:05B5) */
 extern char gPotionNames[]; /*@ ds:37E1 */        /* a string table SkipStrings walks (0BD2:05B5) */
 extern char gWandNames[]; /*@ ds:3837 */        /* a string table SkipStrings walks (0BD2:05B5) */
@@ -413,7 +414,7 @@ next:
 }
 
 /* 0BD2:05B5: draws item `item`'s name into the text buffer. The record's first two bytes index one
-   table of 0x23-byte entries at 1F28:0000: both nameIndex and identifiedNameIndex offset that base by * 0x23. When the
+   table of 0x23-byte entries gItemNames (1F28:0000, a relocated segment): both nameIndex and identifiedNameIndex offset that base by * 0x23. When the
    record's flags have 0x40 and the second name is empty, the item type's m0E low 7 bits select the
    name: the plain types use the first name with "%s +%d" or "Cursed %s %d", and types 9, 10, 16,
    14 and 18 use "Mage Scroll", "Cleric Scroll", "Ring", "Potion" or "Wand" joined with " of " to a
@@ -433,8 +434,8 @@ next:
     char buf[0x3C];
 
     rec = &gItems[item];
-    firstName = (char far *)0x1F280000L + rec->nameIndex * 0x23;
-    secondName = (char far *)0x1F280000L + rec->identifiedNameIndex * 0x23;
+    firstName = (char far *)gItemNames + rec->nameIndex * 0x23;
+    secondName = (char far *)gItemNames + rec->identifiedNameIndex * 0x23;
     cls = gItemTypes[rec->type].m0E.byte & 0x7F;
     m0B = rec->value;
     str1 = 0;

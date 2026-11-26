@@ -1,0 +1,14 @@
+# A hand's item taken onto the pointer and put back: SetMouseItem prints its name and " taken." (DrawItemName).
+save fixtures/EOBDATA.SAV
+wait 40000
+key ENTER
+wait 6000
+click 225 22
+wait 1000
+shot taken changed
+click 225 22
+wait 1000
+shot back changed
+click 290 36
+wait 1000
+shot taken-2 changed
