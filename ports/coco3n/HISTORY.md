@@ -460,3 +460,18 @@ back into the kernel: a message printed in the message window, the party's block
 settled against the worst level. Levels 3 and 6 fill pages $00 to $1A exactly, so everything above is given out:
 six pages of rules code, two of state, two for cold code, one for sound and one spare. The check heals the party
 on the CoCo; the hit points and the message match the Mac build's, and the redrawn blocks match the baker's model.
+
+## N5a: level D, the native rules beside the decomp's port (2026-11-26)
+
+Each rule written for the CoCo is now checked against the decomp's own port, on everything the port can play. A
+small probe is linked into a copy of the port. Every time the game calls one of the functions the native rules
+have, the probe notes the state the function reads, its arguments, its answer and the state after. The Mac build
+of the native rules then makes each call again on the same state and compares. The probe only reads memory, and
+each golden replays on the probed port exactly as on the port itself.
+
+The sessions are the goldens, the playtests, a few runs of the random monkey, and one scene of level D's own: the
+saved game with the party wounded and potions in their hands, each drunk in turn, since nothing else heals. That is
+223,961 checkpoints so far (rolls of the dice, `MemberIs`, `HealCharacter`), and none differs. The first run found
+one that did: the game sometimes asks about member -1, and the source asks about a seventh member, and the PC
+version reads whatever bytes sit where that record would be. The native version now does the same through one
+small function, which the scripts and the level's timer will feed when they arrive.

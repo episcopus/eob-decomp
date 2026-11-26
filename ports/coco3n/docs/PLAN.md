@@ -656,7 +656,7 @@ area, $3D sound, $3E spare (`tools/nbake.py RESERVED`). The files so far: `dice.
 `rand` (0000:55B7) and `RollDice` (082C:0458), the quotient by 32767 found without a division (exact on all 4.2
 million inputs); `kern.c` (the common bank): `k_member`, `k_num`; `party.c` (bank 1): `MemberIs` (0D1C:0670) and
 `HealCharacter` (0DE8:0ADB), the first of N5b's rules. The common bank is 932 bytes (264 of CMOC's helpers), bank 1
-774; the program at $E000 has 421 bytes left.
+856 (with `r_stray`, level D's fix); the program at $E000 has 421 bytes left.
 
 Level D's checks so far: `tools/nrules.py` builds the same C with the host's compiler (`src/rules/host/main.c`, the
 state and the kernel's table in host memory) and runs it against the decomp's `RollDice` as `src/E082C.C` has it
@@ -666,8 +666,28 @@ calls the entries): five runs of dice, and the party's check (`r_ptest`, through
 wounded by 2d6 and given a potion of healing, `HealCharacter(who, RollDice(2, 4, 2))` as UseItem's case 2, then a
 message through `k_msg`); every word, the message and the kernel's party table after are compared with the host
 build's (`nrules.py check`), and the screen after, with the blocks drawn again and the message printed, with the
-baker's model (`tools/n1check.py`, a PARTY shot). Still to do in N5a: level D's comparison with the decomp's port at
-checkpoints (the port's state on the goldens and playtests against the host build's).
+baker's model (`tools/n1check.py`, a PARTY shot).
+
+Level D's comparison with the decomp's port (`tools/nlevd.py all`, 2026-11-26). A checkpoint is a call of a function
+the native rules have. A probe (`tools/levd/probe.c`) is linked into a copy of the decomp's port: the units defining
+`RollDice`, `MemberIs`, `HealCharacter` and `RedrawMember` are compiled again from copies of tc2c's output with the
+function renamed `REAL_`, so every call, from any unit and through the port's table of code addresses, passes the
+probe, which writes down the state the function reads (rand's state; the member's record; for `HealCharacter` all
+8,621 bytes of `state.h`'s blocks, read from their DGROUP addresses), the arguments, the answer and the state after,
+and how many times `RedrawMember` ran. The host build (`rules-host levd`) makes each call again on its state and
+compares the answer, the whole state after, and whether it asked the kernel for the blocks (`k_member`, the kernel's
+table then holding the state's status and hit points). The probe reads the arena directly, so the probed port plays
+each golden exactly as the port does (five of the seven with clock recordings pass every checkpoint; camp and
+load-walk stop where the port does, a known M6 gap). The sessions: the seven goldens the port replays, the 18 playtests, 8 monkey
+runs and level D's own scene "heal" (the fixture save with four members wounded or full and a potion of healing or
+extra healing in each hand, each drunk). First result: 223,961 checkpoints (223,559 rolls, 394 distinct `MemberIs`
+calls, 8 healings, both branches), none different. It found one difference on its first run: the game asks
+`MemberIs` of member -1 (no member chosen; 10 calls) and the source has `MemberIs(6, 1)` (whitepaper section 7);
+the decomp reads the bytes where that record would be (the script stack's words 37 and 50; `gLevelTimerSteps`'
+high byte), where the native's `u8` member read past the state. `r_member_is` now takes a signed member and reads a
+stray member's status and hit points through `r_stray` (`src/rules/party.c`): the host build gives it the port's
+bytes, the CoCo answers 0 until N6 keeps the script stack and the level's timer, whose bytes it must then give.
+As rules are added, each gets its probe (`nlevd.py PROBES`) and, where no session reaches it, a scene.
 
 ## 5. How each piece is proven
 
@@ -678,7 +698,7 @@ The project's rule holds here: evidence or it did not happen, and tools write th
 | A | the baker's model of a screen equals the host port's screenshot | `tools/viewref.py` (walls: three of the walk playtest's shots the same pixel for pixel, six more differ only by the 93 to 98 pixels of the pointer) |
 | B | the baked tables draw the model, everywhere | `tools/nbake.py check` (level 1: all 4,096 views, every cell and facing, the same) |
 | C | the CoCo draws the baked screen | `scripts/n1.sh check`: booted from Disk BASIC in headless MAME; every snapshot compared with the baker's screen pixel for pixel (67 of 67 the same: a walk of 26 keys and 40 places over the level) and every move with the decomp's rule (`StepIfOpen`) |
-| D | the rules: the native rules' host build beside the decomp's port, on the playtests and goldens, state compared at checkpoints (party, maze, monsters, items) | begun (N5a): `tools/nrules.py`, the host build against the decomp's `RollDice`, the CoCo's dice and party's check against the host build; the checkpoints to build |
+| D | the rules: the native rules' host build beside the decomp's port, on the playtests and goldens, state compared at checkpoints (party, maze, monsters, items) | `tools/nlevd.py all`: every call of a native rule's function in the probed port (7 goldens, 18 playtests, 8 monkey runs, level D's scenes) made again on the host build, the answer and the state after compared (N5a: 223,961 checkpoints of `RollDice`, `MemberIs`, `HealCharacter`, none different); `tools/nrules.py`: the host build against the decomp's `RollDice`, the CoCo's dice and party check against the host build |
 | E | play: the host playtests' scripts played on the CoCo build (as `ports/coco3`'s `playtl.py` does), screens against the baker's model | to build (N4 on) |
 
 ## 6. Milestones
@@ -690,7 +710,7 @@ The project's rule holds here: evidence or it did not happen, and tools write th
 | N3 | monsters in the view: pictures pre-scaled and pre-mirrored, masked blits; their records and movement | views with monsters against the host's. Done (section 4.3) but the movement, which is the rules' (N5) |
 | M2 | the memory plan's view changes (`docs/MEMORY.md`): decorations as sprites, monsters mirrored while drawn, one window | done: every level at most 34 pages, the same proofs |
 | N4 | the interface: portraits, panels, text and fonts, the pointer (save-under on two screens), the mouse and joystick, the inventory and character screens | the playtests' menus and screens on the CoCo against the host's. Done so far: N4a, the party blocks; N4b, the message window; N4c, the pointer and the mouse; N4d, the inventory; N4e, the character information; N4f, the camp menu's frames and buttons (section 4.4) |
-| N5 | the rules: characters, items, combat, spells, monsters' turns, in native C, with the host build beside the decomp's port | level D passes on the goldens and playtests. First N5.0, the compiler bake-off (section 4.5): CMOC chosen, with its GPLv3 runtime. N5a: the banks (common and switched, farcall), the game state's pages, the kernel's services from C, the page budget; the dice and the first party rules. Level D's checkpoints to build |
+| N5 | the rules: characters, items, combat, spells, monsters' turns, in native C, with the host build beside the decomp's port | level D passes on the goldens and playtests. First N5.0, the compiler bake-off (section 4.5): CMOC chosen, with its GPLv3 runtime. N5a: the banks (common and switched, farcall), the game state's pages, the kernel's services from C, the page budget; the dice and the first party rules; level D's tool (`tools/nlevd.py`), every checkpoint the same. N5a is done |
 | N6 | the level scripts (Westwood's bytecode, 26 opcodes), timers, level state | the scripts' effects equal the decomp's on every level |
 | N7 | camp, rest, saves (native; a host tool imports a PC `EOBDATA.SAV`), character generation | a save from the PC loads and plays the same |
 | N8 | sound (the speaker effects on the DAC, `../coco3/docs/SOUND-STUDY.md`), the intro and the ending (cold, packed) | listened to by the host |

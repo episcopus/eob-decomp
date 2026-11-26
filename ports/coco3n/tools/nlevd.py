@@ -1,0 +1,284 @@
+#!/usr/bin/env python3
+"""nlevd.py: level D (docs/PLAN.md 5): the native rules' host build beside the decomp's port, on the goldens and the
+playtests, the state compared at checkpoints. A checkpoint is a call of a function the native rules have: the probe
+(tools/levd/probe.c), linked into a copy of the decomp's port, writes down the game state that function reads, its
+arguments, its answer and the state after; the host build (src/rules/host/main.c levd) makes the same call on the
+same state and compares the answer, the state after (all 8,621 bytes of src/rules/state.h for a function that writes
+it) and what it asked of the kernel. The set of functions grows with the rules (PROBES).
+
+  nlevd.py build      the probed port, build/levd/eob-port-probe: the decomp's port built as `make port` builds it
+                      (port/port.mk, from the repository's root), the units that define a probed function compiled
+                      again from copies with it renamed REAL_, and the probe linked in
+  nlevd.py run        the probed port on the goldens (tools/port/replay.py: each replay the same as the port's as
+                      built, checkpoint for checkpoint, so the probe changed nothing), on the playtests
+                      (tools/port/playtest.py's scripts and MONKEY random runs) and on level D's own scenes (scenes():
+                      edited saves, as tools/hostshots.py makes them); the records in build/levd/runs/<session>/
+  nlevd.py check      the records made again on the host build: a table by session, and the first differences
+  nlevd.py all        build, run, check
+"""
+from __future__ import annotations
+
+import os
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent            # ports/coco3n
+REPO = ROOT.parent.parent                                  # the decomp's checkout
+sys.path.insert(0, str(REPO / "tools"))
+OUT = ROOT / "build" / "levd"
+EXE = OUT / "eob-port-probe"
+RUNS = OUT / "runs"
+PROBE = ROOT / "tools" / "levd" / "probe.c"
+PY = REPO / ".venv" / "bin" / "python"
+# the decomp's functions the probe takes: name, its unit in build/port/gen, the definition's line there. The native
+# rules' functions: RollDice (src/rules/dice.c r_roll), MemberIs and HealCharacter (party.c); RedrawMember only
+# counted, for what HealCharacter asks of the kernel (k_member)
+PROBES = (
+    ("RollDice", "E082C", "s16 RollDice(s8 count, s8 sides, s8 bonus)"),
+    ("MemberIs", "E0D1C", "s16 MemberIs(s16 who, s16 mask)"),
+    ("HealCharacter", "E0DE8", "void HealCharacter(s16 who, s16 amount)"),
+    ("RedrawMember", "E1547", "void RedrawMember(s16 who)"),
+)
+# level D's own scenes (scenes()): an edited copy of the fixture save (as tools/hostshots.py makes them) and the
+# clicks on it. "heal": members 0 to 3 at 10 of 24, 27 of 28, 5 of 17 and 18 of 18 hit points, a potion in each hand (the
+# fixture's item 95, type 39, value 2: healing, 2d4+2; member 2's first value 3, extra healing, 3d8+3), each drunk by
+# a right click on its hand (the fight playtest's places): HealCharacter below the maximum and held at it
+CHAR, ITEM, ITEMS = 243, 14, 0x5F2
+POTION = 95
+HEAL = {0: (10, (2, 2)), 1: (27, (2, 2)), 2: (5, (3, 2)), 3: (18, (2, 2))}
+HANDS = {0: ((225, 22), (225, 36)), 1: ((290, 22), (290, 36)), 2: ((225, 70), (225, 84)), 3: ((290, 70), (290, 84))}
+MONKEY = 8                       # random runs of the playtest's monkey, half from the save and half from a new party
+CFLAGS = ["-std=gnu99", "-O2", "-Wall", "-Wextra", "-Werror", "-Wno-unused-value", "-Wno-parentheses-equality",
+          "-Iport/include", "-Ibuild/port/gen"]          # port/port.mk CFLAGS, from the repository's root
+
+
+def make(*targets) -> None:
+    subprocess.run(["make", "--no-print-directory", "-f", "port/port.mk", "PY=%s" % PY] + list(targets), cwd=REPO,
+                   check=True)
+
+
+def core_objects() -> list[str]:
+    """port.mk's CORE_O, as make computes it (make 3.81 has no --eval: a makefile that includes it)"""
+    OUT.mkdir(parents=True, exist_ok=True)
+    mk = OUT / "objects.mk"
+    mk.write_text("include port/port.mk\nlevd-objects:\n\t@echo $(CORE_O)\n")
+    r = subprocess.run(["make", "--no-print-directory", "-f", str(mk), "PY=%s" % PY, "levd-objects"], cwd=REPO,
+                       check=True, capture_output=True, text=True)
+    return r.stdout.split()
+
+
+def cmd_build() -> int:
+    make("build/port/eob-port-headless")
+    objs = core_objects()
+    gen = OUT / "gen"
+    gen.mkdir(parents=True, exist_ok=True)
+    replaced = []
+    for name, unit, line in PROBES:
+        src = REPO / "build" / "port" / "gen" / (unit + ".c")
+        text = src.read_text()
+        n = len(re.findall(r"^%s$" % re.escape(line), text, re.M))
+        if n != 1:
+            print("nlevd: %s: %d definitions of %s, 1 expected (did tc2c change?)" % (src.relative_to(REPO), n, name))
+            return 1
+        dst = gen / (unit + ".c")
+        text = re.sub(r"^%s$" % re.escape(line), line.replace(name + "(", "REAL_" + name + "(", 1), text, flags=re.M)
+        if not dst.exists() or dst.read_text() != text:
+            dst.write_text(text)
+        replaced.append(unit)
+    keep = [o for o in objs if not any(o.endswith("/gen/%s.o" % u) for u in replaced)]
+    if len(keep) != len(objs) - len(set(replaced)):
+        print("nlevd: the port's objects have no %s" % ", ".join(replaced))
+        return 1
+    new = []
+    for c in sorted(set(gen / (u + ".c") for u in replaced)) + [PROBE]:
+        o = OUT / "obj" / (c.stem + ".o")
+        o.parent.mkdir(parents=True, exist_ok=True)
+        extra = ["-Wno-unused-parameter"] if c != PROBE else []
+        subprocess.run(["cc"] + CFLAGS + extra + ["-c", "-o", str(o), str(c)], cwd=REPO, check=True)
+        new.append(str(o))
+    subprocess.run(["cc", "-o", str(EXE)] + keep + new + ["build/port/obj/port/platform/null.o",
+                                                          "build/port/obj/port/platform/files.o"], cwd=REPO, check=True)
+    print("nlevd: %s, the decomp's port with %s probed" % (EXE.relative_to(ROOT), ", ".join(p[0] for p in PROBES)))
+    return 0
+
+
+def fresh(d: Path) -> Path:
+    if d.exists():
+        shutil.rmtree(d)
+    d.mkdir(parents=True)
+    return d
+
+
+def heal_save(base: bytes) -> bytes:
+    import struct
+
+    s = bytearray(base)
+    free = [i for i in range(1, 500) if struct.unpack_from("<h", s, ITEMS + ITEM * i + 6)[0] == -1]
+    tmpl = s[ITEMS + ITEM * POTION:ITEMS + ITEM * (POTION + 1)]
+    for who, (hp, values) in HEAL.items():
+        s[CHAR * who + 0x1B] = hp
+        for hand, value in enumerate(values):
+            i = free.pop(0)
+            r = bytearray(tmpl)
+            r[13] = value
+            struct.pack_into("<hhh", r, 6, 0, i, i)           # carried, a list of one
+            s[ITEMS + ITEM * i:ITEMS + ITEM * (i + 1)] = r
+            struct.pack_into("<h", s, CHAR * who + 0x77 + 2 * hand, i)
+    return bytes(s)
+
+
+def scenes(replay) -> tuple[list, dict]:
+    """level D's scenes as playtest jobs, and their game directories"""
+    from port import playtest
+
+    saves = OUT / "saves"
+    saves.mkdir(parents=True, exist_ok=True)
+    sp = saves / "heal.SAV"
+    sp.write_bytes(heal_save((REPO / "eob" / "EOBDATA.SAV").read_bytes()))
+    gd = replay.game_dir(OUT / "scene-heal-game", sp)
+    script = "save heal\nwait 40000\nkey ENTER\nwait 6000\nshot start\n" + "".join(
+        "rclick %d %d\nwait 1500\nshot m%dh%d changed\n" % (x, y, who, hand)
+        for who in sorted(HANDS) for hand, (x, y) in enumerate(HANDS[who]))
+    return [("heal", playtest.parse(script))], {"heal": gd}
+
+
+def quiet(fn, *args):
+    """fn's answer and what it printed"""
+    import contextlib
+    import io
+
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        ok = fn(*args)
+    return ok, buf.getvalue()
+
+
+def first(text: str) -> str:
+    """the first line of a replay's report that is not a checkpoint the same"""
+    for ln in text.splitlines():
+        if "the same" not in ln:
+            return ln.strip()
+    return ""
+
+
+def cmd_run() -> int:
+    from port import replay, playtest
+    import concurrent.futures as cf
+
+    bad = []
+    goldens = sorted(p.name[:-len(".clock.json")] for p in replay.GOLDEN.glob("*.clock.json")
+                     if "port" in __import__("json").loads(p.read_text()))
+    stock = str(REPO / "build" / "port" / "eob-port-headless")
+    passed = 0
+    for name in goldens:
+        os.environ.pop("LEVD_OUT", None)
+        ok0, text0 = quiet(replay.replay, name, stock)
+        os.environ["LEVD_OUT"] = str(fresh(RUNS / ("golden-" + name)))
+        ok1, text1 = quiet(replay.replay, name, str(EXE))
+        passed += ok1
+        same = ok0 == ok1 and text0 == text1
+        print("nlevd: golden %-14s %s, %s" % (name, "its checkpoints the oracle's" if ok1 else
+                                              "not the oracle's at every checkpoint (%s)" % first(text1),
+                                              "the same replay as the port's" if same else "NOT the port's replay"),
+              flush=True)
+        if not same:
+            bad.append("golden " + name)
+    os.environ.pop("LEVD_OUT", None)
+    jobs = [(n, playtest.parse((playtest.SCRIPTS / (n + ".play")).read_text()))
+            for n in sorted(p.stem for p in playtest.SCRIPTS.glob("*.play"))]
+    for s in range(MONKEY):
+        sv = s % 2 == 0
+        jobs.append(("monkey-%d-%s" % (s, "save" if sv else "new"),
+                     playtest.parse(playtest.monkey_script(s, sv, 240000)[0])))
+    playtest.OUT.mkdir(parents=True, exist_ok=True)
+    gamedirs = playtest.gamedirs_for({r.save for _, rs in jobs for r in rs})
+    sj, sg = scenes(replay)
+    jobs += [("levd-" + n, rs) for n, rs in sj]
+    gamedirs.update(sg)
+    with cf.ThreadPoolExecutor(os.cpu_count() or 4) as pool:
+        futs = {pool.submit(playtest.play, n, rs, EXE, gamedirs, {"LEVD_OUT": str(fresh(RUNS / ("play-" + n)))}): n
+                for n, rs in jobs}
+        for f in cf.as_completed(futs):
+            r = f.result()
+            print("nlevd: playtest %-24s %s" % (r.name, "ok" if not r.problems else "FAIL"), flush=True)
+            if r.problems:
+                bad.append("playtest " + r.name)
+                for p in r.problems:
+                    print("    " + p)
+    if bad:
+        print("nlevd: the probed port failed: %s" % ", ".join(bad))
+        return 1
+    print("nlevd: %d goldens played on the probed port as on the port (%d of them the oracle's at every checkpoint), "
+          "%d playtests ok" % (len(goldens), passed, len(jobs)))
+    return 0
+
+
+def cmd_check() -> int:
+    import nrules
+
+    nrules.cmd_host()
+    rows, total, bad = [], {"D": [0, 0], "M": [0, 0], "H": [0, 0]}, []
+    calls = {"RollDice": 0, "MemberIs": 0, "HealCharacter": 0}
+    strays = 0
+    for d in sorted(RUNS.iterdir()):
+        files = sorted(str(f) for f in d.glob("*.levd"))
+        if not files:
+            rows.append((d.name, None))
+            continue
+        for f in files:
+            for ln in Path(f).read_text().splitlines():
+                if ln.startswith("N "):
+                    _, n, c, _k = ln.split()
+                    calls[n] += int(c)
+        r = subprocess.run([str(nrules.HOST), "levd"] + files, capture_output=True, text=True)
+        got = {}
+        for ln in r.stdout.splitlines():
+            p = ln.split()
+            if p[:2] == ["levd", "strays"]:
+                strays += int(p[2])
+            elif p[0] == "levd":
+                got[p[1]] = (int(p[2]), int(p[3]))
+                total[p[1]][0] += int(p[2])
+                total[p[1]][1] += int(p[3])
+            elif p[0] == "x":
+                bad.append(ln[2:])
+        rows.append((d.name, got))
+    print("%-30s %17s %17s %17s" % ("session", "RollDice", "MemberIs", "HealCharacter"))
+    for name, got in rows:
+        if got is None:
+            print("%-30s %17s" % (name, "no calls"))
+            continue
+        print("%-30s %17s %17s %17s" % ((name,) + tuple("%d / %d" % got.get(k, (0, 0)) for k in "DMH")))
+    print("%-30s %17s %17s %17s" % (("all",) + tuple("%d / %d" % tuple(total[k]) for k in "DMH")))
+    print("(same / differ; the calls made: RollDice %d, MemberIs %d (one record a distinct call; %d of members -1 or 6, "
+          "outside the party), HealCharacter %d)" % (calls["RollDice"], calls["MemberIs"], strays, calls["HealCharacter"]))
+    for b in bad[:20]:
+        print("nlevd: " + b.replace(str(RUNS) + "/", ""))
+    nbad = sum(v[1] for v in total.values())
+    untested = [n for n, k in (("RollDice", "D"), ("MemberIs", "M"), ("HealCharacter", "H")) if total[k][0] == 0]
+    print("nlevd: %d checkpoints, %d differ from the host build%s"
+          % (sum(v[0] + v[1] for v in total.values()), nbad,
+             "; never reached: " + ", ".join(untested) if untested else ""))
+    return 1 if nbad or untested else 0
+
+
+def main(argv) -> int:
+    what = argv[1] if len(argv) > 1 else ""
+    sys.path.insert(0, str(ROOT / "tools"))
+    if what == "build":
+        return cmd_build()
+    if what == "run":
+        return cmd_run()
+    if what == "check":
+        return cmd_check()
+    if what == "all":
+        return cmd_build() or cmd_run() or cmd_check()
+    print(__doc__)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

@@ -2,29 +2,51 @@
    HealCharacter (0DE8:0ADB, src/E0DE8.C), on the game state (state.h). */
 #include "rules.h"
 
+/* a member outside the party. The game asks MemberIs of -1 (no member chosen) and of 6 (RunRecordAttack's and
+   DamageTargetCell's MemberIs(6, 1), whitepaper section 7), and the decomp reads the bytes where that record would
+   be: for -1 its status is the low byte of gScriptStack's word 37 (ds:F48E) and its hit points that of word 50
+   (ds:F4A8); for 6 its status is the high byte of gLevelTimerSteps (ds:FB33), its hit points gWallPlaneTableB[0]
+   (ds:FB4D). r_stray gives the byte (field +01 or +1B) of the variable the rules keep for it. The host build's is
+   level D's (the port's bytes); here none of them is kept before N6 (the scripts' stack, the level's timer), so
+   every one reads 0, as the stack's deep words and the timer below 256 steps do in the game */
+#ifndef RULES_HOST
+u8 r_stray(s8 who, u8 field)
+{
+    (void)who;
+    (void)field;
+    return 0;
+}
+#endif
+
 /* MemberIs: 1 when every condition the mask asks for holds: 1 alive, 2 above -10 hit points, 4 above 0, 8 not
    paralysed, 16 not poisoned */
-u8 r_member_is(u8 who, u8 mask)
+u8 r_member_is(s8 who, u8 mask)
 {
-    struct CharRec *rec;
-    u8 result;
+    u8 status, result;
+    s8 hp;
 
     result = 1;
-    rec = &G->chars[who];
+    if (who >= 0 && who < 6) {
+        status = G->chars[who].status;
+        hp = G->chars[who].hp;
+    } else {
+        status = r_stray(who, 0x01);
+        hp = (s8)r_stray(who, 0x1B);
+    }
     if (mask & 1) {
-        result &= rec->status & 1;
+        result &= status & 1;
     }
     if (mask & 2) {
-        result &= rec->hp > -10;
+        result &= hp > -10;
     }
     if (mask & 4) {
-        result &= rec->hp > 0;
+        result &= hp > 0;
     }
     if (mask & 8) {
-        result &= (rec->status & 4) == 0;
+        result &= (status & 4) == 0;
     }
     if (mask & 16) {
-        result &= (rec->status & 2) == 0;
+        result &= (status & 2) == 0;
     }
     return result;
 }
@@ -35,7 +57,7 @@ void r_heal(u8 who, s16 amount)
 {
     struct CharRec *rec;
 
-    if (!r_member_is(who, 3)) {
+    if (!r_member_is((s8)who, 3)) {
         return;
     }
     rec = &G->chars[who];

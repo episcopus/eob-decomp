@@ -31,7 +31,8 @@ s16 r_roll(s8 count, s8 sides, s8 bonus);
 u16 r_selftest(u16 *out, u8 n);
 
 /* party.c (bank 1) */
-u8 r_member_is(u8 who, u8 mask);
+u8 r_member_is(s8 who, u8 mask);
+u8 r_stray(s8 who, u8 field);
 void r_heal(u8 who, s16 amount);
 u16 r_ptest(u16 *out);
 
