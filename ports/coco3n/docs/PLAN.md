@@ -520,6 +520,61 @@ Esc for the Exit, the cursor keys and the confirm keys in the menus).
 Not done in N1, in order of the plan: decorations, doors' leaves, items, monsters, the compass, the pointer (N4c); the other
 eleven levels; only changed blocks redrawn; the copy by stack moves (about half the cycles).
 
+### 4.5 The rules (N5): the plan
+
+N5 is the largest step left: the party and its characters, the items (picked up, dropped, swapped, used, eaten),
+the clock and its 16 timed effects, the monsters' turns, combat and spells. The decomp's resident C is 76.5 KB of x86,
+of which the rules proper are 40 to 50 KB (`docs/MEMORY.md` section 2). Decision D2 says C, proven against the
+decomp's port by a host build, and assembly where a profile says so. Memory is what is short: the program at $E000
+has 595 bytes left, and the levels' pool leaves about 10 pages beside the worst level against the 15 the rules were
+estimated to want (10 of hot code, 2 of cold code read from the card, 2 of state, 1 of sound). How large the rules'
+code comes out depends first on the compiler, so N5 starts by choosing it on our own code.
+
+**N5.0, the compiler bake-off** (the host, 2026-11-25). A published comparison of three 6809 C compilers on eleven
+small routines (Roger Boesch, "CMOC vs VBCC vs GCC6809", Vector & Vertex, 8 June 2026) found gcc6809's code the
+smallest (948 bytes against vbcc's 1,188 and CMOC's 1,333, CMOC 0.1.98 1,214) and the fastest (CMOC took 2.0 to 2.4
+times its cycles, vbcc 1.6), CMOC's frame pointer in every function its main cost (`-fomit-frame-pointer`, opt-in since
+0.1.82, was not in its table), vbcc's 32-bit multiply three times slower than CMOC's, and gcc6809 the hardest to build
+(its libgcc lacked the 32-bit multiply, so one routine did not run). vbcc's author answered that the article used an
+old vbcc and not its best options (`-O=-1 -size`, `-O=-1 -speed`); vbcc is free for non-commercial use only. Those
+routines are not ours, so the bake-off measures the candidates on code shaped like the rules:
+
+| Part | What |
+|---|---|
+| B1 | the corpus (`bakeoff/`): a dozen routines written from the decomp's rules in the style N5 will use (8 and 16-bit types, the native structures, no `int` whose width matters): Borland's `rand` (a 32-bit multiply), `RollDice` (082C:0458), `RollToHit` and `RollAttackDamage` (0DE8:0007, 011A), `ScanListItem` (0BD2:0385, an item list), `FindCarriedSlot` (0D1C:00F1), `SortSpellSlots` (0EF3:000E), `AddExperience` (0DE8:0B45, 32-bit), `StepIfOpen` (0D1C:0080, the maze), the timed effects' tick (a table and a switch), a script interpreter's loop (a bytecode and a switch), a monster's step toward the party; a driver runs each on fixed inputs and folds the results into a checksum |
+| B2 | the host build (clang on the Mac): the checksums every compiler must reproduce; a wrong one disqualifies that compiler's build until explained |
+| B3 | each compiler at its documented size and speed settings: CMOC 0.1.100 (in the container; with and without `-fomit-frame-pointer`), vbcc's current 6809 build, gcc6809 (GCC 4.3.6 with the 6809 patches); each in the build container, its version and flags recorded |
+| B4 | the measures: code bytes of the routines; bytes of everything linked (the runtime helpers each pulls in); cycles of each routine in MAME's CoCo 3 (a raw image written into memory by Lua, interrupts off, timed between two marker writes); whether the checksums match |
+| B5 | what the numbers do not show: placing code in sections at fixed addresses (the 8 KB banks), calling and being called by our assembly (registers, what is saved), lwtools' formats or a converter, a 6309 mode, the licence of the compiler and of the runtime linked into the game (the game's source is published) |
+
+The choice weighs size first, then correctness, then speed, then the fit of B5; it goes to the host with the table.
+`tools/bakeoff.py` runs it all and writes the table, so that a newer compiler can be measured again later.
+
+Begun 2026-11-25: B1, B2 and B4 are built and CMOC is measured (`build/bakeoff/TABLE.md`). The corpus is clean under
+clang's undefined-behaviour sanitizer and gives the same checksums at -O0 and -O3. CMOC 0.1.100: the routines are
+3,011 bytes of code at -O2, 2,943 with `-fomit-frame-pointer` (7,411 and 7,309 bytes linked with the driver and the
+runtime); every checksum right once two traps were found, each now a probe (`bakeoff/probes.c`) that every
+compiler is run on. First, a compound shift of a 32-bit value as the unbraced body of a `for`, `while` or `if` is
+compiled as a shift of its high word only (`LDD ,X / LSLB / ROLA / STD ,X`; braced, or `t = t << 1`, it is right):
+a code generation bug, at -O0 as at -O2. Second, an `unsigned char` shifted left is not promoted to `int` first, so
+`p[0] | (p[1] << 8)` loses its high byte (CMOC warns "shift always gives zero"): a known departure from C. The
+harness loads only the image, so the driver clears its variables itself, as the CoCo's loader will need too. Cycles
+(MAME, 0.89 MHz): `RollDice` costs about 30,000 a call through its 32-bit division, the largest single cost; N5's
+rules should scale dice without one.
+
+The other candidates (sources found 2026-11-25, nothing downloaded): vbcc's current 6809 build
+(`vbcc6809_20260125.zip` from compilers.de, its author's link; free for non-commercial use, to be read in its
+licence); gcc6809 through lwtools 4.25 (its `extras/` patch for GCC, with lwasm and lwlink: our tools); and JKBert's
+gcc6809 on GitHub (a new GCC port with GNU binutils, for the 6809 and the 6309). Each is built in the container.
+
+**N5a to N5f** (proposed). N5a: the chosen compiler set up (banks of 8 KB called by plain MMU stores, the state's
+layout, the rules' CPU map of `docs/MEMORY.md` section 4) and level D's tool: the native rules' host build run
+beside the decomp's port on the goldens and playtests, state compared at checkpoints; the page budget settled against
+the worst level. N5b: the party and items (the inventory's places, the eat box, the hands; picking up and dropping on
+the floor). N5c: the clock and the timed effects (food, poison, durations). N5d: the monsters' turns (movement and
+attacks). N5e: combat (melee, missiles, thrown items, the damage shown). N5f: spells (slots, the spell menu's nodes,
+the effects). Keyboard play (the keys through the nodes, the hand cursor, "Mouse is ON") goes with N5b.
+
 ## 5. How each piece is proven
 
 The project's rule holds here: evidence or it did not happen, and tools write the verdicts.
@@ -529,7 +584,7 @@ The project's rule holds here: evidence or it did not happen, and tools write th
 | A | the baker's model of a screen equals the host port's screenshot | `tools/viewref.py` (walls: three of the walk playtest's shots the same pixel for pixel, six more differ only by the 93 to 98 pixels of the pointer) |
 | B | the baked tables draw the model, everywhere | `tools/nbake.py check` (level 1: all 4,096 views, every cell and facing, the same) |
 | C | the CoCo draws the baked screen | `scripts/n1.sh check`: booted from Disk BASIC in headless MAME; every snapshot compared with the baker's screen pixel for pixel (67 of 67 the same: a walk of 26 keys and 40 places over the level) and every move with the decomp's rule (`StepIfOpen`) |
-| D | the rules: the native rules' host build beside the decomp's port, on the playtests and goldens, state compared at checkpoints (party, maze, monsters, items) | to build (N5) |
+| D | the rules: the native rules' host build beside the decomp's port, on the playtests and goldens, state compared at checkpoints (party, maze, monsters, items) | to build (N5a; the compiler first, N5.0) |
 | E | play: the host playtests' scripts played on the CoCo build (as `ports/coco3`'s `playtl.py` does), screens against the baker's model | to build (N4 on) |
 
 ## 6. Milestones
@@ -541,7 +596,7 @@ The project's rule holds here: evidence or it did not happen, and tools write th
 | N3 | monsters in the view: pictures pre-scaled and pre-mirrored, masked blits; their records and movement | views with monsters against the host's. Done (section 4.3) but the movement, which is the rules' (N5) |
 | M2 | the memory plan's view changes (`docs/MEMORY.md`): decorations as sprites, monsters mirrored while drawn, one window | done: every level at most 34 pages, the same proofs |
 | N4 | the interface: portraits, panels, text and fonts, the pointer (save-under on two screens), the mouse and joystick, the inventory and character screens | the playtests' menus and screens on the CoCo against the host's. Done so far: N4a, the party blocks; N4b, the message window; N4c, the pointer and the mouse; N4d, the inventory; N4e, the character information; N4f, the camp menu's frames and buttons (section 4.4) |
-| N5 | the rules: characters, items, combat, spells, monsters' turns, in native C, with the host build beside the decomp's port | level D passes on the goldens and playtests |
+| N5 | the rules: characters, items, combat, spells, monsters' turns, in native C, with the host build beside the decomp's port | level D passes on the goldens and playtests. First N5.0, the compiler bake-off (section 4.5) |
 | N6 | the level scripts (Westwood's bytecode, 26 opcodes), timers, level state | the scripts' effects equal the decomp's on every level |
 | N7 | camp, rest, saves (native; a host tool imports a PC `EOBDATA.SAV`), character generation | a save from the PC loads and plays the same |
 | N8 | sound (the speaker effects on the DAC, `../coco3/docs/SOUND-STUDY.md`), the intro and the ending (cold, packed) | listened to by the host |
