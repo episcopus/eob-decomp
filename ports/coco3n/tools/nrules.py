@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """nrules.py: the native rules' builds and checks (step N5a, docs/PLAN.md 4.5; scripts/n1.sh).
 
-  nrules.py files             the rules' C files (src/rules/*.c, by BANKS), for CMOC
+  nrules.py files             the rules' C files (src/rules/*.c, by BANKS; gdata written by the build), for CMOC
+  nrules.py gdata O           O/rules/gdata.c: the game's data the rules read (the item types, gClassBaseBits), from
+                              the pinned files
   nrules.py split O           CMOC's assembly of each file (O/rules/NAME.s) made into a bank's (O/rules/NAME.asm):
                               its sections named for its bank, a call into another switched bank made a call of its
                               far stub; anything else naming another switched bank's code or constants refused.
@@ -17,6 +19,7 @@
   nrules.py banks O           tools/bank.py's arguments for the banks: PP:AAAA=O/RULES-PP.BIN ...
   nrules.py host              the host build (the host's cc, src/rules/*.c and src/rules/host/main.c) at
                               build/rules/rules-host
+  nrules.py sync              r_sync's tables against the baker's model of them, on the fixture and edited saves
   nrules.py ref [COUNT]       the host build's r_roll against the decomp's RollDice (082C:0458) on COUNT states
   nrules.py specs             the harness's checks (lua/n1.lua N1_RULES): "STATE,N ...", N 128 the party's
   nrules.py check RULES.TXT   the CoCo's words (lua/n1.lua's rules.txt) against the host build's
@@ -35,10 +38,12 @@ PAGE = 0x2000
 # first is the common bank, mapped in slot 4 whenever the rules run; the others are switched in slot 3
 BANKS = (
     ("com", 0x1F, 0x8000, ("dice", "kern"), ("rcom",)),
-    ("b1", 0x1E, 0x6000, ("party",), ()),
+    ("b1", 0x1E, 0x6000, ("party", "items", "sync", "gdata"), ()),
 )
 # the kernel's entries (src/rules/rules.inc R_, src/kern/n1.asm rcall), in their order at $8000
-ENTRIES = ("r_srand", "r_rand", "r_roll", "r_selftest", "r_ptest")
+ENTRIES = ("r_srand", "r_rand", "r_roll", "r_selftest", "r_ptest", "r_sync")
+# a C file written by the build from the game's files, not kept in src/rules/ (cmd_gdata)
+GENERATED = ("gdata",)
 # the kernel's addresses the rules' assembly uses (src/rules/rcom.asm)
 KERNEL = ("kserv", "umsg")
 SECTIONS = ("code", "rodata", "rwdata", "initgl")
@@ -328,10 +333,45 @@ def cmd_map(o: str) -> int:
     return 1 if bad else 0
 
 
+def gdata() -> str:
+    """gdata.c: the game's data the rules read, from the pinned files (never kept in the repository): ITEMTYPE.DAT's
+    records (a u16 count, then 16 bytes a type: tools/re/eobfmt.py) and gClassBaseBits (15 bytes at ds:1231)"""
+    import struct
+    sys.path.insert(0, str(ROOT / "tools"))
+    import nslots
+
+    class L1:
+        n = 1
+
+    it = nslots.find("ITEMTYPE.DAT", L1)
+    n = struct.unpack_from("<H", it, 0)[0]
+    if len(it) < 2 + 16 * n or n > 255:
+        raise SystemExit("nrules: ITEMTYPE.DAT holds %d bytes for %d types" % (len(it), n))
+    bits = nslots.sbytes(0x1231, 15)
+    rows = ["    {%s}," % ", ".join("0x%02X" % b for b in it[2 + 16 * k:2 + 16 * (k + 1)]) for k in range(n)]
+    return ("/* gdata.c: written by tools/nrules.py gdata from the game's files (do not edit, never commit) */\n"
+            '#include "rules.h"\n\n'
+            "const u8 g_item_types[%d][16] = {\n%s\n};\n" % (n, "\n".join(rows))
+            + "const u8 g_ntypes = %d;\n" % n
+            + "const s8 g_class_bits[15] = {%s};\n" % ", ".join(str(b) for b in bits))
+
+
+def cmd_gdata(o: str) -> int:
+    rd = Path(o) / "rules"
+    rd.mkdir(parents=True, exist_ok=True)
+    text = gdata()
+    f = rd / "gdata.c"
+    if not f.exists() or f.read_text() != text:
+        f.write_text(text)
+    return 0
+
+
 def cmd_host() -> int:
     HOST.parent.mkdir(parents=True, exist_ok=True)
-    src = sorted(str(p) for p in (ROOT / "src" / "rules").glob("*.c")) + [str(ROOT / "src/rules/host/main.c")]
-    subprocess.run(["cc", "-std=c99", "-O1", "-Wall", "-Wno-unused-function", "-DRULES_HOST", "-o", str(HOST)] + src,
+    cmd_gdata(str(HOST.parent.parent))
+    src = (sorted(str(p) for p in (ROOT / "src" / "rules").glob("*.c")) + [str(HOST.parent / "gdata.c")]
+           + [str(ROOT / "src/rules/host/main.c")])
+    subprocess.run(["cc", "-std=c99", "-O1", "-Wall", "-Wno-unused-function", "-DRULES_HOST", "-I", str(ROOT / "src" / "rules"), "-o", str(HOST)] + src,
                    check=True)
     return 0
 
@@ -347,8 +387,50 @@ def cmd_ref(count: int) -> int:
     return r.returncode
 
 
-def cmd_check(path: str) -> int:
+def cmd_sync() -> int:
+    """r_sync's tables (the host build) against the baker's model of them (tools/nui.py member_record,
+    inventory_record, info_record and the party's flags), on the fixture save and tools/hostshots.py's edited
+    saves (every status, every place full, the quivers, the bar graphs, three classes, seven-digit experience)"""
+    sys.path.insert(0, str(ROOT / "tools"))
+    import nbake as nb
+    import nui
+    import nsave
+    import hostshots
+
     cmd_host()
+    base = (ROOT.parent.parent / "eob" / "EOBDATA.SAV").read_bytes()
+    saves = {"fixture": base, "inventory": hostshots.inventory_save(base, 0), "inventory-bars":
+             hostshots.inventory_save(base, 1), "info": hostshots.info_save(base, 0), "info-bars":
+             hostshots.info_save(base, 1)}
+    lv = nb.Level(1)
+    bad = 0
+    for name, save in saves.items():
+        g = nui.Game(lv, save)
+        want = (b"".join(nui.member_record(g, w) for w in range(6))
+                + bytes([g.spell_flags, g.bar_graphs_on, g.moving_member & 0xFF, nui.prefs_byte(g)]))
+        want = [want, b"".join(nui.inventory_record(g, w) for w in range(6)),
+                b"".join(nui.info_record(g, w) for w in range(6))]
+        st = HOST.parent / ("sync-%s.st" % name)
+        st.write_bytes(bytes(nsave.state(save)))
+        got = [bytes.fromhex(h) for h in host("sync", st).split()]
+        for table, w, gt in zip(("party", "inventories", "information"), want, got):
+            if w != gt:
+                bad += 1
+                k = next(i for i in range(min(len(w), len(gt)) + 1) if i >= min(len(w), len(gt)) or w[i] != gt[i])
+                print("nrules: %s: the %s table's byte %d is %s, the model's %s"
+                      % (name, table, k, gt[k:k + 1].hex() or "missing", w[k:k + 1].hex() or "missing"))
+    print("nrules: r_sync on %d saves (%s): %d of %d tables differ from the model's"
+          % (len(saves), ", ".join(saves), bad, 3 * len(saves)))
+    return 1 if bad else 0
+
+
+def cmd_check(path: str) -> int:
+    sys.path.insert(0, str(ROOT / "tools"))
+    import nsave
+
+    cmd_host()
+    fixture = HOST.parent / "fixture.st"           # the saved game the CoCo reads at boot (SAVE.DAT), the PC's order
+    fixture.write_bytes(bytes(nsave.state((ROOT.parent.parent / "eob" / "EOBDATA.SAV").read_bytes())))
     rows = [ln.split() for ln in Path(path).read_text().splitlines() if ln.strip()]
     if len(rows) != len(SPECS):
         print("nrules: %d checks in %s, %d asked for" % (len(rows), path, len(SPECS)))
@@ -357,7 +439,7 @@ def cmd_check(path: str) -> int:
     for (state, n), row in zip(SPECS, rows):
         if n == PTEST:
             what = "the party"
-            want = host("ptest", "%08x" % state, row[2]).split()
+            want = host("ptest", "%08x" % state, row[2], fixture).split()
             got = row[3:]
         else:
             what = "%d rolls" % n
@@ -387,8 +469,12 @@ def main(argv) -> int:
     if what == "banks" and len(argv) == 3:
         print(" ".join("%02X:%04X=%s/RULES-%02X.BIN" % (b[1], b[2], argv[2], b[1]) for b in BANKS))
         return 0
+    if what == "gdata" and len(argv) == 3:
+        return cmd_gdata(argv[2])
     if what == "host":
         return cmd_host()
+    if what == "sync":
+        return cmd_sync()
     if what == "ref":
         return cmd_ref(int(argv[2]) if len(argv) > 2 else 20000)
     if what == "specs":

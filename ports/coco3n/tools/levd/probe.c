@@ -12,7 +12,13 @@
      M who mask answer CHAR                      MemberIs (0D1C:0670): the member's 243-byte record (ds:F580)
      H who amount redraws STATE STATE'           HealCharacter (0DE8:0ADB): the 8,621 bytes of the state before and
                                                  after, and how many times it had RedrawMember (1547:0991) run
+     C who item answer CHAR ITEM                 ItemClassAllowed (0BD2:11FD): the member's record, the item's (14
+                                                 bytes, gItems ds:8DD0)
+     U who flag answer CHAR ITEM0 ITEM1          CanUseHand (0D1C:07DB): the member's record, its hands' items'
+     S head target type count answer ITEMS       ScanListItem (0BD2:0385): the list's first item (the word at the
+                                                 far pointer it is given), all 500 item records
      N name calls kept                           at the end: the calls of each, and how many were written
+   M, C, U and S keep one record a distinct call (the same arguments, answer and bytes).
    LEVD_OUT names the directory; each process writes <pid>.levd there. Without it the probe writes nothing. */
 #include <stdio.h>
 #include <stdlib.h>
@@ -26,12 +32,16 @@ s16 REAL_RollDice(s8 count, s8 sides, s8 bonus);
 s16 REAL_MemberIs(s16 who, s16 mask);
 void REAL_HealCharacter(s16 who, s16 amount);
 void REAL_RedrawMember(s16 who);
+s16 REAL_ItemClassAllowed(s16 who, s16 item);
+s16 REAL_CanUseHand(s16 who, s16 flag);
+s16 REAL_ScanListItem(farptr head, s16 target, s16 type, s16 count);
 
 #define RAND_SEED 0x8784u           /* port/runtime/tcdos.c, Borland's rand state */
 #define STATE_SIZE 0x21AD
 #define CAP_D 200000L               /* records kept of each function in one process */
 #define CAP_M 20000L
 #define CAP_H 2000L
+#define CAP_X 20000L                /* C, U and S: distinct records */
 
 /* where state.h's blocks are in DGROUP: gChars, the header gCurLevel to gGameFlags, gItems, the three options
    (gTunesOn, gSoundOn, gBarGraphsOn: one byte each in the save) and gSpellItemTypes (src/EOV3.C LoadGame) */
@@ -40,18 +50,20 @@ static const struct { u16 off, size; } BLOCKS[] = {
 
 static FILE *out;
 static int opened;
-static long calls[3], kept[3];
+#define NFN 6
+static long calls[NFN], kept[NFN];
 static long redraws;
 
 static void at_end(void)
 {
-    static const char *names[3] = {"RollDice", "MemberIs", "HealCharacter"};
+    static const char *names[NFN] = {"RollDice", "MemberIs", "HealCharacter", "ItemClassAllowed", "CanUseHand",
+                                     "ScanListItem"};
     int k;
 
     if (out == 0) {
         return;
     }
-    for (k = 0; k < 3; k++) {
+    for (k = 0; k < NFN; k++) {
         fprintf(out, "N %s %ld %ld\n", names[k], calls[k], kept[k]);
     }
     fclose(out);
@@ -200,4 +212,93 @@ void HealCharacter(s16 who, s16 amount)
     state(f);
     fputc('\n', f);
     free(before);
+}
+
+/* the hash of a record's bytes, FNV-1a, for one record a distinct call */
+static u64 mix(u64 h, u32 v)
+{
+    return (h ^ v) * 1099511628211ULL;
+}
+
+static u64 mixmem(u64 h, farptr p, unsigned n)
+{
+    unsigned k;
+
+    for (k = 0; k < n; k++) {
+        h = mix(h, peek(tc_fp_add(p, (u16)k)));
+    }
+    return h;
+}
+
+#define CHARP(who) TC_MKFP(tc_ds, (u16)(0xF580u + (u16)(who) * 243u))
+#define ITEMP(i) TC_MKFP(tc_ds, (u16)(0x8DD0u + (u16)(i) * 14u))
+
+s16 ItemClassAllowed(s16 who, s16 item)
+{
+    FILE *f = file();
+    s16 r = REAL_ItemClassAllowed(who, item);
+    u64 h;
+
+    calls[3]++;
+    if (f != 0 && kept[3] < CAP_X) {
+        h = mix(mix(mix(mix(1469598103934665603ULL, 'C'), (u16)who), (u16)item), (u16)r);
+        h = mixmem(mixmem(h, CHARP(who), 243), ITEMP(item), 14);
+        if (fresh(h)) {
+            kept[3]++;
+            fprintf(f, "C %d %d %d ", who, item, r);
+            hex(f, CHARP(who), 243);
+            fputc(' ', f);
+            hex(f, ITEMP(item), 14);
+            fputc('\n', f);
+        }
+    }
+    return r;
+}
+
+s16 CanUseHand(s16 who, s16 flag)
+{
+    FILE *f = file();
+    s16 r = REAL_CanUseHand(who, flag);
+    s16 i0 = (s16)(peek(tc_fp_add(CHARP(who), 0x77)) | peek(tc_fp_add(CHARP(who), 0x78)) << 8);
+    s16 i1 = (s16)(peek(tc_fp_add(CHARP(who), 0x79)) | peek(tc_fp_add(CHARP(who), 0x7A)) << 8);
+    u64 h;
+
+    calls[4]++;
+    if (f != 0 && kept[4] < CAP_X) {
+        h = mix(mix(mix(mix(1469598103934665603ULL, 'U'), (u16)who), (u16)flag), (u16)r);
+        h = mixmem(mixmem(mixmem(h, CHARP(who), 243), ITEMP(i0), 14), ITEMP(i1), 14);
+        if (fresh(h)) {
+            kept[4]++;
+            fprintf(f, "U %d %d %d ", who, flag, r);
+            hex(f, CHARP(who), 243);
+            fputc(' ', f);
+            hex(f, ITEMP(i0), 14);
+            fputc(' ', f);
+            hex(f, ITEMP(i1), 14);
+            fputc('\n', f);
+        }
+    }
+    return r;
+}
+
+s16 ScanListItem(farptr head, s16 target, s16 type, s16 count)
+{
+    FILE *f = file();
+    s16 first = (s16)(peek(head) | peek(tc_fp_add(head, 1)) << 8);
+    s16 r = REAL_ScanListItem(head, target, type, count);
+    u64 h;
+
+    calls[5]++;
+    if (f != 0 && kept[5] < CAP_X) {
+        h = mix(mix(mix(mix(mix(mix(1469598103934665603ULL, 'S'), (u16)first), (u16)target), (u16)type),
+                    (u16)count), (u16)r);
+        h = mixmem(h, ITEMP(0), 7000);
+        if (fresh(h)) {
+            kept[5]++;
+            fprintf(f, "S %d %d %d %d %d ", first, target, type, count, r);
+            hex(f, ITEMP(0), 7000);
+            fputc('\n', f);
+        }
+    }
+    return r;
 }

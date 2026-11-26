@@ -3,9 +3,13 @@
      rules-host dice STATE N   the words r_selftest writes from the state (hex), then the state's high word
      rules-host ref COUNT      r_roll against the decomp's RollDice (082C:0458, src/E082C.C) on COUNT states:
                                every die of 1 to 127 sides from each, the sums compared; "ref: N rolls, M differ"
-     rules-host ptest STATE P  r_ptest (src/rules/party.c) from the state and the kernel's party table P (196 bytes,
-                               hex): the six hit points, the state's high word, then the message k_msg printed and
-                               the table after, in hex
+     rules-host ptest STATE P [SAVE]
+                               r_ptest (src/rules/party.c) from the random state and the kernel's party table P (196
+                               bytes, hex), on the game state of SAVE (a file, tools/nsave.py host): the six hit
+                               points, the state's high word, then the message k_msg printed and the table after, in
+                               hex
+     rules-host sync STATE     r_sync (src/rules/sync.c) on the state (a file, the PC's order: tools/nsave.py host):
+                               the kernel's party table, inventories and character information after, in hex
      rules-host levd FILE...   level D: the calls tools/levd/probe.c recorded in the decomp's port, made again on
                                the states they had (tools/nlevd.py) */
 #define _POSIX_C_SOURCE 200809L
@@ -17,6 +21,8 @@
 /* what the CoCo keeps elsewhere: the game state's pages, the kernel's party table, its flag and its message */
 struct GameState g_state;
 u8 k_party[196];
+u8 k_inv_t[192];
+u8 k_info_t[156];
 u8 k_uidirty;
 static char k_msgbuf[64];
 /* the two bytes MemberIs reads of a member outside the party (src/rules/party.c r_stray): the port's, from the
@@ -81,14 +87,16 @@ static s16 ref_roll(s8 count, s8 sides, s8 bonus)
 /* level D (tools/nlevd.py): the calls the probe recorded in the decomp's port (tools/levd/probe.c), each made
    again here on the state it had, the answers and the states after compared. One line of counts for each kind,
    "levd KIND same differ", then a line for each of the first differences, "x FILE:LINE KIND what" */
-static long lv_same[3], lv_bad[3], lv_strays;
+#define LV_KINDS "DMHCUS"
+#define LV_N 6
+static long lv_same[LV_N], lv_bad[LV_N], lv_strays;
 static int lv_shown;
 
 static void lv_differ(const char *file, long line, int kind, const char *what)
 {
     lv_bad[kind]++;
     if (lv_shown++ < 20) {
-        printf("x %s:%ld %c %s\n", file, line, "DMH"[kind], what);
+        printf("x %s:%ld %c %s\n", file, line, LV_KINDS[kind], what);
     }
 }
 
@@ -190,6 +198,85 @@ static void lv_line(const char *file, long line, char *s)
             return;
         }
         lv_same[2]++;
+    } else if (s[0] == 'C' || s[0] == 'U') {
+        int kind = s[0] == 'C' ? 3 : 4;
+        int who, arg, a, off;
+        s16 i0, i1;
+        s8 got;
+        char *p1, *p2;
+        static u8 rec[sizeof(struct ItemRecord)];
+
+        if (sscanf(s + 1, " %d %d %d %n", &who, &arg, &a, &off) != 3 || who < 0 || who > 5) {
+            lv_differ(file, line, kind, "unreadable, or a member outside 0 to 5");
+            return;
+        }
+        memset(&g_state, 0, sizeof g_state);
+        p1 = strchr(s + 1 + off, ' ');
+        if (p1 == 0) {
+            lv_differ(file, line, kind, "unreadable");
+            return;
+        }
+        *p1++ = 0;
+        if (!unhex(s + 1 + off, (u8 *)&G->chars[who], (int)sizeof(struct CharRec))) {
+            lv_differ(file, line, kind, "unreadable record");
+            return;
+        }
+        if (kind == 3) {
+            if (arg < 0 || arg >= 500 || !unhex(p1, (u8 *)&G->items[arg], (int)sizeof(struct ItemRecord))) {
+                lv_differ(file, line, kind, "an item outside 0 to 499, or an unreadable record");
+                return;
+            }
+            got = r_class_allowed((u8)who, (s16)arg);
+        } else {
+            i0 = G->chars[who].items[0];
+            i1 = G->chars[who].items[1];
+            p2 = strchr(p1, ' ');
+            if (p2 == 0 || i0 < 0 || i0 >= 500 || i1 < 0 || i1 >= 500 || arg < 0 || arg > 1) {
+                lv_differ(file, line, kind, "unreadable, or items or a hand outside the native rules' range");
+                return;
+            }
+            *p2++ = 0;
+            if (!unhex(p1, rec, (int)sizeof rec)) {
+                lv_differ(file, line, kind, "unreadable record");
+                return;
+            }
+            memcpy(&G->items[i0], rec, sizeof rec);
+            if (!unhex(p2, rec, (int)sizeof rec)) {
+                lv_differ(file, line, kind, "unreadable record");
+                return;
+            }
+            memcpy(&G->items[i1], rec, sizeof rec);
+            got = r_can_use_hand((u8)who, (u8)arg);
+        }
+        if (got != a) {
+            snprintf(what, sizeof what, "%s(%d,%d): %d, the port's %d", kind == 3 ? "ItemClassAllowed" : "CanUseHand",
+                     who, arg, got, a);
+            lv_differ(file, line, kind, what);
+            return;
+        }
+        lv_same[kind]++;
+    } else if (s[0] == 'S') {
+        int head, target, type, count, a, off;
+        s16 got;
+
+        if (sscanf(s, "S %d %d %d %d %d %n", &head, &target, &type, &count, &a, &off) != 5 || count < 0 ||
+            count > 255 || head < 0 || head >= 500) {
+            lv_differ(file, line, 5, "unreadable, or arguments outside the native rules' types");
+            return;
+        }
+        memset(&g_state, 0, sizeof g_state);
+        if (!unhex(s + off, (u8 *)G->items, (int)sizeof G->items)) {
+            lv_differ(file, line, 5, "unreadable items");
+            return;
+        }
+        got = r_scan_list((s16)head, (s16)target, (s16)type, (u8)count);
+        if (got != a) {
+            snprintf(what, sizeof what, "ScanListItem(%d,%d,%d,%d): %d, the port's %d", head, target, type, count,
+                     got, a);
+            lv_differ(file, line, 5, what);
+            return;
+        }
+        lv_same[5]++;
     }
 }
 
@@ -220,11 +307,12 @@ static int levd(int n, char **files)
         fclose(f);
     }
     free(s);
-    for (k = 0; k < 3; k++) {
-        printf("levd %c %ld %ld\n", "DMH"[k], lv_same[k], lv_bad[k]);
+    for (k = 0; k < LV_N; k++) {
+        printf("levd %c %ld %ld\n", LV_KINDS[k], lv_same[k], lv_bad[k]);
+        lv_bad[0] += k ? lv_bad[k] : 0;
     }
     printf("levd strays %ld\n", lv_strays);
-    return (lv_bad[0] + lv_bad[1] + lv_bad[2]) != 0;
+    return lv_bad[0] != 0;
 }
 
 int main(int argc, char **argv)
@@ -246,7 +334,7 @@ int main(int argc, char **argv)
         printf("%04x\n", hi);
         return 0;
     }
-    if (argc == 4 && !strcmp(argv[1], "ptest")) {
+    if ((argc == 4 || argc == 5) && !strcmp(argv[1], "ptest")) {
         u16 out[6];
         u32 s = (u32)strtoul(argv[2], 0, 16);
         u16 hi;
@@ -254,6 +342,14 @@ int main(int argc, char **argv)
 
         if (!unhex(argv[3], k_party, sizeof k_party)) {
             return 2;
+        }
+        if (argc == 5) {
+            FILE *f = fopen(argv[4], "rb");
+
+            if (f == 0 || fread(&g_state, 1, sizeof g_state, f) != sizeof g_state) {
+                return 2;
+            }
+            fclose(f);
         }
         r_srand((u16)(s >> 16), (u16)s);
         hi = r_ptest(out);
@@ -293,9 +389,32 @@ int main(int argc, char **argv)
         printf("ref: %ld rolls, %ld differ\n", rolls, bad);
         return bad != 0;
     }
+    if (argc == 3 && !strcmp(argv[1], "sync")) {
+        FILE *f = fopen(argv[2], "rb");
+        int k;
+
+        if (f == 0 || fread(&g_state, 1, sizeof g_state, f) != sizeof g_state) {
+            return 2;
+        }
+        fclose(f);
+        r_sync();
+        for (k = 0; k < (int)sizeof k_party; k++) {
+            printf("%02x", k_party[k]);
+        }
+        printf(" ");
+        for (k = 0; k < (int)sizeof k_inv_t; k++) {
+            printf("%02x", k_inv_t[k]);
+        }
+        printf(" ");
+        for (k = 0; k < (int)sizeof k_info_t; k++) {
+            printf("%02x", k_info_t[k]);
+        }
+        printf("\n");
+        return 0;
+    }
     if (argc >= 3 && !strcmp(argv[1], "levd")) {
         return levd(argc - 2, argv + 2);
     }
-    fprintf(stderr, "rules-host dice STATE N | ref COUNT | ptest STATE PARTY | levd FILE...\n");
+    fprintf(stderr, "rules-host dice STATE N | ref COUNT | ptest STATE PARTY | sync STATE | levd FILE...\n");
     return 2;
 }

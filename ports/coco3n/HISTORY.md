@@ -475,3 +475,17 @@ saved game with the party wounded and potions in their hands, each drunk in turn
 one that did: the game sometimes asks about member -1, and the source asks about a seventh member, and the PC
 version reads whatever bytes sit where that record would be. The native version now does the same through one
 small function, which the scripts and the level's timer will feed when they arrive.
+
+## N5b1: the saved game is the state (2026-11-26)
+
+Until now the party on screen came from tables the baker wrote from the PC's saved game. Now the game state is
+what the screen shows. A small tool turns the PC's save into the CoCo's own, with every number of two or four bytes
+turned around for the 6809, and the card carries it as SAVE.DAT. At boot the program reads it straight into the
+state's pages, and the rules, in C, fill the kernel's tables from it: each member's block, the inventories, the
+character sheets. That needs the first item rules: which class may use an item, whether a hand can be used, how many
+arrows are in the quiver. The tables the C writes are byte for byte what the baker's model gives, on the fixture
+save and on four edited ones, and every screen of the MAME check is unchanged.
+
+The compiler had one more surprise: its optimiser calls a multiply helper that its runtime for our target does not
+contain. We wrote our own, a dozen instructions. Level D now watches six functions, and all 224,735 checkpoints
+match the decomp's port.

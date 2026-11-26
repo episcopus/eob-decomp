@@ -216,6 +216,7 @@ start   orcc    #$50
 @rz     std     ,x++
         cmpx    #$E000
         bne     @rz
+        lbsr    lsave                   the saved game into the state (step N5b)
         ldd     #$3D3E                  (the slots as Disk BASIC left them)
         sta     $FFA5
         stb     $FFA6
@@ -223,6 +224,11 @@ start   orcc    #$50
         clr     H_RUL
         lda     #1                      level 1 from LEVELS.PAK (START.IMG has the screens and the interface)
         lbsr    loadlvl
+        ldx     #R_SYNC                 the kernel's party, inventories and information from the state
+        lbsr    rcall                   (src/rules/sync.c); the blocks are drawn below, so not asked for
+        ldd     #$3D3E
+        sta     $FFA5
+        stb     $FFA6
         lbsr    uilevel
         clr     uidirty
         clr     H_TXT
@@ -451,6 +457,23 @@ arrive  lda     L_INFO
         std     <cell
         lda     L_INFO+3
         sta     <dir
+        rts
+
+* lsave: the saved game (SAVE.DAT, the card directory's fourth entry: tools/nsave.py, the PC's EOBDATA.SAV as the
+* native state) into the state's pages, mapped in slots 5 and 6: its 17 sectors from ST_BASE, which end at R_BSS
+lsave   clr     <ide_lba                the directory, sector 1
+        clr     <ide_lba+1
+        lda     #1
+        sta     <ide_lba+2
+        lbsr    rd1
+        lda     BUF+96+13               SAVE.DAT's first sector (its low three bytes)
+        sta     <ide_lba
+        ldd     BUF+96+14
+        std     <ide_lba+1
+        ldx     #ST_BASE
+        ldb     #(R_BSS-ST_BASE)/512
+        lbsr    ide_read
+        bcs     lfail
         rts
 
 * loadlvl: A = a level: its pack from LEVELS.PAK (the card directory's third entry) into its physical

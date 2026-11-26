@@ -83,20 +83,8 @@ i_t             EQU     $19F6           and the difference (4)
 i_dg            EQU     $19FA           a digit
 i_nz            EQU     $19FB           a digit written
 
-* iinit: the party's first inventories and character information from I_INIT and I_INFO, the blocks on screen
-iinit   ldx     #I_INIT
-        ldu     #INV
-@c      ldd     ,x++
-        std     ,u++
-        cmpu    #INV+6*32
-        blo     @c
-        ldx     #I_INFO
-        ldu     #INFO
-@i      ldd     ,x++
-        std     ,u++
-        cmpu    #INFO+6*26
-        blo     @i
-        clr     i_mode
+* iinit: the inventory closed (the inventories and the character information are the rules': src/rules/sync.c)
+iinit   clr     i_mode
         clr     i_req
         clr     i_cur
         rts

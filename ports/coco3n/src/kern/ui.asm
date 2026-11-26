@@ -25,7 +25,7 @@
 R_DTOP          EQU     $1200           the level's dither table (4 by 256)
 R_STOP          EQU     $1600           the level's solid table above the split
 SCR             EQU     $6000
-* the party (the rules' state until N5 keeps it; uiinit copies U_PINIT): six members of 32 bytes
+* the party as the blocks show it (src/rules/sync.c fills it from the game state): six members of 32 bytes
 PARTY           EQU     $1700
 P_STATUS        EQU     0               bit 0 a character, 1 poisoned, 2 paralysed
 P_NAME          EQU     1               11
@@ -139,14 +139,8 @@ uilevel ldx     #L_DTOP
         bne     @c
         rts
 
-* uiinit: the party's first state from U_PINIT (interface mode)
-uiinit  ldx     #U_PINIT
-        ldu     #PARTY
-@c      ldd     ,x++
-        std     ,u++
-        cmpu    #PARTY+196
-        blo     @c
-        lbra    tinit                   and the message window's state (text.asm)
+* uiinit: the message window's state (text.asm); the party's table is the rules' (src/rules/sync.c r_sync, at boot)
+uiinit  lbra    tinit
 
 * umsg: X = a message, DrawText into the message window on both screens (text.asm, in the data page),
 * the pointer off the screen on view meanwhile (ptr.asm); the level's tables mapped after it, the

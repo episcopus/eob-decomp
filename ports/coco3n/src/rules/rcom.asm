@@ -7,7 +7,7 @@
         INCLUDE kern.inc                the kernel's addresses (tools/nrules.py kinc, from build/n1/n1.map)
 
         SECTION com_code
-        EXPORT  farcall,_k_msg
+        EXPORT  farcall,_k_msg,MUL168
 
 * farcall: X = an entry of a switched bank's head, B = that bank (its physical block). On the stack, the caller's
 * return, then its arguments. The caller's bank and return go to farcall's own stack (R_BSTK), so the callee
@@ -47,5 +47,22 @@ _k_msg  ldx     2,s
 @e      ldx     #K_MBUF
         ldy     #umsg
         jmp     kserv
+
+* MUL168: D = X times B, the low 16 bits (X and U kept). CMOC 0.1.100's arrayIndexMul calls it for an array whose
+* element is under 256 bytes indexed by a 16-bit value, and its void target's runtime (libcmoc-crt-void) does not
+* define it (only MUL168_TO24 and MUL168_TO32): this is ours. The product's low word: low(X) * B, plus
+* (high(X) * B)'s low byte in the high byte
+MUL168  pshs    b,x
+        lda     2,s                     low(X)
+        mul
+        pshs    d
+        lda     3,s                     high(X)
+        ldb     2,s                     B
+        mul
+        addb    ,s
+        stb     ,s
+        puls    d
+        leas    3,s
+        rts
 
         ENDSECTION

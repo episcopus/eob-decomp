@@ -36,25 +36,59 @@ u8 r_stray(s8 who, u8 field);
 void r_heal(u8 who, s16 amount);
 u16 r_ptest(u16 *out);
 
-/* kern.c and rcom.asm (the common bank): the kernel's services. k_msg prints a message (0-ended, at most 63
-   bytes) in the message window on both screens (src/kern/ui.asm umsg, through src/kern/n1.asm kserv); k_member
-   copies a member's status and hit points into the kernel's party table and has the blocks drawn again */
-void k_msg(const char *s);
+/* items.c (bank 1) */
+s8 r_class_allowed(u8 who, s16 item);
+s8 r_can_use_hand(u8 who, u8 flag);
+s16 r_scan_list(s16 head, s16 target, s16 type, u8 count);
+
+/* the game's data the rules read (tools/nrules.py gdata writes gdata.c from the game's files, bank 1): the item
+   types (ITEMTYPE.DAT), gClassBaseBits (ds:1231) */
+extern const u8 g_item_types[][16];
+extern const u8 g_ntypes;
+extern const s8 g_class_bits[15];
+
+/* sync.c (bank 1): the kernel's tables from the state. k_member fills a member's record of the party table and has
+   the blocks drawn again; k_inv its inventory, k_info its character information; r_sync all of them */
 void k_member(u8 who);
+void k_inv(u8 who);
+void k_info(u8 who);
+void r_sync(void);
+
+/* kern.c and rcom.asm (the common bank): the kernel's services. k_msg prints a message (0-ended, at most 63
+   bytes) in the message window on both screens (src/kern/ui.asm umsg, through src/kern/n1.asm kserv) */
+void k_msg(const char *s);
 u8 k_num(char *d, s16 v);
 
-/* the kernel's party table (src/kern/ui.asm PARTY): 32 bytes a member */
+/* the kernel's tables: the party (src/kern/ui.asm PARTY), 32 bytes a member and the party's flags at 192; the
+   inventories (src/kern/inv.inc INV), 32 bytes a member; the character information (INFO), 26 */
 #define K_P_STATUS 0
 #define K_P_NAME 1
 #define K_P_HP 12
 #define K_P_MAXHP 13
+#define K_P_M1E 14
+#define K_P_DMG 15
+#define K_P_ACT 16
+#define K_P_ICON 18
+#define K_P_CANUSE 20
+#define K_P_EFF 22
+#define K_P_MDF 24
+#define K_P_ME0 25
+#define K_P_PORT 26
+#define K_I_FOOD 27
+#define K_I_QUIV 28
 #ifdef RULES_HOST
 extern u8 k_party[196];
+extern u8 k_inv_t[192];
+extern u8 k_info_t[156];
 extern u8 k_uidirty;
 #define K_PARTY k_party
+#define K_INV k_inv_t
+#define K_INFO k_info_t
 #define K_UIDIRTY (&k_uidirty)
 #else
 #define K_PARTY ((u8 *)0x1700)
+#define K_INV ((u8 *)0x1910)
+#define K_INFO ((u8 *)0x1F00)
 #define K_UIDIRTY ((u8 *)0x10F0)
 #endif
 

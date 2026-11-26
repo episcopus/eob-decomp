@@ -18,6 +18,7 @@ R_RAND          EQU     $8003           r_rand(): the next random number, 0 to 3
 R_ROLL          EQU     $8006           r_roll(count, sides, bonus): RollDice (082C:0458)
 R_SELFTEST      EQU     $8009           r_selftest(out, n): the harness's check of the dice (lua/n1.lua)
 R_PTEST         EQU     $800C           r_ptest(out): the harness's check of the party (src/rules/party.c)
+R_SYNC          EQU     $800F           r_sync(): the kernel's party, inventory and information tables from the state
 * the game state's blocks (src/rules/state.h struct GameState), then the rules' own
 ST_BASE         EQU     $A000           the characters, the header, the items, the options, the spell items
 R_BSS           EQU     $C200           the C's variables (src/rules/*.c), to R_BSS_END
@@ -28,4 +29,6 @@ R_BSP           EQU     $DFF2           farcall's stack pointer (word)
 * in the kernel's RAM, always mapped
 K_MBUF          EQU     $1FC0           a message from the rules (k_msg), 0-ended, to $1FFF
 K_PARTY         EQU     $1700           the kernel's party table (src/kern/ui.asm PARTY): 32 bytes a member
+K_INV           EQU     $1910           its inventories (src/kern/inv.inc INV), 32 bytes a member
+K_INFO          EQU     $1F00           its character information (INFO), 26 bytes a member
 K_UIDIRTY       EQU     $10F0           2: the party blocks drawn again (src/kern/n1.asm uidirty)

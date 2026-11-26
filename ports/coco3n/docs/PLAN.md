@@ -689,6 +689,40 @@ stray member's status and hit points through `r_stray` (`src/rules/party.c`): th
 bytes, the CoCo answers 0 until N6 keeps the script stack and the level's timer, whose bytes it must then give.
 As rules are added, each gets its probe (`nlevd.py PROBES`) and, where no session reaches it, a scene.
 
+**N5b, the party and items: the steps** (2026-11-26). What a click on a hand, a place of the inventory, the eat box
+or the floor does (list 1b's and 2b's nodes, kept for this step since N4c and N4d), in the decomp's order of
+dependence:
+
+| Step | What |
+|---|---|
+| N5b1 | the state is the truth: the saved game read into the state at boot (`SAVE.DAT`, the PC's `EOBDATA.SAV` imported by `tools/nsave.py`, decision D3), the kernel's party, inventory and information tables filled from it by the rules (`src/rules/sync.c`) instead of the baker; `ItemClassAllowed`, `CanUseHand`, `ScanListItem` |
+| N5b2 | the carried item: `gMouseItem` (`SetMouseItem` 07A9:010C, `GetCurrentItem`, `SetCurrentItem`), the pointer drawn as the item's icon (hot spot (8, 8), its colours by the picture rule: N4c's deferred part) |
+| N5b3 | the hands: `ClickHandSlot` (0ACD:0415) with `SwapSelectedItem` (take and put, `CanPlaceItemInSlot`, `gSlotItemMask`), `UseItemSlot`'s messages and its potions (`ApplyItemEffect`: `HealCharacter` already); attacking is N5e's, the spell books N5f's |
+| N5b4 | the inventory's places: `ClickInventorySlot` (`UseSelectedItem`), the quiver's list (`PushListItem`, `DrainListItem`), the armour class after (`ComputeArmourClass`) |
+| N5b5 | the eat box: `EatFood` (0ACD:07E0), the food bar drawn again |
+| N5b6 | the floor: `ClickFloorItem` (0ACD:0644) on the cells' item lists (`RemoveListItem`, `InsertListItem`), the view drawing the floor's items from the live lists instead of the baked ones (N2e), the cell scripts' hooks (`RunCellScript`: N6's, a call that does nothing until then); throwing is N5e's |
+| N5b7 | keyboard play: the keys through the nodes, the hand cursor (`gMouseDisabled`), "Mouse is ON" |
+
+Each step: the rules in C with their level D probes and, where no session reaches them, a scene; the kernel's part
+in assembly; the MAME check's screens against the model.
+
+**N5b1, done (2026-11-26).** The saved game is the native state on the card: `tools/nsave.py import` writes the PC's
+blocks less `LEVELS.TMP` with every field of two or four bytes turned big-endian (2,216 of the 8,621 bytes move;
+`nsave.py check` reverses it), and `scripts/n1.sh` puts it on the card as `SAVE.DAT`, the directory's fourth entry.
+At boot `lsave` (`src/kern/n1.asm`) reads its 17 sectors straight into the state's pages at $A000, which end at
+$C200 where the C's variables start; after level 1 is loaded the kernel calls `r_sync`, which fills the party table
+(each member's record as `RedrawMember` reads it: the hands' icons, `CanUseHand` for each, the effect flags), the
+inventories (the 27 places' icons, the food, the quiver's count by `ScanListItem`) and the character information
+from the state. The baker no longer writes those tables (`U_PINIT`, `I_INIT`, `I_INFO` are gone). The item types
+(ITEMTYPE.DAT) and `gClassBaseBits` are the game's data, so the build writes them as C from the pinned files
+(`nrules.py gdata`, never committed) for both builds. CMOC's optimiser calls `MUL168` (an array of small elements
+indexed by a 16-bit value), which its void target's runtime does not define; ours is in `src/rules/rcom.asm` (a
+fifth fault to report upstream, with the host's word). Proofs: `nrules.py sync`, `r_sync`'s tables against the baker's
+model of them on the fixture save and hostshots' four edited saves (every status, every place full, the quivers,
+the bar graphs, three classes, seven-digit experience): 0 of 15 tables differ; the MAME check's 335 screens, now
+drawn from the rules' tables, all the baker's; level D's probes of the three item functions: 388 distinct calls of `ItemClassAllowed`, 379 of `CanUseHand` and 7 of `ScanListItem` on the sessions, none different (224,735 checkpoints in all). Bank 1 is 3,351
+bytes (979 of them the item types).
+
 ## 5. How each piece is proven
 
 The project's rule holds here: evidence or it did not happen, and tools write the verdicts.
@@ -698,7 +732,7 @@ The project's rule holds here: evidence or it did not happen, and tools write th
 | A | the baker's model of a screen equals the host port's screenshot | `tools/viewref.py` (walls: three of the walk playtest's shots the same pixel for pixel, six more differ only by the 93 to 98 pixels of the pointer) |
 | B | the baked tables draw the model, everywhere | `tools/nbake.py check` (level 1: all 4,096 views, every cell and facing, the same) |
 | C | the CoCo draws the baked screen | `scripts/n1.sh check`: booted from Disk BASIC in headless MAME; every snapshot compared with the baker's screen pixel for pixel (67 of 67 the same: a walk of 26 keys and 40 places over the level) and every move with the decomp's rule (`StepIfOpen`) |
-| D | the rules: the native rules' host build beside the decomp's port, on the playtests and goldens, state compared at checkpoints (party, maze, monsters, items) | `tools/nlevd.py all`: every call of a native rule's function in the probed port (7 goldens, 18 playtests, 8 monkey runs, level D's scenes) made again on the host build, the answer and the state after compared (N5a: 223,961 checkpoints of `RollDice`, `MemberIs`, `HealCharacter`, none different); `tools/nrules.py`: the host build against the decomp's `RollDice`, the CoCo's dice and party check against the host build |
+| D | the rules: the native rules' host build beside the decomp's port, on the playtests and goldens, state compared at checkpoints (party, maze, monsters, items) | `tools/nlevd.py all`: every call of a native rule's function in the probed port (7 goldens, 18 playtests, 8 monkey runs, level D's scenes) made again on the host build, the answer and the state after compared (N5b1: 224,735 checkpoints of `RollDice`, `MemberIs`, `HealCharacter`, `ItemClassAllowed`, `CanUseHand`, `ScanListItem`, none different); `tools/nrules.py`: the host build against the decomp's `RollDice`, the CoCo's dice and party check against the host build |
 | E | play: the host playtests' scripts played on the CoCo build (as `ports/coco3`'s `playtl.py` does), screens against the baker's model | to build (N4 on) |
 
 ## 6. Milestones
@@ -710,7 +744,7 @@ The project's rule holds here: evidence or it did not happen, and tools write th
 | N3 | monsters in the view: pictures pre-scaled and pre-mirrored, masked blits; their records and movement | views with monsters against the host's. Done (section 4.3) but the movement, which is the rules' (N5) |
 | M2 | the memory plan's view changes (`docs/MEMORY.md`): decorations as sprites, monsters mirrored while drawn, one window | done: every level at most 34 pages, the same proofs |
 | N4 | the interface: portraits, panels, text and fonts, the pointer (save-under on two screens), the mouse and joystick, the inventory and character screens | the playtests' menus and screens on the CoCo against the host's. Done so far: N4a, the party blocks; N4b, the message window; N4c, the pointer and the mouse; N4d, the inventory; N4e, the character information; N4f, the camp menu's frames and buttons (section 4.4) |
-| N5 | the rules: characters, items, combat, spells, monsters' turns, in native C, with the host build beside the decomp's port | level D passes on the goldens and playtests. First N5.0, the compiler bake-off (section 4.5): CMOC chosen, with its GPLv3 runtime. N5a: the banks (common and switched, farcall), the game state's pages, the kernel's services from C, the page budget; the dice and the first party rules; level D's tool (`tools/nlevd.py`), every checkpoint the same. N5a is done |
+| N5 | the rules: characters, items, combat, spells, monsters' turns, in native C, with the host build beside the decomp's port | level D passes on the goldens and playtests. First N5.0, the compiler bake-off (section 4.5): CMOC chosen, with its GPLv3 runtime. N5a: the banks (common and switched, farcall), the game state's pages, the kernel's services from C, the page budget; the dice and the first party rules; level D's tool (`tools/nlevd.py`), every checkpoint the same. N5a is done. N5b (section 4.5's table): N5b1 done, the saved game as the state and the kernel's tables from it |
 | N6 | the level scripts (Westwood's bytecode, 26 opcodes), timers, level state | the scripts' effects equal the decomp's on every level |
 | N7 | camp, rest, saves (native; a host tool imports a PC `EOBDATA.SAV`), character generation | a save from the PC loads and plays the same |
 | N8 | sound (the speaker effects on the DAC, `../coco3/docs/SOUND-STUDY.md`), the intro and the ending (cold, packed) | listened to by the host |

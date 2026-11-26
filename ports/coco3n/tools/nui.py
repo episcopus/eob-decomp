@@ -1614,11 +1614,11 @@ def ui_bake(lv, save: bytes, top, bottom, view, play: bytes, screen: bytes):
     raw(5, "I_NODES", node_table(inventory_nodes()))
     sym["NNODES2"] = 47
     raw(5, "I_SLOTS", b"".join(bytes([INV_X[r] - 176, INV_Y[r], INV_KIND[r]]) for r in range(27)))
-    raw(5, "I_INIT", b"".join(inventory_record(g, w) for w in range(6)))
-    # the character information's (step N4e): list 3b, the party's first information, the class slots, the names
+    # the character information's (step N4e): list 3b, the class slots, the names (the party's inventories and
+    # information are the rules' since N5b: src/rules/sync.c, against inventory_record and info_record by
+    # tools/nrules.py sync)
     raw(5, "I_NODES3", node_table(info_nodes()))
     sym["NNODES3"] = 32
-    raw(5, "I_INFO", b"".join(info_record(g, w) for w in range(6)))
     raw(5, "I_CSLOT", bytes(v & 0xFF for v in CLASS_SLOTS))
     for name, names in (("I_NSTAT", STAT_NAMES), ("I_NRACE", RACE_NAMES), ("I_NCLASS", CLASS_NAMES),
                         ("I_NBASE", BASE_CLASS_NAMES), ("I_NALIGN", ALIGN_NAMES)):
@@ -1643,8 +1643,8 @@ def ui_bake(lv, save: bytes, top, bottom, view, play: bytes, screen: bytes):
     pages[3] += bgs
     sym["U_BGPAGE"], sym["U_BG0"], sym["U_BG1"] = PHYS_UI + 4, addr, addr + 1600
     put("U_PORTS", b"".join(place(sh, 4) if sh else b"\0\0\0" for sh in pics.portraits))
-    put("U_PINIT", b"".join(member_record(g, w) for w in range(6))
-        + bytes([g.spell_flags, g.bar_graphs_on, g.moving_member & 0xFF, prefs_byte(g)]))
+    # the party's table is the rules' since N5b (src/rules/sync.c r_sync; tools/nrules.py sync checks it against
+    # member_record and prefs_byte)
     put("U_PTR", place(pics.pointer, 0, 1, 2, 3))   # the pointer's shape (step N4c)
     # src/kern/ptr.asm draws it through one slot per colour and band: its colours must be 0Ch to 0Fh, and each
     # one slot at every place below the split (above it, tools/nbake.py checks each level's table)

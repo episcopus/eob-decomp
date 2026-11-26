@@ -41,6 +41,9 @@ PROBES = (
     ("MemberIs", "E0D1C", "s16 MemberIs(s16 who, s16 mask)"),
     ("HealCharacter", "E0DE8", "void HealCharacter(s16 who, s16 amount)"),
     ("RedrawMember", "E1547", "void RedrawMember(s16 who)"),
+    ("ItemClassAllowed", "E0BD2", "s16 ItemClassAllowed(s16 who, s16 item)"),
+    ("CanUseHand", "E0D1C", "s16 CanUseHand(s16 who, s16 flag)"),
+    ("ScanListItem", "E0BD2", "s16 ScanListItem(farptr head, s16 target, s16 type, s16 count)"),
 )
 # level D's own scenes (scenes()): an edited copy of the fixture save (as tools/hostshots.py makes them) and the
 # clicks on it. "heal": members 0 to 3 at 10 of 24, 27 of 28, 5 of 17 and 18 of 18 hit points, a potion in each hand (the
@@ -76,18 +79,21 @@ def cmd_build() -> int:
     gen = OUT / "gen"
     gen.mkdir(parents=True, exist_ok=True)
     replaced = []
+    texts = {}                                  # a unit's text, with every probed function of it renamed
     for name, unit, line in PROBES:
         src = REPO / "build" / "port" / "gen" / (unit + ".c")
-        text = src.read_text()
+        text = texts.get(unit) or src.read_text()
         n = len(re.findall(r"^%s$" % re.escape(line), text, re.M))
         if n != 1:
             print("nlevd: %s: %d definitions of %s, 1 expected (did tc2c change?)" % (src.relative_to(REPO), n, name))
             return 1
+        texts[unit] = re.sub(r"^%s$" % re.escape(line), line.replace(name + "(", "REAL_" + name + "(", 1), text,
+                             flags=re.M)
+        replaced.append(unit)
+    for unit, text in texts.items():
         dst = gen / (unit + ".c")
-        text = re.sub(r"^%s$" % re.escape(line), line.replace(name + "(", "REAL_" + name + "(", 1), text, flags=re.M)
         if not dst.exists() or dst.read_text() != text:
             dst.write_text(text)
-        replaced.append(unit)
     keep = [o for o in objs if not any(o.endswith("/gen/%s.o" % u) for u in replaced)]
     if len(keep) != len(objs) - len(set(replaced)):
         print("nlevd: the port's objects have no %s" % ", ".join(replaced))
@@ -216,12 +222,17 @@ def cmd_run() -> int:
     return 0
 
 
+# the record kinds (src/rules/host/main.c levd) and the functions they are
+KINDS = (("D", "RollDice"), ("M", "MemberIs"), ("H", "HealCharacter"), ("C", "ItemClassAllowed"),
+         ("U", "CanUseHand"), ("S", "ScanListItem"))
+
+
 def cmd_check() -> int:
     import nrules
 
     nrules.cmd_host()
-    rows, total, bad = [], {"D": [0, 0], "M": [0, 0], "H": [0, 0]}, []
-    calls = {"RollDice": 0, "MemberIs": 0, "HealCharacter": 0}
+    rows, total, bad = [], {k: [0, 0] for k, _ in KINDS}, []
+    calls = {n: 0 for _, n in KINDS}
     strays = 0
     for d in sorted(RUNS.iterdir()):
         files = sorted(str(f) for f in d.glob("*.levd"))
@@ -246,19 +257,21 @@ def cmd_check() -> int:
             elif p[0] == "x":
                 bad.append(ln[2:])
         rows.append((d.name, got))
-    print("%-30s %17s %17s %17s" % ("session", "RollDice", "MemberIs", "HealCharacter"))
+    w = 13
+    print("%-24s" % "session" + "".join("%*s" % (w, n[:w - 1]) for _, n in KINDS))
     for name, got in rows:
         if got is None:
-            print("%-30s %17s" % (name, "no calls"))
+            print("%-24s%*s" % (name, w, "no calls"))
             continue
-        print("%-30s %17s %17s %17s" % ((name,) + tuple("%d / %d" % got.get(k, (0, 0)) for k in "DMH")))
-    print("%-30s %17s %17s %17s" % (("all",) + tuple("%d / %d" % tuple(total[k]) for k in "DMH")))
-    print("(same / differ; the calls made: RollDice %d, MemberIs %d (one record a distinct call; %d of members -1 or 6, "
-          "outside the party), HealCharacter %d)" % (calls["RollDice"], calls["MemberIs"], strays, calls["HealCharacter"]))
+        print("%-24s" % name + "".join("%*s" % (w, "%d/%d" % got.get(k, (0, 0))) for k, _ in KINDS))
+    print("%-24s" % "all" + "".join("%*s" % (w, "%d/%d" % tuple(total[k])) for k, _ in KINDS))
+    print("(same/differ; the calls made: %s; MemberIs, ItemClassAllowed, CanUseHand and ScanListItem one record a "
+          "distinct call, %d of MemberIs's of members -1 or 6, outside the party)"
+          % (", ".join("%s %d" % (n, calls[n]) for _, n in KINDS), strays))
     for b in bad[:20]:
         print("nlevd: " + b.replace(str(RUNS) + "/", ""))
     nbad = sum(v[1] for v in total.values())
-    untested = [n for n, k in (("RollDice", "D"), ("MemberIs", "M"), ("HealCharacter", "H")) if total[k][0] == 0]
+    untested = [n for k, n in KINDS if total[k][0] == 0]
     print("nlevd: %d checkpoints, %d differ from the host build%s"
           % (sum(v[0] + v[1] for v in total.values()), nbad,
              "; never reached: " + ", ".join(untested) if untested else ""))

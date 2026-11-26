@@ -17,6 +17,8 @@ what=${1:-build}
 build() {
   mkdir -p $O/rules
   RULES_C=$("$PY" tools/nrules.py files)  # the rules' C (src/rules/), in their banks (tools/nrules.py BANKS)
+  "$PY" tools/nrules.py gdata $O         # and the game's data they read, from the pinned files ($O/rules/gdata.c)
+  "$PY" tools/nsave.py import "$ROOT/../../eob/EOBDATA.SAV" $O/SAVE.DAT   # the saved game, native (step N5b)
   "$PY" tools/nbake.py level 1 $O --png > $O/bake.log
   if [ ! -f $O/LEVELS.PAK ] || [ tools/nbake.py -nt $O/LEVELS.PAK ] || [ tools/npal.py -nt $O/LEVELS.PAK ] || [ tools/nslots.py -nt $O/LEVELS.PAK ] || [ tools/nui.py -nt $O/LEVELS.PAK ]; then
     "$PY" tools/nbake.py levels $O/LEVELS.PAK
@@ -30,7 +32,7 @@ build() {
     lwasm --6809 -fobj -I$O -Isrc/kern -o $O/inv.o --list=$O/inv.lst --symbols src/kern/inv.asm
     lwasm --6809 -fobj -I$O -Isrc/kern -o $O/menu.o --list=$O/menu.lst --symbols src/kern/menu.asm
     lwlink --format=decb --script=src/kern/n1.link --map=$O/n1.map -o $O/GAME.BIN $O/n1.o $O/ui.o $O/text.o $O/ptr.o $O/inv.o $O/menu.o $O/ide.o
-    (cd $O/rules && for c in $RULES_C; do cmoc --void-target $CMOC_FLAGS -S /work/src/rules/\$c.c; done)
+    (cd $O/rules && for c in $RULES_C; do s=/work/src/rules/\$c.c; [ -f \$s ] || s=\$c.c; cmoc --void-target $CMOC_FLAGS -I/work/src/rules -S \$s; done)
     lwasm --6809 -fobj -Isrc/kern -o $O/boot1.o src/boot/boot1.asm
     lwlink --format=decb --script=src/boot/boot1.link --map=$O/boot1.map -o $O/BOOT1.BIN $O/boot1.o $O/ide.o
     rm -f $O/BOOT.DSK
@@ -45,7 +47,7 @@ build() {
       $O/rules/rtab.o $O/rules/rcom.o $(for c in $RULES_C; do printf '%s ' $O/rules/$c.o; done)-lcmoc-crt-void"
   "$PY" tools/nrules.py map $O
   "$PY" tools/bank.py $O/GAME.BIN $O/START.IMG $("$PY" tools/nrules.py banks $O)
-  "$PY" tools/card.py image $O/CARD.IMG --file GAME.BIN=$O/GAME.BIN --file START.IMG=$O/START.IMG --file LEVELS.PAK=$O/LEVELS.PAK --chs $O/chs.txt
+  "$PY" tools/card.py image $O/CARD.IMG --file GAME.BIN=$O/GAME.BIN --file START.IMG=$O/START.IMG --file LEVELS.PAK=$O/LEVELS.PAK --file SAVE.DAT=$O/SAVE.DAT --chs $O/chs.txt
   echo "n1: $(cat $O/bake.log)"
   echo "n1: GAME.BIN $(wc -c < $O/GAME.BIN) bytes, START.IMG $(wc -c < $O/START.IMG) bytes"
 }
