@@ -428,3 +428,20 @@ without being widened first. Two writing rules avoid them. The biggest cost on e
 
 The recommendation is CMOC. One question is open: CMOC's runtime library is under the GPL, so the game's binary
 would be too, unless we write our own small set of helpers.
+
+the host chose CMOC, and to accept its runtime library's licence, the GPLv3, rather than write our own helpers. The
+port's source is already public; a binary given out will go with it under the GPL's terms, and the port's own files
+need a licence set before that happens.
+
+## N5a begun: the first C on the CoCo (2026-11-26)
+
+The first rules in C run in the game. They are the dice: Borland's random number generator and the game's
+`RollDice`, written so the CoCo draws the same numbers in the same order as the PC, which the later comparisons with
+the decomp's port depend on. `RollDice` divides by 32767, the single most expensive thing the bake-off found; on the
+CoCo it is now two 8-bit multiplies and a correction, checked exact on all 4.2 million inputs it can get.
+
+The C lives in an 8 KB bank of its own, at physical page $1F (one page less for a level's art), with CMOC's runtime
+helpers linked beside it: only the four the dice use, 198 bytes. The kernel calls into the bank through a five
+instruction stub. A Mac build of the same C rolls 2.54 million dice against the decomp's own `RollDice` without a
+difference, and the CoCo, booted in MAME, rolls five runs of dice that match the Mac build word for word.
+

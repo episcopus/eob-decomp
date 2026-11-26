@@ -354,6 +354,25 @@ if invs > 0 then
   m.screens[":screen"]:snapshot(out .. "/" .. name)
   logw(string.format("%s %d %d %d P=%s X\n", name, c, d, lv, last))
 end
+-- N1_RULES "STATE,N ...": the rules' dice (step N5a, src/rules/dice.c, called through the kernel's rcall): the
+-- harness writes the random state (big-endian) at $1A00 and N at $10FB; the loop rolls r_selftest's dice N times
+-- into $1A00 as words, the state's high word at $1AFE, and clears $10FB. Logged to rules.txt as
+-- "STATE N word ... high" (tools/nrules.py check)
+local rulesf
+for st, rn in string.gmatch(os.getenv("N1_RULES") or "", "(%x+),(%d+)") do
+  rulesf = rulesf or assert(io.open(out .. "/rules.txt", "w"))
+  local v, k = tonumber(st, 16), tonumber(rn)
+  for i = 0, 3 do sp:write_u8(0x1A00 + i, (v >> (24 - 8 * i)) & 0xFF) end
+  sp:write_u8(0x10FB, k)
+  local w0 = m.time:as_double()
+  while sp:read_u8(0x10FB) ~= 0 and m.time:as_double() - w0 < 5 do emu.wait(0.02) end
+  local w = {}
+  for i = 0, k - 1 do w[#w + 1] = string.format("%04x", (sp:read_u8(0x1A00 + 2 * i) << 8) | sp:read_u8(0x1A01 + 2 * i)) end
+  w[#w + 1] = string.format("%04x", (sp:read_u8(0x1AFE) << 8) | sp:read_u8(0x1AFF))
+  rulesf:write(string.format("%s %d %s\n", st, k, table.concat(w, " ")))
+  print(string.format("n1: the rules' dice from %s, %d rolls: %.1f ms to the answer", st, k, 1000 * (m.time:as_double() - w0)))
+end
+if rulesf then rulesf:close() end
 log:close()
 if splitlog then splitlog:close() end
 local sum, lo, hi = 0, 1e9, 0

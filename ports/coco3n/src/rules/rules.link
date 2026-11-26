@@ -1,0 +1,6 @@
+section rhead load 6000
+section code
+section rodata
+section rwdata
+section initgl
+section bss,bss load 1FC0

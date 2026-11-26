@@ -141,6 +141,9 @@ and to use the extra memory as a cache when the machine has it (detected at boot
   (`src/kern/menu.asm`) runs from physical $28, the window's seventh (no level's window takes more than 5, so the
   window may now take 6), also mapped at $4000: its data from $4000, its code at $5400 (1,245 bytes, 1,827 free).
   The portraits' page has 2.8 KB free.
+- Since N5a the rules' first code bank takes physical $1F from the levels' pool (43 pages now; `tools/nbake.py
+  PHYS_RULES`), mapped at $6000 while the rules run (`src/kern/n1.asm rcall`): 582 bytes used, 7,610 free. Its
+  variables sit at $1FC0 to $1FFF until the game state's pages are laid out; the program at $E000 has 520 bytes left.
 
 ## 8. M2 done: what A, B and C gave (2026-11-24)
 
