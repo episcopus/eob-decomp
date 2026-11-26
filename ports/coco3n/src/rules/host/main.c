@@ -10,6 +10,7 @@
                                hex
      rules-host sync STATE     r_sync (src/rules/sync.c) on the state (a file, the PC's order: tools/nsave.py host):
                                the kernel's party table, inventories and character information after, in hex
+     rules-host names STATE    r_item_name (src/rules/names.c) of items 1 to 499 of the state, a line each
      rules-host levd FILE...   level D: the calls tools/levd/probe.c recorded in the decomp's port, made again on
                                the states they had (tools/nlevd.py) */
 #define _POSIX_C_SOURCE 200809L
@@ -24,7 +25,7 @@ u8 k_party[196];
 u8 k_inv_t[192];
 u8 k_info_t[156];
 u8 k_uidirty;
-static char k_msgbuf[64];
+static char k_msgbuf[128];
 /* the two bytes MemberIs reads of a member outside the party (src/rules/party.c r_stray): the port's, from the
    record level D is making again */
 static u8 lv_stray[0x1C];
@@ -35,10 +36,22 @@ u8 r_stray(s8 who, u8 field)
     return lv_stray[field];
 }
 
+/* the messages printed since k_msgbuf was last cleared, one after the other, as the window shows them */
 void k_msg(const char *s)
 {
-    strncpy(k_msgbuf, s, 63);
-    k_msgbuf[63] = 0;
+    size_t n = strlen(k_msgbuf);
+
+    strncpy(k_msgbuf + n, s, sizeof k_msgbuf - 1 - n);
+    k_msgbuf[sizeof k_msgbuf - 1] = 0;
+}
+
+/* the pointer's icon k_pointer was last given, and how many times it was */
+static int k_icon = -1, k_npointer;
+
+void k_pointer(u8 icon)
+{
+    k_icon = icon;
+    k_npointer++;
 }
 
 static int unhex(const char *h, u8 *out, int n)
@@ -87,9 +100,9 @@ static s16 ref_roll(s8 count, s8 sides, s8 bonus)
 /* level D (tools/nlevd.py): the calls the probe recorded in the decomp's port (tools/levd/probe.c), each made
    again here on the state it had, the answers and the states after compared. One line of counts for each kind,
    "levd KIND same differ", then a line for each of the first differences, "x FILE:LINE KIND what" */
-#define LV_KINDS "DMHCUS"
-#define LV_N 6
-static long lv_same[LV_N], lv_bad[LV_N], lv_strays;
+#define LV_KINDS "DMHCUSP"
+#define LV_N 7
+static long lv_same[LV_N], lv_bad[LV_N], lv_strays, lv_skipped;
 static int lv_shown;
 
 static void lv_differ(const char *file, long line, int kind, const char *what)
@@ -107,7 +120,7 @@ static int lv_state(const char *h, u8 *st)
 
 static void lv_line(const char *file, long line, char *s)
 {
-    char what[160];
+    char what[240];
     static u8 after[sizeof(struct GameState)];
 
     if (s[0] == 'D') {
@@ -255,6 +268,44 @@ static void lv_line(const char *file, long line, char *s)
             return;
         }
         lv_same[kind]++;
+    } else if (s[0] == 'P') {
+        int item, region, off, flags, after, hx, hy, n, k;
+        char rec[29], text[520];
+        u8 msg[260];
+
+        if (sscanf(s, "P %d %d %d %d %d %d %d %28s %519s", &item, &region, &off, &flags, &after, &hx, &hy, rec, text)
+            != 9 || item < 0 || item >= 500) {
+            lv_differ(file, line, 6, "unreadable, or an item outside 0 to 499");
+            return;
+        }
+        memset(&g_state, 0, sizeof g_state);
+        if (!unhex(rec, (u8 *)&G->items[item], (int)sizeof(struct ItemRecord))) {
+            lv_differ(file, line, 6, "unreadable record");
+            return;
+        }
+        if (off != 0 || ((G->items[item].flags & 0x80) && (flags & 1))) {
+            lv_skipped++;               /* the mouse off (N5b7) or the remapped icon (N5f): not compared yet */
+            return;
+        }
+        n = strcmp(text, "-") ? (int)strlen(text) / 2 : 0;
+        if (n > 0 && !unhex(text, msg, n)) {
+            lv_differ(file, line, 6, "unreadable text");
+            return;
+        }
+        msg[n] = 0;
+        G->hdr.mouseItem = (s16)(item + 1);
+        r_textwin = region == 7 ? 7 : 0;
+        k_msgbuf[0] = 0;
+        k_icon = -1;
+        r_set_mouse_item((s16)item);
+        k = k_icon > 0 ? 8 : 0;
+        if (G->hdr.mouseItem != after || strcmp(k_msgbuf, (char *)msg) || hx != k || hy != k) {
+            snprintf(what, sizeof what, "SetMouseItem(%d): carried %d, hot spot %d, text \"%.40s\"; the port's %d, (%d, %d),"
+                     " \"%.40s\"", item, G->hdr.mouseItem, k, k_msgbuf, after, hx, hy, (char *)msg);
+            lv_differ(file, line, 6, what);
+            return;
+        }
+        lv_same[6]++;
     } else if (s[0] == 'S') {
         int head, target, type, count, a, off;
         s16 got;
@@ -312,6 +363,7 @@ static int levd(int n, char **files)
         lv_bad[0] += k ? lv_bad[k] : 0;
     }
     printf("levd strays %ld\n", lv_strays);
+    printf("levd skipped %ld\n", lv_skipped);
     return lv_bad[0] != 0;
 }
 
@@ -389,6 +441,21 @@ int main(int argc, char **argv)
         printf("ref: %ld rolls, %ld differ\n", rolls, bad);
         return bad != 0;
     }
+    if (argc == 3 && !strcmp(argv[1], "names")) {
+        FILE *f = fopen(argv[2], "rb");
+        char buf[64];
+        int k;
+
+        if (f == 0 || fread(&g_state, 1, sizeof g_state, f) != sizeof g_state) {
+            return 2;
+        }
+        fclose(f);
+        for (k = 1; k < 500; k++) {
+            r_item_name((s16)k, g_item_types[(u8)G->items[k].type][14] & 0x7F, buf);
+            printf("%d %s\n", k, buf);
+        }
+        return 0;
+    }
     if (argc == 3 && !strcmp(argv[1], "sync")) {
         FILE *f = fopen(argv[2], "rb");
         int k;
@@ -415,6 +482,6 @@ int main(int argc, char **argv)
     if (argc >= 3 && !strcmp(argv[1], "levd")) {
         return levd(argc - 2, argv + 2);
     }
-    fprintf(stderr, "rules-host dice STATE N | ref COUNT | ptest STATE PARTY | sync STATE | levd FILE...\n");
+    fprintf(stderr, "rules-host dice STATE N | ref COUNT | ptest STATE PARTY | sync STATE | names STATE | levd FILE...\n");
     return 2;
 }

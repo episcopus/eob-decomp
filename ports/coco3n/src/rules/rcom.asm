@@ -7,7 +7,7 @@
         INCLUDE kern.inc                the kernel's addresses (tools/nrules.py kinc, from build/n1/n1.map)
 
         SECTION com_code
-        EXPORT  farcall,_k_msg,MUL168
+        EXPORT  farcall,_k_msg,_k_pointer,MUL168
 
 * farcall: X = an entry of a switched bank's head, B = that bank (its physical block). On the stack, the caller's
 * return, then its arguments. The caller's bank and return go to farcall's own stack (R_BSTK), so the callee
@@ -46,6 +46,11 @@ _k_msg  ldx     2,s
         clr     ,y
 @e      ldx     #K_MBUF
         ldy     #umsg
+        jmp     kserv
+
+* k_pointer(icon): the pointer the item icon `icon` (0 the arrow), through kserv: src/kern/n1.asm kptr, X the icon
+_k_pointer ldx  2,s
+        ldy     #kptr
         jmp     kserv
 
 * MUL168: D = X times B, the low 16 bits (X and U kept). CMOC 0.1.100's arrayIndexMul calls it for an array whose

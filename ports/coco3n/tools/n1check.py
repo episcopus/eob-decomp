@@ -114,6 +114,16 @@ def main(argv) -> int:
         closed = False
         mode = 1
         for e in row[4:]:
+            if e.startswith("G="):            # a CARRY shot: the rules' SetMouseItem (step N5b2): the item's
+                import nui                    # name and " taken." printed, the pointer its icon
+                global CARRY_ICON
+                it = int(e[2:])
+                cg = nui.Game(b.lv, (nb.REPO / "eob" / "EOBDATA.SAV").read_bytes())
+                CARRY_ICON = nui.s8(cg.items[it][3]) if it else 0
+                if it:
+                    tw.draw(nui.item_name(cg, it) + b" taken.\r")
+                    ver += 1
+                continue
             if e.startswith("I="):            # an INV shot: the harness set the inventories and opened member S's
                 inv = bytes.fromhex(e[2:])
                 continue
@@ -189,7 +199,7 @@ def main(argv) -> int:
             if move in ("UP", "DOWN", "LEFT", "RIGHT"):
                 tw.draw(nui.WALK_STEP if want[1] != pc else nui.WALK_BLOCKED)
                 ver += 1
-        elif prev is not None and not name.endswith(("POKE.png", "DOOR.png", "MONS.png", "PARTY.png", "TEXT.png",
+        elif prev is not None and not name.endswith(("POKE.png", "DOOR.png", "MONS.png", "PARTY.png", "TEXT.png", "CARRY.png",
                                                        "INV.png", "INVX.png")):
             key = name.split("-", 1)[1][:-4]
             want = expect_move(levels[prev[0]].lv, prev[1], prev[2], key)
@@ -491,21 +501,36 @@ def pointer_over(g: bytearray, b, x: int, y: int):
     """the pointer (tools/nui.py draw_pointer) on the expected screen g, in the GIME's form: its pixels as
     src/kern/ptr.asm draws them (ui.asm ushape, a picture's rule at each pixel's place), clipped by the screen"""
     import nui
-    global POINTER
+    global POINTER, PICS
     if POINTER is None:
         lv = nb.Level(1)
-        POINTER = nui.Pictures(lv, nui.Game(lv, (nb.REPO / "eob" / "EOBDATA.SAV").read_bytes())).pointer
+        PICS = nui.Pictures(lv, nui.Game(lv, (nb.REPO / "eob" / "EOBDATA.SAV").read_bytes()))
+        POINTER = PICS.pointer
+    sh, last = POINTER, 16
+    if CARRY_ICON > 0:                        # an item carried (step N5b2): its icon, hot spot (8, 8), and the PC's
+        sh, x, y = PICS.items[CARRY_ICON], x - 8, y - 8     # left clip of a 4-bit cell (nui.shape4)
+        if x < 0 and x & 1:
+            last = -x + 1 + 2 * (((16 + x) >> 1) - 1)
     for r in range(16):
-        for c in range(16):
-            v = POINTER.px[r * 16 + c]
-            if v is None or x + c >= 320 or y + r >= 200:
+        for c in range(last):
+            v = sh.px[r * 16 + c]
+            if v is None or not (0 <= x + c < 320 and 0 <= y + r < 200):
                 continue
             s = npal.picture_slot(b.lv.cols, b.top, b.bottom, b.view, x + c, y + r, v)
             i = (y + r) * 160 + (x + c) // 2
             g[i] = (g[i] & 0x0F) | (s << 4) if (x + c) % 2 == 0 else (g[i] & 0xF0) | s
 
 
-POINTER = None
+POINTER = PICS = None
+CARRY_ICON = 0                                # the carried item's icon (an I= tag), 0 the arrow
+
+
+def carry_specs() -> str:
+    """lua/n1.lua's N1_CARRY: items of the fixture save, each carried (SetMouseItem) with the stick then moved, over
+    the corners, the edges, the split and the guard lines (x 5 and the corner's x odd below 0: the PC's left clip
+    quirk), then nothing carried: "item,jx,jy ..." (the pointer at 5 * jx, 25 * jy / 8)"""
+    return " ".join("%d,%d,%d" % s for s in ((356, 1, 0), (18, 0, 10), (23, 30, 19), (372, 35, 38), (359, 20, 39),
+                                              (52, 63, 40), (357, 63, 63), (95, 1, 62), (0, 40, 30)))
 
 
 def pokes(lv, k=40):
@@ -517,6 +542,9 @@ def pokes(lv, k=40):
 if __name__ == "__main__":
     if sys.argv[1:2] == ["pokes"]:
         print(pokes(nb.Level(1), int(sys.argv[2])))
+        sys.exit(0)
+    if sys.argv[1:2] == ["carry"]:
+        print(carry_specs())
         sys.exit(0)
     if sys.argv[1:2] == ["party"]:
         print(party_specs())

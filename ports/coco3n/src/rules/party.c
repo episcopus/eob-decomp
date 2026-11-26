@@ -123,3 +123,53 @@ u16 r_ptest(u16 *out)
     k_msg(msg);
     return (u16)(r_seed >> 16);
 }
+
+/* ---- the carried item (step N5b2) */
+
+u8 r_textwin;
+
+/* GetCurrentItem (0D1C:02DC) and SetCurrentItem (0D1C:0304): the item on the pointer, gMouseItem (the header's
+   mouseItem). With the mouse off (gMouseDisabled) they are the place under the keyboard's cursor instead: N5b7 */
+s16 r_get_item(void)
+{
+    return G->hdr.mouseItem;
+}
+
+void r_set_item(s16 n)
+{
+    G->hdr.mouseItem = n;
+}
+
+static const char s_taken[] = " taken.\r";
+
+/* SetMouseItem (07A9:010C): `item` on the pointer, its name and " taken." printed when the text window is the
+   message window, the pointer its icon (hot spot (8, 8)), or the arrow when nothing is carried (k_pointer). Not
+   here: an item whose flags have bit 7 while the party's spell flags have bit 0 (Detect Magic) is shown in its
+   remapped colours (gItemRemapTable, TranslateImage) on the PC: N5f, with the spells */
+void r_set_mouse_item(s16 item)
+{
+    char buf[64];
+    s8 icon;
+
+    r_set_item(item);
+    icon = 0;
+    if (item != 0) {
+        if (r_textwin == 7) {
+            r_item_name(item, g_item_types[(u8)G->items[item].type][14] & 0x7F, buf);
+            k_msg(buf);
+            k_msg(s_taken);
+        }
+        icon = G->items[item].icon;
+    }
+    k_pointer(icon > 0 ? (u8)icon : 0);
+}
+
+/* EnterMapScreen (0ACD:0F72) after a saved game is read (gGameLoadState nonzero): the kernel's tables from the
+   state (r_sync), the carried item shown (SetMouseItem(gMouseItem): not yet in the message window, so no message),
+   then the message window chosen (SetTextWindow(7)) */
+void r_enter(void)
+{
+    r_sync();
+    r_set_mouse_item(G->hdr.mouseItem);
+    r_textwin = 7;
+}

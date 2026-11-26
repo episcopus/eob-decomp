@@ -20,6 +20,7 @@
   nrules.py host              the host build (the host's cc, src/rules/*.c and src/rules/host/main.c) at
                               build/rules/rules-host
   nrules.py sync              r_sync's tables against the baker's model of them, on the fixture and edited saves
+  nrules.py names             r_item_name against the model's DrawItemName, on every item of two saves
   nrules.py ref [COUNT]       the host build's r_roll against the decomp's RollDice (082C:0458) on COUNT states
   nrules.py specs             the harness's checks (lua/n1.lua N1_RULES): "STATE,N ...", N 128 the party's
   nrules.py check RULES.TXT   the CoCo's words (lua/n1.lua's rules.txt) against the host build's
@@ -39,13 +40,14 @@ PAGE = 0x2000
 BANKS = (
     ("com", 0x1F, 0x8000, ("dice", "kern"), ("rcom",)),
     ("b1", 0x1E, 0x6000, ("party", "items", "sync", "gdata"), ()),
+    ("b2", 0x1D, 0x6000, ("names", "gnames"), ()),
 )
 # the kernel's entries (src/rules/rules.inc R_, src/kern/n1.asm rcall), in their order at $8000
-ENTRIES = ("r_srand", "r_rand", "r_roll", "r_selftest", "r_ptest", "r_sync")
+ENTRIES = ("r_srand", "r_rand", "r_roll", "r_selftest", "r_ptest", "r_sync", "r_enter", "r_set_mouse_item")
 # a C file written by the build from the game's files, not kept in src/rules/ (cmd_gdata)
-GENERATED = ("gdata",)
+GENERATED = ("gdata", "gnames")
 # the kernel's addresses the rules' assembly uses (src/rules/rcom.asm)
-KERNEL = ("kserv", "umsg")
+KERNEL = ("kserv", "umsg", "kptr")
 SECTIONS = ("code", "rodata", "rwdata", "initgl")
 CALLS = ("LBSR", "JSR")
 SPECS = ((0x00000001, 64), (0x12345678, 100), (0xDEADBEEF, 127), (0x00000000, 1), (0x7FFFFFFF, 40),
@@ -356,23 +358,65 @@ def gdata() -> str:
             + "const s8 g_class_bits[15] = {%s};\n" % ", ".join(str(b) for b in bits))
 
 
+def gnames() -> str:
+    """gnames.c (bank 2): the names DrawItemName (0BD2:05B5) reads, from the pinned files: the item names (ITEM.DAT's
+    second part, a u16 count and 35 bytes a name: gItemNames, 1F28:0000), the mage and cleric spells' (the far
+    pointers gMageSpellNames, ds:1278, 26, and gClericSpellNames, ds:12E0, 25, into DGROUP), and the bytes of the
+    ring, potion and wand names (gRingNames ds:37B4, gPotionNames ds:37E1, gWandNames ds:3837, to ds:3875), which
+    SkipStrings walks. Each list as its strings 0-ended and their places"""
+    import struct
+    sys.path.insert(0, str(ROOT / "tools"))
+    import nslots
+
+    class L1:
+        n = 1
+
+    it = nslots.find("ITEM.DAT", L1)
+    n = struct.unpack_from("<H", it, 0)[0]
+    o = 2 + 14 * n
+    m = struct.unpack_from("<H", it, o)[0]
+    names = [it[o + 2 + 35 * k:o + 2 + 35 * (k + 1)].split(b"\0")[0] for k in range(m)]
+    dg = nslots.dg()
+    ptrs = struct.unpack_from("<102H", dg, 0x1278)
+    if len(set(ptrs[1::2])) != 1:
+        raise SystemExit("nrules: the spell names are not all in one segment")
+    spells = [dg[off:dg.index(b"\0", off)] for off in ptrs[0::2]]
+
+    def packed(name, strs):
+        blob, at = b"", []
+        for x in strs:
+            at.append(len(blob))
+            blob += x + b"\0"
+        return ("const u8 %s[%d] = {%s};\n" % (name, len(blob), ", ".join(str(b) for b in blob))
+                + "const u16 %s_at[%d] = {%s};\n" % (name, len(at), ", ".join(str(a) for a in at)))
+
+    skip = dg[0x37B4:0x3875]
+    if len(spells) != 51 or len(skip) != 193:
+        raise SystemExit("nrules: the names' sizes are not rules.h's (G_NSPELLS, G_NSKIP)")
+    return ("/* gnames.c: written by tools/nrules.py gdata from the game's files (do not edit, never commit) */\n"
+            '#include "rules.h"\n\n'
+            + packed("g_names", names) + "const u8 g_nnames = %d;\n" % m
+            + packed("g_spells", spells)
+            + "const u8 g_skip[%d] = {%s};\n" % (len(skip), ", ".join(str(b) for b in skip)))
+
+
 def cmd_gdata(o: str) -> int:
     rd = Path(o) / "rules"
     rd.mkdir(parents=True, exist_ok=True)
-    text = gdata()
-    f = rd / "gdata.c"
-    if not f.exists() or f.read_text() != text:
-        f.write_text(text)
+    for name, text in (("gdata", gdata()), ("gnames", gnames())):
+        f = rd / (name + ".c")
+        if not f.exists() or f.read_text() != text:
+            f.write_text(text)
     return 0
 
 
 def cmd_host() -> int:
     HOST.parent.mkdir(parents=True, exist_ok=True)
     cmd_gdata(str(HOST.parent.parent))
-    src = (sorted(str(p) for p in (ROOT / "src" / "rules").glob("*.c")) + [str(HOST.parent / "gdata.c")]
-           + [str(ROOT / "src/rules/host/main.c")])
-    subprocess.run(["cc", "-std=c99", "-O1", "-Wall", "-Wno-unused-function", "-DRULES_HOST", "-I", str(ROOT / "src" / "rules"), "-o", str(HOST)] + src,
-                   check=True)
+    src = (sorted(str(p) for p in (ROOT / "src" / "rules").glob("*.c"))
+           + [str(HOST.parent / (g + ".c")) for g in GENERATED] + [str(ROOT / "src/rules/host/main.c")])
+    subprocess.run(["cc", "-std=c99", "-O1", "-Wall", "-Wno-unused-function", "-DRULES_HOST", "-I", str(ROOT / "src" / "rules"),
+                    "-o", str(HOST)] + src, check=True)
     return 0
 
 
@@ -421,6 +465,52 @@ def cmd_sync() -> int:
                       % (name, table, k, gt[k:k + 1].hex() or "missing", w[k:k + 1].hex() or "missing"))
     print("nrules: r_sync on %d saves (%s): %d of %d tables differ from the model's"
           % (len(saves), ", ".join(saves), bad, 3 * len(saves)))
+    return 1 if bad else 0
+
+
+def cmd_names() -> int:
+    """r_item_name (the host build) against the model's DrawItemName (tools/nui.py item_name) on every item of the
+    fixture save, and of it with every item identified (flags bit 6) and given values (-3 to 9 for weapons and
+    armour, 0 to 12 for the rest: every kind's branch, cursed included, the scrolls', rings', potions' and wands'
+    names)"""
+    import struct as st
+    sys.path.insert(0, str(ROOT / "tools"))
+    import nbake as nb
+    import nui
+    import nsave
+
+    cmd_host()
+    base = (ROOT.parent.parent / "eob" / "EOBDATA.SAV").read_bytes()
+    lv = nb.Level(1)
+    g0 = nui.Game(lv, base)
+    ided = bytearray(base)
+    for i in range(500):
+        o = 0x5F2 + 14 * i
+        ided[o + 2] |= 0x40
+        # values below 0 only where they mean cursed: the scrolls', rings', potions' and wands' index tables (no
+        # item of the game has a value below 0 there; the PC reads before its tables)
+        cls = g0.types[base[o + 4]][14] & 0x7F if base[o + 4] < len(g0.types) else 0
+        ided[o + 13] = (((i % 13) - 3) if cls < 4 else i % 13) & 0xFF
+    bad = n = 0
+    for name, save in (("fixture", base), ("identified", bytes(ided))):
+        g = nui.Game(lv, save)
+        stf = HOST.parent / ("names-%s.st" % name)
+        stf.write_bytes(bytes(nsave.state(save)))
+        got = {}
+        for ln in host("names", stf).splitlines():
+            k, _, nm = ln.partition(" ")
+            got[int(k)] = nm.encode("latin-1")
+        for i in range(1, 500):
+            try:
+                want = nui.item_name(g, i)
+            except (IndexError, ValueError):
+                continue                        # a record whose indexes leave the tables (free records)
+            n += 1
+            if got.get(i) != want:
+                bad += 1
+                if bad <= 10:
+                    print("nrules: %s: item %d is %r, the model's %r" % (name, i, got.get(i), want))
+    print("nrules: r_item_name on %d items: %d differ from the model's DrawItemName" % (n, bad))
     return 1 if bad else 0
 
 
@@ -475,6 +565,8 @@ def main(argv) -> int:
         return cmd_host()
     if what == "sync":
         return cmd_sync()
+    if what == "names":
+        return cmd_names()
     if what == "ref":
         return cmd_ref(int(argv[2]) if len(argv) > 2 else 20000)
     if what == "specs":

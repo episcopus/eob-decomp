@@ -6,6 +6,11 @@
 * taken when the same value comes twice in a row. The pointer is at x 5 * jx (0 to 315), y 25 * jy / 8
 * (0 to 196); its button 1 is the mouse's left button, button 2 the right.
 *
+* Carrying an item (step N5b2, SetMouseItem through src/kern/n1.asm kptr) the pointer is the item's icon, hot spot
+* (8, 8): pcut cuts it once for each parity of x into each screen byte's two VGA colours, and pidraw puts each pixel
+* through its line's dither table at its place, as ushape does, clipped by the screen and, at the left, as the PC's
+* DrawShape clips a 4-bit cell (tools/nui.py shape4).
+*
 * The pointer is the game's (ShowPointer, 1BBE:00ED): gItemIcons[0], hot spot (0, 0), over everything,
 * clipped by the screen, with what it covers saved (16 lines of 9 bytes, fewer at the edges). Its four
 * colours (0Ch to 0Fh) are each one slot at every place of the dither pattern in each band (tools/nbake.py
@@ -37,7 +42,7 @@
 
         SECTION uitext
         EXPORT  pinit,ptick,pnew,pold,pshoff,pshon
-        IMPORT  uion
+        IMPORT  uion,uband,pcut
 
 SCR             EQU     $6000
 PARTY           EQU     $1700           ui.asm's party table: a member's 32 bytes, its status first
@@ -46,32 +51,7 @@ R_DTOP          EQU     $1200           ui.asm's: the level's dither table above
 shown           EQU     $8D             n1.asm's (the direct page): the screen on view, 0 A, 1 B
 level           EQU     $91             and the level
 
-p_x             EQU     $1B00           word: the pointer (its hot spot, the shape's corner)
-p_y             EQU     $1B02
-p_btn           EQU     $1B03           the buttons down at the last look: bit 0 the left, bit 1 the right
-p_rx            EQU     $1B04           the axes' last readings, and the values taken
-p_ry            EQU     $1B05
-p_jx            EQU     $1B06
-p_jy            EQU     $1B07
-p_sel           EQU     $1B08           gInventoryMember
-p_clk           EQU     $1B09           the presses offered to the nodes (for the harness)
-p_n             EQU     $1B0A           the nodes the last one called (to 8, in p_log)
-p_log           EQU     $1B0B
-p_c             EQU     $1B13           prect: a line's bytes; pdisp: the press
-p_r             EQU     $1B14           prect: the lines; pdisp: the node
-pr_x            EQU     $1B15           word: prect's corner
-pr_y            EQU     $1B17
-p_nx            EQU     $1B18           word: place's x
-p_blv           EQU     $1B1A           the level ptab made p_tb for ($FF none)
-p_k             EQU     $1B1B           counters
-p_k2            EQU     $1B1C
-p_k3            EQU     $1B1D
-p_t             EQU     $1B1E
-p_cnt           EQU     $1B1F           pdisp: the list's nodes
-p_ra            EQU     $1B20           screen A's: drawn (1), its x (word) and y, then what it covers (144)
-p_rb            EQU     $1BB4           screen B's (to $1C47)
-p_pd            EQU     $1C48           the shape cut for x even, then odd: 16 lines of 9 (mask, pair) (to $1E87)
-p_tb            EQU     $1E88           the pairs' bytes above the split, on the guard lines, below (3 by 25)
+        INCLUDE ptr.inc                 the pointer's RAM, shared with pcut.asm
 
 * pinit: nothing drawn, no button down, member 0 selected (EnterMapScreen), the stick read until it is steady
 pinit   clr     p_ra
@@ -92,86 +72,10 @@ pinit   clr     p_ra
         stb     p_y
         ldd     p_nx
         std     p_x
-* the shape cut: for parity p, line r, byte k, the pixels 2k - p and 2k - p + 1 (none outside 0 to 15)
-        ldx     #U_PTR
-        lda     ,x
-        sta     $FFA2
-        ldx     1,x
-        leax    2,x                     past its width and height
-        ldu     #p_pd
-        clr     p_k
-@p      clr     p_k2
-@r      clr     p_k3
-@b      lda     p_k3
-        lsla
-        suba    p_k
-        bsr     pix
-        pshs    a
-        lda     p_k3
-        lsla
-        suba    p_k
-        inca
-        bsr     pix
-        tfr     a,b
-        puls    a
-        bsr     pair
-        inc     p_k3
-        lda     p_k3
-        cmpa    #9
-        blo     @b
-        inc     p_k2
-        lda     p_k2
-        cmpa    #16
-        blo     @r
-        inc     p_k
-        lda     p_k
-        cmpa    #2
-        blo     @p
+        lbsr    pcut
+        lda     #1
+        sta     p_live
         rts
-
-* pix: A = a pixel's place on line p_k2 of the shape at X (-1 to 17): A = its colour, 0 none
-pix     tsta
-        bmi     @z
-        cmpa    #16
-        bhs     @z
-        ldb     p_k2
-        lslb
-        lslb
-        lslb
-        lslb
-        pshs    b
-        adda    ,s+
-        pshs    x
-        tfr     a,b
-        abx
-        lda     ,x
-        puls    x,pc
-@z      clra
-        rts
-
-* pair: A, B = a byte's two pixels' colours (0 none): U <- its mask (the nibbles kept), its pair (5 * the
-* first's index + the second's: 0 none, 1 to 4 for 0Ch to 0Fh)
-pair    pshs    d
-        clrb
-        lda     ,s
-        bne     @h
-        orb     #$F0
-@h      lda     1,s
-        bne     @l
-        orb     #$0F
-@l      stb     ,u+
-        lda     ,s
-        beq     @k1
-        suba    #$0B
-@k1     ldb     #5
-        mul
-        stb     p_t
-        lda     1,s
-        beq     @k2
-        suba    #$0B
-@k2     adda    p_t
-        sta     ,u+
-        puls    d,pc
 
 * ptab: p_tb for the level, if it changed: each band's 25 bytes, the pairs' slots (place 0 of each dither
 * table: the same at every place for these colours)
@@ -482,12 +386,11 @@ pon     sta     u_scr
         lbne    @x
         lbsr    uion
         inc     ,x
-        ldd     p_x
+        lbsr    pcorner                 the rectangle saved: from the shape's corner, within the screen
+        ldd     pr_x
         std     1,x
-        std     pr_x
-        lda     p_y
+        lda     pr_y
         sta     3,x
-        sta     pr_y
         lbsr    prect
         leay    4,x
 @r      ldb     p_c
@@ -500,6 +403,8 @@ pon     sta     u_scr
         leau    160,u
         dec     p_r
         bne     @r
+        tst     p_icn
+        lbne    pidraw                  a carried item's icon
         lbsr    ptab                    then drawn: each line through its band's bytes
         lbsr    prect
         ldx     #p_pd
@@ -546,7 +451,7 @@ poff    sta     u_scr
         std     pr_x
         lda     3,x
         sta     pr_y
-        bsr     prect
+        lbsr    prect
         leay    4,x
 @r      ldb     p_c
         pshs    u
@@ -558,6 +463,149 @@ poff    sta     u_scr
         leau    160,u
         dec     p_r
         bne     @r
+@x      rts
+
+* pcorner: pr_x, pr_y the rectangle the pointer may cover, from the shape's corner: the arrow's is the pointer's place;
+* an icon's is 8 pixels up and left (p_cx, p_cy), the rectangle from 0 where that is below 0 (the icon then covers
+* less of the 9 bytes and 16 lines than it saves)
+pcorner ldd     p_x
+        tst     p_icn
+        bne     @i
+        std     pr_x
+        lda     p_y
+        sta     pr_y
+        rts
+@i      subd    #8
+        std     p_cx
+        bpl     @x0
+        ldd     #0
+@x0     std     pr_x
+        ldb     p_y
+        clra
+        subd    #8
+        std     p_cy
+        bpl     @y0
+        clrb
+@y0     stb     pr_y
+        rts
+
+* pidraw: the carried item's icon (p_pd, the cut for the corner's parity: 16 lines of 9 bytes' two VGA colours, 0
+* none) at (p_cx, p_cy) on the screen uion maps (u_scr), each pixel through its line's dither table at its place
+* (uband; the table's page + 2 for an odd line, + 1 for an odd x), clipped by the screen; at an odd x below 0 the
+* icon's last two columns are not drawn (DrawShape's left clip of a 4-bit cell, tools/nui.py shape4): in the cut of
+* parity 1 those are byte 7's second pixel and byte 8's first
+pidraw  ldx     #p_pd
+        ldd     p_cx
+        clr     p_q
+        bitb    #1
+        beq     @ev
+        leax    288,x
+        tsta
+        bpl     @ev
+        inc     p_q
+@ev     stx     p_src
+        asra                            the first byte: the corner's x / 2, rounded down
+        rorb
+        std     p_b0
+        clr     p_k                     the icon's line
+@ln     ldb     p_k
+        clra
+        addd    p_cy
+        tsta
+        lbmi    @nx                     above the screen
+        cmpd    #200
+        lbge    @x                      below it: done
+        stb     p_yy
+        lbsr    uband                   X: the line's dither tables
+        tfr     x,d
+        ldb     p_yy
+        andb    #1
+        lslb
+        pshs    b
+        adda    ,s+
+        sta     p_te
+        inca
+        sta     p_to
+        lda     p_yy
+        ldb     #160
+        mul
+        addd    #SCR
+        std     p_ln
+        clr     p_k2                    the byte
+@by     ldb     p_k2
+        clra
+        addd    p_b0
+        tsta
+        lbmi    @nb                     left of the screen
+        cmpd    #160
+        lbge    @nx                     right of it: the line is done
+        addd    p_ln
+        tfr     d,u
+        lda     p_k
+        ldb     #18
+        mul
+        addd    p_src
+        tfr     d,x
+        ldb     p_k2
+        lslb
+        abx
+        ldd     ,x                      A the first pixel's colour, B the second's (0 none)
+        tst     p_q
+        beq     @nq
+        pshs    a
+        lda     p_k2
+        cmpa    #8
+        puls    a
+        lbeq    @nb                     the quirk: column 15 not drawn
+        pshs    a
+        lda     p_k2
+        cmpa    #7
+        puls    a
+        bne     @nq
+        clrb                            nor column 14
+@nq     std     p_lr
+        tsta
+        beq     @or
+        tfr     a,b                     the first pixel's slot, to the high nibble
+        lda     p_te
+        tfr     d,y
+        lda     ,y
+        lsla
+        lsla
+        lsla
+        lsla
+        sta     p_t
+        ldb     p_lr+1
+        beq     @ol
+        lda     p_to                    both: the byte made whole
+        tfr     d,y
+        lda     ,y
+        ora     p_t
+        sta     ,u
+        bra     @nb
+@ol     lda     ,u                      the first only
+        anda    #$0F
+        ora     p_t
+        sta     ,u
+        bra     @nb
+@or     ldb     p_lr+1                  the second only
+        beq     @nb
+        lda     p_to
+        tfr     d,y
+        lda     ,y
+        sta     p_t
+        lda     ,u
+        anda    #$F0
+        ora     p_t
+        sta     ,u
+@nb     inc     p_k2
+        lda     p_k2
+        cmpa    #9
+        lblo    @by
+@nx     inc     p_k
+        lda     p_k
+        cmpa    #16
+        lblo    @ln
 @x      rts
 
 * prect: the rectangle at (pr_x, pr_y): U its first byte on the screen, p_c its bytes a line (9, fewer at

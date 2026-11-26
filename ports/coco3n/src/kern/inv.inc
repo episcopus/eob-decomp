@@ -15,3 +15,5 @@ I_CLASS         EQU     9
 I_ALIGN         EQU     10
 I_LEVELS        EQU     11
 I_EXP           EQU     14
+p_icn           EQU     $1ED4           the pointer's icon (ptr.asm, step N5b2): 0 the arrow, else gItemIcons[p_icn]
+p_live          EQU     $1ED5           nonzero once ptr.asm's pinit has run (n1.asm kptr cuts and draws only then)

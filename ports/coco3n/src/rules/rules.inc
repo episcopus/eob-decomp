@@ -9,6 +9,7 @@
 *   $A000-$DFFF  the game state (PHYS_STATE, two blocks, cleared at boot): src/rules/state.h
 PHYS_RCOM       EQU     $1F             the common bank's physical block
 PHYS_RB1        EQU     $1E             the first switched bank's
+PHYS_RB2        EQU     $1D             the second's (the names, step N5b2)
 PHYS_STATE      EQU     $39             the game state's first block (and $3A)
 RCOM_BASE       EQU     $8000
 RB_BASE         EQU     $6000
@@ -19,6 +20,8 @@ R_ROLL          EQU     $8006           r_roll(count, sides, bonus): RollDice (0
 R_SELFTEST      EQU     $8009           r_selftest(out, n): the harness's check of the dice (lua/n1.lua)
 R_PTEST         EQU     $800C           r_ptest(out): the harness's check of the party (src/rules/party.c)
 R_SYNC          EQU     $800F           r_sync(): the kernel's party, inventory and information tables from the state
+R_ENTER         EQU     $8012           r_enter(): the map screen entered after a saved game is read (EnterMapScreen)
+R_SET_MOUSE_ITEM EQU    $8015           r_set_mouse_item(item): SetMouseItem (07A9:010C)
 * the game state's blocks (src/rules/state.h struct GameState), then the rules' own
 ST_BASE         EQU     $A000           the characters, the header, the items, the options, the spell items
 R_BSS           EQU     $C200           the C's variables (src/rules/*.c), to R_BSS_END

@@ -286,6 +286,53 @@ def tour_runs(prefix: str, tour):
     return runs
 
 
+# the carried item (step N5b2): a saved game whose header carries an item (gMouseItem, the header's word 3): after
+# the load EnterMapScreen has SetMouseItem(gMouseItem) make its icon the pointer, hot spot (8, 8). The pointer moved
+# (never pressed: a press would drop or throw it) to the corners, the edges, across the split and the guard lines
+CARRY_ICONS = (0x27, 0x05, 0x31, 0x4C)          # a potion, a sword, a quiver's arrow, a ring: their colours vary
+CARRY_POINTS = [(0, 0), (3, 5), (160, 60), (177, 100), (200, 114), (101, 117), (60, 121), (250, 124), (319, 120),
+                (310, 190), (315, 199), (7, 199), (319, 0)]
+
+
+def carry_save(base: bytes, icon: int) -> bytes:
+    """the fixture save with a new item (a copy of item 356, icon `icon`) carried on the pointer"""
+    s = bytearray(base)
+    free = [i for i in range(1, 500) if struct.unpack_from("<h", s, ITEMS + ITEM * i + 6)[0] == -1]
+    i = free[0]
+    r = bytearray(s[ITEMS + ITEM * 356:ITEMS + ITEM * 357])
+    r[2] &= 0x7F
+    r[3] = icon
+    struct.pack_into("<hhh", r, 6, 0, 0, 0)
+    s[ITEMS + ITEM * i:ITEMS + ITEM * (i + 1)] = r
+    struct.pack_into("<h", s, 0x5B2 + 6, i)
+    return bytes(s)
+
+
+def carry(out: Path) -> int:
+    """for each of CARRY_ICONS, the fixture save with an item of that icon carried, the pointer moved to each of
+    CARRY_POINTS, a shot after each (carry-II-NN.png, carry.json)"""
+    from port import playtest
+    from port.replay import game_dir
+    out.mkdir(parents=True, exist_ok=True)
+    base = (REPO / "eob" / "EOBDATA.SAV").read_bytes()
+    exe = REPO / "build" / "port" / "eob-port-headless"
+    for icon in CARRY_ICONS:
+        sp = out / ("carry-%02x.SAV" % icon)
+        sp.write_bytes(carry_save(base, icon))
+        gd = game_dir(out / ("carry-%02x-game" % icon), sp)
+        runs = tour_runs("save carry\nwait 40000\nkey ENTER\nwait 6000\nshot start\n",
+                         [("move", x, y) for x, y in CARRY_POINTS])
+        res = playtest.play("hostshots-carry-%02x" % icon, runs, exe, {"carry": gd}, {})
+        if res.problems or len(res.shots) != len(CARRY_POINTS) + 1:
+            print("hostshots: carry %02x: %s" % (icon, "; ".join(res.problems) or "%d shots" % len(res.shots)))
+            return 1
+        for i, sh in enumerate(res.shots):
+            (out / ("carry-%02x-%02d.png" % (icon, i))).write_bytes(sh.read_bytes())
+        print("hostshots: carry %02x: %d shots" % (icon, len(res.shots)))
+    (out / "carry.json").write_text(json.dumps({"icons": list(CARRY_ICONS), "points": CARRY_POINTS}) + "\n")
+    return 0
+
+
 def camp(out: Path) -> int:
     """the camp menu on the fixture save: a shot after each step of CAMP_TOUR (camp-NN.png, camp.json)"""
     from port import playtest
@@ -307,6 +354,8 @@ def camp(out: Path) -> int:
 def main(argv) -> int:
     from port import playtest
     from port.replay import game_dir
+    if argv[1:2] == ["carry"]:
+        return carry(Path(argv[2]) if len(argv) > 2 else HERE.parent / "build" / "hostshots")
     if argv[1:2] == ["camp"]:
         return camp(Path(argv[2]) if len(argv) > 2 else HERE.parent / "build" / "hostshots")
     if argv[1:2] == ["info"]:

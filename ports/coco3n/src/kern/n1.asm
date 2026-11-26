@@ -56,7 +56,7 @@
         EXPORT  start
         IMPORT  ide_read
         IMPORT  uion,uioff,uilevel,uiinit,uparty,ucopyp,umsg,m_block,m_step
-        IMPORT  pinit,ptick,pnew,pold,pshoff,pshon
+        IMPORT  pinit,ptick,pnew,pold,pshoff,pshon,pcut
         IMPORT  mcamp
         EXPORT  mpanel
         IMPORT  iinit,idraw,irest,itails
@@ -224,8 +224,11 @@ start   orcc    #$50
         clr     H_RUL
         lda     #1                      level 1 from LEVELS.PAK (START.IMG has the screens and the interface)
         lbsr    loadlvl
-        ldx     #R_SYNC                 the kernel's party, inventories and information from the state
-        lbsr    rcall                   (src/rules/sync.c); the blocks are drawn below, so not asked for
+        clr     p_icn                   the arrow until the rules say (kptr), cut by pinit below
+        clr     p_live
+        ldx     #R_ENTER                the map screen entered: the kernel's party, inventories and information
+        lbsr    rcall                   from the state, the carried item (src/rules/party.c r_enter); the blocks
+*                                       are drawn below, so not asked for
         ldd     #$3D3E
         sta     $FFA5
         stb     $FFA6
@@ -740,6 +743,19 @@ kserv   lda     R_CUR
         leas    1,s
         puls    u,pc
 
+* kptr: the rules' k_pointer (src/rules/rcom.asm, through kserv): X = an item icon, the pointer's shape (0 the arrow;
+* ptr.asm p_icn), cut and drawn again on the screen on view once the pointer is up (p_live), else only kept
+kptr    tfr     x,d
+        stb     p_icn
+        tst     p_live
+        beq     @x
+        lbsr    uion
+        lbsr    pshoff
+        lbsr    pcut
+        lbsr    pshon
+        lbra    uioff
+@x      rts
+
 * rmap: the rules' map, A the switched bank for slot 3 (A kept)
 rmap    pshs    a
         ldd     #PHYS_LEVEL*256+PHYS_LEVEL+1
@@ -777,7 +793,16 @@ rtest   ldd     H_TBUF+2
         lbsr    rcall
         leas    4,s
         bra     @e
-@p      ldd     #H_TBUF
+@p      cmpb    #129
+        bne     @pt
+        ldd     H_TBUF                  129: the carried item (step N5b2), SetMouseItem(the word at H_TBUF)
+        pshs    d
+        ldx     #R_SET_MOUSE_ITEM
+        lbsr    rcall
+        leas    2,s
+        clr     H_RUL
+        rts
+@pt     ldd     #H_TBUF
         pshs    d
         ldx     #R_PTEST
         lbsr    rcall

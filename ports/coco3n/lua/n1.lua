@@ -400,6 +400,28 @@ for st, rn in string.gmatch(os.getenv("N1_RULES") or "", "(%x+),(%d+)") do
   end
 end
 if rulesf then rulesf:close() end
+-- N1_CARRY "item,jx,jy ...": the carried item (step N5b2): the harness writes the item at $1A00 and 129 at $10FB, so
+-- the loop has the rules run SetMouseItem (src/rules/party.c r_set_mouse_item: its name and " taken." in the message
+-- window, the pointer its icon), then moves the stick to (jx, jy): NN-CARRY.png, logged with G=item and the party's
+-- table (P=, which the party check before changed; tools/n1check.py)
+for it, jx, jy in string.gmatch(os.getenv("N1_CARRY") or "", "(%d+),(%d+),(%d+)") do
+  it, jx, jy = tonumber(it), tonumber(jx), tonumber(jy)
+  sp:write_u8(0x1A00, it >> 8)
+  sp:write_u8(0x1A01, it & 0xFF)
+  sp:write_u8(0x10FB, 129)
+  local w0 = m.time:as_double()
+  while sp:read_u8(0x10FB) ~= 0 and m.time:as_double() - w0 < 5 do emu.wait(0.02) end
+  print(string.format("n1: SetMouseItem(%d): %.1f ms", it, 1000 * (m.time:as_double() - w0)))
+  stick(jx, jy)
+  w0 = m.time:as_double()
+  while not (sp:read_u8(0x1B06) == jx and sp:read_u8(0x1B07) == jy) and m.time:as_double() - w0 < 2 do emu.wait(0.02) end
+  emu.wait(0.2)
+  n = n + 1
+  c, d, lv = state()
+  local name = string.format("%02d-CARRY.png", n)
+  m.screens[":screen"]:snapshot(out .. "/" .. name)
+  logw(string.format("%s %d %d %d G=%d P=%s\n", name, c, d, lv, it, mem(0x1700, 196)))
+end
 log:close()
 if splitlog then splitlog:close() end
 local sum, lo, hi = 0, 1e9, 0

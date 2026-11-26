@@ -723,6 +723,36 @@ the bar graphs, three classes, seven-digit experience): 0 of 15 tables differ; t
 drawn from the rules' tables, all the baker's; level D's probes of the three item functions: 388 distinct calls of `ItemClassAllowed`, 379 of `CanUseHand` and 7 of `ScanListItem` on the sessions, none different (224,735 checkpoints in all). Bank 1 is 3,351
 bytes (979 of them the item types).
 
+**N5b2, done (2026-11-26).** The carried item. The rules have `SetMouseItem` (07A9:010C), `GetCurrentItem` and
+`SetCurrentItem` (`src/rules/party.c`; with the mouse on, the keyboard's form is N5b7's): the item is the header's
+`mouseItem`; in the message window (`r_textwin` 7, set by `r_enter`, the map screen's entry after a saved game is read,
+which also shows the save's carried item without a message, as `EnterMapScreen` does) its name and " taken." are
+printed; the pointer becomes its icon through the kernel (`k_pointer`, `src/kern/n1.asm kptr`). `DrawItemName`
+(0BD2:05B5) is in the second switched bank, physical $1D, with the names it reads (`src/rules/names.c`, and the
+item, spell, ring, potion and wand names generated from the game's files: `nrules.py gdata`), the first real call
+from one switched bank into another (`farcall`). On the CoCo the pointer with an item is the icon, hot spot (8, 8):
+its cut (now in the resident program, `src/kern/pcut.asm`, which the interface's bank at $3800 had no room for) keeps
+each screen byte's two VGA colours, and `ptr.asm pidraw` puts each pixel through its line's dither table at its
+place, as `ushape` does, clipped by the screen. The PC draws the icon through the driver's `DrawShape`, whose left
+clip of a 4-bit cell has a quirk the model and the CoCo keep: at an odd x below 0 the icon's last two columns are
+not drawn (`tools/nui.py shape4`; `port/drivers/mcga_shape.c`, L_1F23).
+
+Proofs. The model against the host: `tools/hostshots.py carry` (saves whose header carries an item of four icons,
+the pointer moved to 13 places: the corners, the edges, across the split and the guard lines) and `nui.py carry`:
+52 shots, all the same, the quirk included (before it, 6 differed). `DrawItemName`: `nrules.py names`, the C against
+the model's transcription (`nui.py item_name`) on all 998 items of the fixture and of it with every item identified
+and given values: none differ. The CoCo: `scripts/n1.sh check` has the rules carry eight items, each with the stick
+moved (over the top-left corner with the quirk, the edges, the split), then none: 344 screens, all the model's,
+messages included. Level D: `SetMouseItem` probed with the text `DrawText` printed meanwhile, the hot spot and the
+carried item after, on the sessions and two new scenes ("take": each hand's item taken and put back, on the fixture
+and on the identified save). The probe found a fault of the decomp's port, not of the rules: `DrawItemName` names its
+table by the literal far pointer 1F28:0000 (`src/E0BD2.C:436`), which EOB.EXE relocates (both segment words are in
+its relocation table) and the port does not, so the port prints "taken." with no name. Level D's copy of the port
+corrects it (`nlevd.py PATCHES`) until the decomp fixes its source; with it, 77 calls of `SetMouseItem` (names, cursed
+and "+n" ones among them) are all the native rules', and all 227,601 checkpoints are the same. The bank sizes: the
+common bank 955 bytes, bank 1 3,588, bank 2 3,318 (2,531 of them names); the resident program ends at $FD4C (180
+bytes left), the interface's bank at $3800 has 135 bytes free.
+
 ## 5. How each piece is proven
 
 The project's rule holds here: evidence or it did not happen, and tools write the verdicts.
@@ -732,7 +762,7 @@ The project's rule holds here: evidence or it did not happen, and tools write th
 | A | the baker's model of a screen equals the host port's screenshot | `tools/viewref.py` (walls: three of the walk playtest's shots the same pixel for pixel, six more differ only by the 93 to 98 pixels of the pointer) |
 | B | the baked tables draw the model, everywhere | `tools/nbake.py check` (level 1: all 4,096 views, every cell and facing, the same) |
 | C | the CoCo draws the baked screen | `scripts/n1.sh check`: booted from Disk BASIC in headless MAME; every snapshot compared with the baker's screen pixel for pixel (67 of 67 the same: a walk of 26 keys and 40 places over the level) and every move with the decomp's rule (`StepIfOpen`) |
-| D | the rules: the native rules' host build beside the decomp's port, on the playtests and goldens, state compared at checkpoints (party, maze, monsters, items) | `tools/nlevd.py all`: every call of a native rule's function in the probed port (7 goldens, 18 playtests, 8 monkey runs, level D's scenes) made again on the host build, the answer and the state after compared (N5b1: 224,735 checkpoints of `RollDice`, `MemberIs`, `HealCharacter`, `ItemClassAllowed`, `CanUseHand`, `ScanListItem`, none different); `tools/nrules.py`: the host build against the decomp's `RollDice`, the CoCo's dice and party check against the host build |
+| D | the rules: the native rules' host build beside the decomp's port, on the playtests and goldens, state compared at checkpoints (party, maze, monsters, items) | `tools/nlevd.py all`: every call of a native rule's function in the probed port (7 goldens, 18 playtests, 8 monkey runs, level D's scenes) made again on the host build, the answer and the state after compared (N5b2: 227,601 checkpoints of `RollDice`, `MemberIs`, `HealCharacter`, `ItemClassAllowed`, `CanUseHand`, `ScanListItem`, `SetMouseItem`, none different); `tools/nrules.py`: the host build against the decomp's `RollDice`, the CoCo's dice and party check against the host build |
 | E | play: the host playtests' scripts played on the CoCo build (as `ports/coco3`'s `playtl.py` does), screens against the baker's model | to build (N4 on) |
 
 ## 6. Milestones
@@ -744,7 +774,7 @@ The project's rule holds here: evidence or it did not happen, and tools write th
 | N3 | monsters in the view: pictures pre-scaled and pre-mirrored, masked blits; their records and movement | views with monsters against the host's. Done (section 4.3) but the movement, which is the rules' (N5) |
 | M2 | the memory plan's view changes (`docs/MEMORY.md`): decorations as sprites, monsters mirrored while drawn, one window | done: every level at most 34 pages, the same proofs |
 | N4 | the interface: portraits, panels, text and fonts, the pointer (save-under on two screens), the mouse and joystick, the inventory and character screens | the playtests' menus and screens on the CoCo against the host's. Done so far: N4a, the party blocks; N4b, the message window; N4c, the pointer and the mouse; N4d, the inventory; N4e, the character information; N4f, the camp menu's frames and buttons (section 4.4) |
-| N5 | the rules: characters, items, combat, spells, monsters' turns, in native C, with the host build beside the decomp's port | level D passes on the goldens and playtests. First N5.0, the compiler bake-off (section 4.5): CMOC chosen, with its GPLv3 runtime. N5a: the banks (common and switched, farcall), the game state's pages, the kernel's services from C, the page budget; the dice and the first party rules; level D's tool (`tools/nlevd.py`), every checkpoint the same. N5a is done. N5b (section 4.5's table): N5b1 done, the saved game as the state and the kernel's tables from it |
+| N5 | the rules: characters, items, combat, spells, monsters' turns, in native C, with the host build beside the decomp's port | level D passes on the goldens and playtests. First N5.0, the compiler bake-off (section 4.5): CMOC chosen, with its GPLv3 runtime. N5a: the banks (common and switched, farcall), the game state's pages, the kernel's services from C, the page budget; the dice and the first party rules; level D's tool (`tools/nlevd.py`), every checkpoint the same. N5a is done. N5b (section 4.5's table): N5b1 done, the saved game as the state and the kernel's tables from it; N5b2 done, the carried item |
 | N6 | the level scripts (Westwood's bytecode, 26 opcodes), timers, level state | the scripts' effects equal the decomp's on every level |
 | N7 | camp, rest, saves (native; a host tool imports a PC `EOBDATA.SAV`), character generation | a save from the PC loads and plays the same |
 | N8 | sound (the speaker effects on the DAC, `../coco3/docs/SOUND-STUDY.md`), the intro and the ending (cold, packed) | listened to by the host |

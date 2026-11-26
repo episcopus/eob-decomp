@@ -17,6 +17,10 @@
      U who flag answer CHAR ITEM0 ITEM1          CanUseHand (0D1C:07DB): the member's record, its hands' items'
      S head target type count answer ITEMS       ScanListItem (0BD2:0385): the list's first item (the word at the
                                                  far pointer it is given), all 500 item records
+     P item region off flags after hx hy ITEM TEXT  SetMouseItem (07A9:010C): gTextRegion (ds:811F), gMouseDisabled
+                                                 (ds:814A), gPartySpellFlags (ds:FBD2), the item's record before;
+                                                 gMouseItem after (ds:FBCE), the pointer's hot spot (ds:8158,
+                                                 ds:815A) and what DrawText printed meanwhile (hex, - none)
      N name calls kept                           at the end: the calls of each, and how many were written
    M, C, U and S keep one record a distinct call (the same arguments, answer and bytes).
    LEVD_OUT names the directory; each process writes <pid>.levd there. Without it the probe writes nothing. */
@@ -35,6 +39,8 @@ void REAL_RedrawMember(s16 who);
 s16 REAL_ItemClassAllowed(s16 who, s16 item);
 s16 REAL_CanUseHand(s16 who, s16 flag);
 s16 REAL_ScanListItem(farptr head, s16 target, s16 type, s16 count);
+void REAL_SetMouseItem(s16 item);
+void REAL_DrawText(farptr text);
 
 #define RAND_SEED 0x8784u           /* port/runtime/tcdos.c, Borland's rand state */
 #define STATE_SIZE 0x21AD
@@ -50,14 +56,14 @@ static const struct { u16 off, size; } BLOCKS[] = {
 
 static FILE *out;
 static int opened;
-#define NFN 6
+#define NFN 7
 static long calls[NFN], kept[NFN];
 static long redraws;
 
 static void at_end(void)
 {
     static const char *names[NFN] = {"RollDice", "MemberIs", "HealCharacter", "ItemClassAllowed", "CanUseHand",
-                                     "ScanListItem"};
+                                     "ScanListItem", "SetMouseItem"};
     int k;
 
     if (out == 0) {
@@ -301,4 +307,60 @@ s16 ScanListItem(farptr head, s16 target, s16 type, s16 count)
         }
     }
     return r;
+}
+
+/* DrawText's text while SetMouseItem runs */
+static int in_smi;
+static char smi_text[256];
+static unsigned smi_n;
+
+void DrawText(farptr text)
+{
+    unsigned k;
+    u8 c;
+
+    if (in_smi) {
+        for (k = 0; (c = peek(tc_fp_add(text, (u16)k))) != 0 && smi_n < sizeof smi_text - 1; k++) {
+            smi_text[smi_n++] = (char)c;
+        }
+    }
+    REAL_DrawText(text);
+}
+
+static s16 peek16(u16 off)
+{
+    return (s16)(peek(TC_MKFP(tc_ds, off)) | peek(TC_MKFP(tc_ds, (u16)(off + 1u))) << 8);
+}
+
+void SetMouseItem(s16 item)
+{
+    FILE *f = file();
+    s16 region = peek16(0x811F), off = peek16(0x814A);
+    u8 flags = peek(TC_MKFP(tc_ds, 0xFBD2));
+    static u8 rec[14];
+    unsigned k;
+
+    for (k = 0; k < 14; k++) {
+        rec[k] = peek(tc_fp_add(ITEMP(item), (u16)k));
+    }
+    in_smi = 1;
+    smi_n = 0;
+    REAL_SetMouseItem(item);
+    in_smi = 0;
+    calls[6]++;
+    if (f != 0 && kept[6] < CAP_X) {
+        kept[6]++;
+        fprintf(f, "P %d %d %d %d %d %d %d ", item, region, off, flags, peek16(0xFBCE), peek16(0x8158), peek16(0x815A));
+        for (k = 0; k < 14; k++) {
+            fprintf(f, "%02x", rec[k]);
+        }
+        fputc(' ', f);
+        if (smi_n == 0) {
+            fputc('-', f);
+        }
+        for (k = 0; k < smi_n; k++) {
+            fprintf(f, "%02x", (u8)smi_text[k]);
+        }
+        fputc('\n', f);
+    }
 }

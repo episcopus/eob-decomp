@@ -489,3 +489,17 @@ save and on four edited ones, and every screen of the MAME check is unchanged.
 The compiler had one more surprise: its optimiser calls a multiply helper that its runtime for our target does not
 contain. We wrote our own, a dozen instructions. Level D now watches six functions, and all 224,735 checkpoints
 match the decomp's port.
+
+## N5b2: the carried item (2026-11-26)
+
+Taking an item now puts it on the pointer. The rules in C set the carried item, print its name with " taken." in
+the message window, and tell the kernel to draw the item's icon as the pointer. The names come from the game's
+files through a second bank of rules code, the first time one bank calls into another for real. The icon is
+dithered pixel by pixel through the colours of the line it is on, like every other picture on screen.
+
+The PC draws that icon with a small quirk of its own: near the left edge, at odd positions, the icon's last two
+columns are not drawn. The model and the CoCo keep it, so the screens match the PC's to the pixel. Level D found
+something more interesting: the decomp's portable build prints "taken." with no name at all. The original game
+relocates the address of the names table when it loads, and the decomp's C source has that address as a plain
+number, so the portable build looks in the wrong place. Level D's copy of the port corrects it, and the decomp
+itself can be fixed apart.

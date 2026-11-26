@@ -44,6 +44,17 @@ PROBES = (
     ("ItemClassAllowed", "E0BD2", "s16 ItemClassAllowed(s16 who, s16 item)"),
     ("CanUseHand", "E0D1C", "s16 CanUseHand(s16 who, s16 flag)"),
     ("ScanListItem", "E0BD2", "s16 ScanListItem(farptr head, s16 target, s16 type, s16 count)"),
+    ("SetMouseItem", "E07A9", "void SetMouseItem(s16 item)"),
+    ("DrawText", "E1DE7", "void DrawText(farptr text)"),
+)
+# faults of the decomp's port that level D's copy corrects, until the decomp's own fix: (unit, the generated text,
+# what replaces it, why). DrawItemName (0BD2:05B5, src/E0BD2.C:436-437) names its table by the literal far pointer
+# 1F28:0000, which tc2c keeps as it is; in EOB.EXE both segment words (0BD2:05E1 and 05F6) are in the relocation
+# table, so the original reads the names at the load segment + 1F28h (gItemNames, src/EOV2.C), where the port's
+# image has them. The port as built reads 1F28:0000 unrelocated and prints "taken." with no name
+PATCHES = (
+    ("E0BD2", "((farptr)((s32)522715136))", "TC_MKFP(tc_load_seg + 0x1F28u, 0)",
+     "DrawItemName's 1F28:0000, relocated as EOB.EXE relocates it"),
 )
 # level D's own scenes (scenes()): an edited copy of the fixture save (as tools/hostshots.py makes them) and the
 # clicks on it. "heal": members 0 to 3 at 10 of 24, 27 of 28, 5 of 17 and 18 of 18 hit points, a potion in each hand (the
@@ -90,6 +101,15 @@ def cmd_build() -> int:
         texts[unit] = re.sub(r"^%s$" % re.escape(line), line.replace(name + "(", "REAL_" + name + "(", 1), text,
                              flags=re.M)
         replaced.append(unit)
+    for unit, old, fixed, why in PATCHES:
+        text = texts.get(unit) or (REPO / "build" / "port" / "gen" / (unit + ".c")).read_text()
+        n = text.count(old)
+        if n == 0:
+            print("nlevd: %s: the patch \"%s\" finds nothing (fixed in the decomp? then drop it)" % (unit, why))
+            return 1
+        texts[unit] = text.replace(old, fixed)
+        replaced.append(unit)
+        print("nlevd: %s patched %d times: %s" % (unit, n, why))
     for unit, text in texts.items():
         dst = gen / (unit + ".c")
         if not dst.exists() or dst.read_text() != text:
@@ -136,19 +156,45 @@ def heal_save(base: bytes) -> bytes:
     return bytes(s)
 
 
+def identified_save(base: bytes) -> bytes:
+    """every item identified (flags bit 6) and given a value, as tools/nrules.py names tests the names: -3 to 9 for
+    weapons and armour (cursed, plain, "+n"), 0 to 12 for the rest"""
+    sys.path.insert(0, str(ROOT / "tools"))
+    import nbake as nb
+    import nui
+
+    g = nui.Game(nb.Level(1), base)
+    s = bytearray(base)
+    for i in range(500):
+        o = ITEMS + ITEM * i
+        s[o + 2] |= 0x40
+        cls = g.types[base[o + 4]][14] & 0x7F if base[o + 4] < len(g.types) else 0
+        s[o + 13] = (((i % 13) - 3) if cls < 4 else i % 13) & 0xFF
+    return bytes(s)
+
+
 def scenes(replay) -> tuple[list, dict]:
-    """level D's scenes as playtest jobs, and their game directories"""
+    """level D's scenes as playtest jobs, and their game directories: "heal" (heal_save's potions drunk); "take" and
+    "take-ided" (each hand of the fixture's party left-clicked twice: its item taken onto the pointer, SetMouseItem
+    with its name and " taken.", and put back; on the fixture save, and with identified_save's names)"""
     from port import playtest
 
     saves = OUT / "saves"
     saves.mkdir(parents=True, exist_ok=True)
-    sp = saves / "heal.SAV"
-    sp.write_bytes(heal_save((REPO / "eob" / "EOBDATA.SAV").read_bytes()))
-    gd = replay.game_dir(OUT / "scene-heal-game", sp)
-    script = "save heal\nwait 40000\nkey ENTER\nwait 6000\nshot start\n" + "".join(
-        "rclick %d %d\nwait 1500\nshot m%dh%d changed\n" % (x, y, who, hand)
-        for who in sorted(HANDS) for hand, (x, y) in enumerate(HANDS[who]))
-    return [("heal", playtest.parse(script))], {"heal": gd}
+    base = (REPO / "eob" / "EOBDATA.SAV").read_bytes()
+    start = "wait 40000\nkey ENTER\nwait 6000\nshot start\n"
+    heal = "".join("rclick %d %d\nwait 1500\nshot m%dh%d changed\n" % (x, y, who, hand)
+                   for who in sorted(HANDS) for hand, (x, y) in enumerate(HANDS[who]))
+    take = "".join("click %d %d\nwait 1000\nshot m%dh%dt changed\nclick %d %d\nwait 1000\n" % (x, y, who, hand, x, y)
+                   for who in sorted(HANDS) for hand, (x, y) in enumerate(HANDS[who]))
+    jobs, dirs = [], {}
+    for name, save, clicks in (("heal", heal_save(base), heal), ("take", base, take),
+                               ("take-ided", identified_save(base), take)):
+        sp = saves / (name + ".SAV")
+        sp.write_bytes(save)
+        dirs[name] = replay.game_dir(OUT / ("scene-%s-game" % name), sp)
+        jobs.append((name, playtest.parse("save %s\n" % name + start + clicks)))
+    return jobs, dirs
 
 
 def quiet(fn, *args):
@@ -224,7 +270,7 @@ def cmd_run() -> int:
 
 # the record kinds (src/rules/host/main.c levd) and the functions they are
 KINDS = (("D", "RollDice"), ("M", "MemberIs"), ("H", "HealCharacter"), ("C", "ItemClassAllowed"),
-         ("U", "CanUseHand"), ("S", "ScanListItem"))
+         ("U", "CanUseHand"), ("S", "ScanListItem"), ("P", "SetMouseItem"))
 
 
 def cmd_check() -> int:
@@ -233,7 +279,7 @@ def cmd_check() -> int:
     nrules.cmd_host()
     rows, total, bad = [], {k: [0, 0] for k, _ in KINDS}, []
     calls = {n: 0 for _, n in KINDS}
-    strays = 0
+    strays = skipped = 0
     for d in sorted(RUNS.iterdir()):
         files = sorted(str(f) for f in d.glob("*.levd"))
         if not files:
@@ -250,6 +296,8 @@ def cmd_check() -> int:
             p = ln.split()
             if p[:2] == ["levd", "strays"]:
                 strays += int(p[2])
+            elif p[:2] == ["levd", "skipped"]:
+                skipped += int(p[2])
             elif p[0] == "levd":
                 got[p[1]] = (int(p[2]), int(p[3]))
                 total[p[1]][0] += int(p[2])
@@ -266,8 +314,9 @@ def cmd_check() -> int:
         print("%-24s" % name + "".join("%*s" % (w, "%d/%d" % got.get(k, (0, 0))) for k, _ in KINDS))
     print("%-24s" % "all" + "".join("%*s" % (w, "%d/%d" % tuple(total[k])) for k, _ in KINDS))
     print("(same/differ; the calls made: %s; MemberIs, ItemClassAllowed, CanUseHand and ScanListItem one record a "
-          "distinct call, %d of MemberIs's of members -1 or 6, outside the party)"
-          % (", ".join("%s %d" % (n, calls[n]) for _, n in KINDS), strays))
+          "distinct call, %d of MemberIs's of members -1 or 6, outside the party; %d of SetMouseItem's not compared: the "
+          "mouse off, N5b7, or a remapped icon, N5f)" % (", ".join("%s %d" % (n, calls[n]) for _, n in KINDS), strays,
+                                                          skipped))
     for b in bad[:20]:
         print("nlevd: " + b.replace(str(RUNS) + "/", ""))
     nbad = sum(v[1] for v in total.values())

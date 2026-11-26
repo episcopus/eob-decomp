@@ -257,6 +257,21 @@ def shape(pg: Page, sh, x, y):
                 pg.put(x + c, y + r, v, KIND_SHAPE)
 
 
+def shape4(pg: Page, sh, x, y):
+    """DrawShape (MCGA.OVL 1CAB) of a 4-bit cell (format 4: GetSpriteCell's, the item icons) at (x, y) on the
+    whole screen. QUIRK, its left clip (port/drivers/mcga_shape.c, L_1F23): at an odd x below 0 a row starts with
+    the low nibble of the byte holding the first pixel shown and reads one byte fewer than the pixels left, so the
+    row's last two pixels are not drawn; at an even x below 0, or 0 and above, the clip is the screen's"""
+    last = sh.w
+    if x < 0 and x & 1:
+        last = -x + 1 + 2 * (((sh.w + x) >> 1) - 1)
+    for r in range(sh.h):
+        for c in range(min(sh.w, last)):
+            v = sh.px[r * sh.w + c]
+            if v is not None:
+                pg.put(x + c, y + r, v, KIND_SHAPE)
+
+
 def copy_region(src: Page, scol, sy, dst: Page, dcol, dy, cols, rows):
     """CopyRegion (19F3:000E): columns of 8 pixels, lines (the front end's clips are not needed here)"""
     for r in range(rows):
@@ -399,6 +414,58 @@ def can_use_hand(g: Game, who: int, flag: int) -> int:
     if 0 < (t1[14] & 0x7F) < 4:
         return result1 if s8(t1[6]) == 0 else 0
     return result1
+
+
+_NAMES = None
+
+
+def item_names():
+    """the names DrawItemName reads: ITEM.DAT's (gItemNames, 1F28:0000, 35 bytes each), the mage and cleric spells'
+    (gMageSpellNames ds:1278 and gClericSpellNames ds:12E0, far pointers into DGROUP) and the bytes from ds:37B4,
+    the ring, potion and wand names SkipStrings walks (and what follows them)"""
+    global _NAMES
+    if _NAMES is None:
+        class L1:
+            n = 1
+        it = nslots.find("ITEM.DAT", L1)
+        n = struct.unpack_from("<H", it, 0)[0]
+        o = 2 + 14 * n
+        m = struct.unpack_from("<H", it, o)[0]
+        names = [it[o + 2 + 35 * k:o + 2 + 35 * (k + 1)].split(b"\0")[0] for k in range(m)]
+        dg = nslots.dg()
+        ptrs = struct.unpack_from("<102H", dg, 0x1278)
+        spells = [dg[off:dg.index(b"\0", off)] for off in ptrs[0::2]]
+        _NAMES = (names, spells, dg)
+    return _NAMES
+
+
+def item_name(g: Game, item: int) -> bytes:
+    """DrawItemName (0BD2:05B5): the name of an item, as src/E0BD2.C writes it"""
+    names, spells, dg = item_names()
+    rec = g.items[item]
+    first, second = names[s8(rec[0])], names[s8(rec[1])]
+    cls = g.types[rec[4]][14] & 0x7F
+    m0b = s8(rec[13])
+
+    def skip(off, count):
+        for _ in range(count):
+            off = dg.index(b"\0", off) + 1
+        return dg[off:dg.index(b"\0", off)]
+
+    if rec[2] & 0x40 and not second:
+        if cls < 4:
+            if m0b:
+                return (b"Cursed %s %d" % (first, m0b)) if m0b < 0 else (b"%s +%d" % (first, m0b))
+            return first
+        kind = {9: (b"Mage Scroll", lambda: spells[m0b]), 10: (b"Cleric Scroll", lambda: spells[26 + m0b]),
+                16: (b"Ring", lambda: skip(0x37B4, m0b)), 14: (b"Potion", lambda: skip(0x37E1, m0b)),
+                18: (b"Wand", lambda: skip(0x3837, m0b))}.get(cls)
+        if kind:
+            return b"%s of %s" % (kind[0], kind[1]())
+        return first
+    if rec[2] & 0x40:
+        return second
+    return first
 
 
 def member_is(g: Game, who: int, mask: int) -> int:
@@ -1381,10 +1448,14 @@ def camp_step(g: Game, action: str, x: int, y: int, button: int = 1):
     return calls
 
 
-def draw_pointer(pg: Page, pics, x: int, y: int):
-    """ShowPointer (1BBE:00ED): the pointer's shape (gItemIcons[0] with no item on the pointer, hot spot
-    (0, 0), SetMouseItem) at the mouse position, over everything; clipped by the screen"""
-    shape(pg, pics.pointer, x, y)
+def draw_pointer(pg: Page, pics, x: int, y: int, icon: int = 0):
+    """ShowPointer (1BBE:00ED): the pointer's shape at the mouse position, over everything; clipped by the screen.
+    SetMouseItem (07A9:010C) chooses it: with nothing carried gItemIcons[0], hot spot (0, 0); with an item, its
+    icon gItemIcons[icon], hot spot (8, 8) (an icon of 0 or below keeps (0, 0))"""
+    if icon > 0:
+        shape4(pg, pics.items[icon], x - 8, y - 8)
+    else:
+        shape(pg, pics.pointer, x, y)
 
 
 def node_table(nodes) -> bytes:
@@ -1906,6 +1977,40 @@ def cmd_pointer(a) -> int:
     return 1 if bad else 0
 
 
+def cmd_carry(a) -> int:
+    """the model's pointer carrying an item (draw_pointer with its icon, over the fixture's play screen) against
+    the host's shots of tools/hostshots.py carry: every pixel outside the 3D view, and the icon's own inside it"""
+    import json
+    from PIL import Image
+    sys.path.insert(0, str(HERE))
+    import hostshots
+    lv = nb.Level(1)
+    d = Path(a.dir)
+    meta = json.loads((d / "carry.json").read_text())
+    bad = n = 0
+    base = (REPO / "eob" / "EOBDATA.SAV").read_bytes()
+    for icon in meta["icons"]:
+        save = hostshots.carry_save(base, icon)
+        g = Game(lv, save)
+        pics = Pictures(lv, g)
+        page, _ = party_page(lv, save)
+        sh = pics.items[icon]
+        for i, (x, y) in enumerate(meta["points"], 1):
+            pg = Page(page, KIND_PICTURE)
+            draw_pointer(pg, pics, x, y, icon)
+            mine = {j for j in range(W * H) if pg.kind[j] == KIND_SHAPE}
+            im = Image.open(d / ("carry-%02x-%02d.png" % (icon, i))).convert("RGB").load()
+            in_view = lambda j: VIEW[0] <= j % W <= VIEW[2] and VIEW[1] <= j // W <= VIEW[3]   # noqa: E731
+            diff = sum(1 for j in range(W * H)
+                       if (j in mine or not in_view(j)) and im[j % W, j // W] != lv.cols[pg.pix[j]])
+            bad += diff != 0
+            n += 1
+            print("nui carry: icon %02x at (%3d, %3d): %3d of its pixels on screen; %s" % (
+                icon, x, y, len(mine), "the same" if not diff else "%d pixels differ" % diff))
+    print("nui carry: %d shots, %d differ" % (n, bad))
+    return 1 if bad else 0
+
+
 def cmd_inventory(a) -> int:
     """the model's inventory against the host's shots (tools/hostshots.py inventory): for each run, each click
     through dispatch_click on the screen's list, then the play screen (party_page: the blocks, or the
@@ -2006,6 +2111,8 @@ def main(argv) -> int:
     c.add_argument("dir", nargs="?", default=str(HERE.parent / "build" / "hostshots"))
     c = sub.add_parser("pointer")
     c.add_argument("dir", nargs="?", default=str(HERE.parent / "build" / "hostshots"))
+    c = sub.add_parser("carry")
+    c.add_argument("dir", nargs="?", default=str(HERE.parent / "build" / "hostshots"))
     for name, prefix in (("inventory", "inv"), ("info", "info")):
         c = sub.add_parser(name)
         c.add_argument("dir", nargs="?", default=str(HERE.parent / "build" / "hostshots"))
@@ -2015,7 +2122,7 @@ def main(argv) -> int:
     c.add_argument("dir", nargs="?", default=str(HERE.parent / "build" / "hostshots"))
     c.add_argument("--out")
     a = p.parse_args(argv[1:])
-    return {"walk": cmd_walk, "camp": cmd_camp, "pointer": cmd_pointer, "inventory": cmd_inventory, "info": cmd_inventory}.get(a.cmd, cmd_check)(a)
+    return {"walk": cmd_walk, "camp": cmd_camp, "pointer": cmd_pointer, "carry": cmd_carry, "inventory": cmd_inventory, "info": cmd_inventory}.get(a.cmd, cmd_check)(a)
 
 
 if __name__ == "__main__":

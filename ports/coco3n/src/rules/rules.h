@@ -47,6 +47,26 @@ extern const u8 g_item_types[][16];
 extern const u8 g_ntypes;
 extern const s8 g_class_bits[15];
 
+/* names.c (bank 2), and the names it reads (gnames.c, written by tools/nrules.py gdata): the item names, the mage
+   and cleric spells' (26 and 25 in one list), the bytes of the ring, potion and wand names (ds:37B4 to ds:3875) */
+void r_item_name(s16 item, u8 cls, char *buf);
+#define G_NSPELLS 51
+#define G_NSKIP 193
+extern const u8 g_names[];
+extern const u16 g_names_at[];
+extern const u8 g_nnames;
+extern const u8 g_spells[];
+extern const u16 g_spells_at[G_NSPELLS];
+extern const u8 g_skip[G_NSKIP];
+
+/* party.c (bank 1): the carried item. r_textwin is the text window DrawText writes in (SetTextWindow: 7 the message
+   window, from the map screen's entry) */
+extern u8 r_textwin;
+s16 r_get_item(void);
+void r_set_item(s16 n);
+void r_set_mouse_item(s16 item);
+void r_enter(void);
+
 /* sync.c (bank 1): the kernel's tables from the state. k_member fills a member's record of the party table and has
    the blocks drawn again; k_inv its inventory, k_info its character information; r_sync all of them */
 void k_member(u8 who);
@@ -55,8 +75,10 @@ void k_info(u8 who);
 void r_sync(void);
 
 /* kern.c and rcom.asm (the common bank): the kernel's services. k_msg prints a message (0-ended, at most 63
-   bytes) in the message window on both screens (src/kern/ui.asm umsg, through src/kern/n1.asm kserv) */
+   bytes) in the message window on both screens (src/kern/ui.asm umsg, through src/kern/n1.asm kserv); k_pointer makes
+   the pointer an item's icon (gItemIcons[icon], hot spot (8, 8)), or the arrow for 0 (src/kern/n1.asm kptr) */
 void k_msg(const char *s);
+void k_pointer(u8 icon);
 u8 k_num(char *d, s16 v);
 
 /* the kernel's tables: the party (src/kern/ui.asm PARTY), 32 bytes a member and the party's flags at 192; the
