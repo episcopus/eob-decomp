@@ -72,12 +72,30 @@ end)
 local ptt, pts = nil, {}
 -- the screen's right part drawn again (src/kern/n1.asm panel, step N4d): $10F9 is 1 while it is drawn
 local pnl, pnlt = {}, nil
+-- N1_CAMPT: the camp's drawing timed ($10FA from 1 to 0, src/kern/menu.asm; step N4f), only when asked
+local cmp, cmpt, tap10 = {}, nil, nil
+if os.getenv("N1_CAMPT") then
+  tap10 = sp:install_write_tap(0x10FA, 0x10FA, "n1cmp", function(o, d, mk)
+    if d ~= 0 then cmpt = cmpt or m.time:as_double() elseif cmpt then cmp[#cmp + 1] = m.time:as_double() - cmpt; cmpt = nil end
+  end)
+end
 local tap9 = sp:install_write_tap(0x10F9, 0x10F9, "n1pnl", function(o, d, mk)
   if d ~= 0 then pnlt = m.time:as_double() elseif pnlt then pnl[#pnl + 1] = m.time:as_double() - pnlt; pnlt = nil end
 end)
 local function panelwait()
   local w0 = m.time:as_double()
   while (sp:read_u8(0x19D1) ~= 0 or sp:read_u8(0x10F9) ~= 0) and m.time:as_double() - w0 < 5 do emu.wait(0.01) end
+end
+-- the camp menu (src/kern/menu.asm, step N4f): asked for ($1FA0) or up ($1FA1), until it is neither asked for nor
+-- drawing ($10FA) for a tenth of a second. (A wait made every click, camp or not, crashed this MAME in the inventory's
+-- clicks: it waits only while the camp is concerned)
+local function campwait()
+  if sp:read_u8(0x1FA0) == 0 and sp:read_u8(0x1FA1) == 0 then return end
+  local w0 = m.time:as_double()
+  repeat
+    while (sp:read_u8(0x1FA0) ~= 0 or sp:read_u8(0x10FA) ~= 0) and m.time:as_double() - w0 < 5 do emu.wait(0.01) end
+    emu.wait(0.1)
+  until (sp:read_u8(0x1FA0) == 0 and sp:read_u8(0x10FA) == 0) or m.time:as_double() - w0 >= 5
 end
 local tap7 = sp:install_write_tap(0x10F7, 0x10F7, "n1ptr", function(o, d, mk)
   if d ~= 0 then ptt = m.time:as_double() elseif ptt then pts[#pts + 1] = m.time:as_double() - ptt; ptt = nil end
@@ -244,8 +262,9 @@ for hx in string.gmatch(os.getenv("N1_TEXT") or "", "(%x+)") do
   logw(string.format("%s %d %d %d T=%s\n", name, c, d, lv, hx))
 end
 -- N1_CLICKS "jx,jy,b ...": the stick to (jx, jy), then button b (1 the left, 2 the right) pressed: the program
--- offers it to the screen's nodes (src/kern/ptr.asm pdisp). NN-CLICK.png, logged with J=jx,jy and
--- C=b:member:nodes:mode (gInventoryMember after it, the nodes it called, gPanelMode after it)
+-- offers it to the screen's nodes (src/kern/ptr.asm pdisp); b 0 only moves the pointer. NN-CLICK.png, logged with
+-- J=jx,jy, C=b:member:nodes:mode (gInventoryMember after it, the nodes it called, gPanelMode after it) and
+-- K=on:menu:lit (the camp menu's loop up, its menu and its button lit, src/kern/menu.inc; step N4f)
 for jx, jy, b in string.gmatch(os.getenv("N1_CLICKS") or "", "(%d+),(%d+),(%d)") do
   jx, jy, b = tonumber(jx), tonumber(jy), tonumber(b)
   stick(jx, jy)
@@ -253,13 +272,16 @@ for jx, jy, b in string.gmatch(os.getenv("N1_CLICKS") or "", "(%d+),(%d+),(%d)")
   while not (sp:read_u8(0x1B06) == jx and sp:read_u8(0x1B07) == jy) and m.time:as_double() - w0 < 2 do emu.wait(0.02) end
   emu.wait(0.1)
   local clk, drawn = sp:read_u8(0x1B09), sp:read_u8(0xF1)
-  local f = m.ioport.ports[":joystick_buttons"].fields["Right Button " .. b]
-  f:set_value(1)
-  emu.wait(0.05)
-  f:clear_value()
-  w0 = m.time:as_double()
-  while sp:read_u8(0x1B09) == clk and m.time:as_double() - w0 < 2 do emu.wait(0.01) end
+  if b > 0 then
+    local f = m.ioport.ports[":joystick_buttons"].fields["Right Button " .. b]
+    f:set_value(1)
+    emu.wait(0.05)
+    f:clear_value()
+    w0 = m.time:as_double()
+    while sp:read_u8(0x1B09) == clk and m.time:as_double() - w0 < 2 do emu.wait(0.01) end
+  end
   panelwait()                           -- the inventory opened, stepped or closed (step N4d)
+  campwait()                            -- the camp menu opened, drawn, done (step N4f)
   repeat
     drawn = sp:read_u8(0xF1)
     emu.wait(0.2)
@@ -267,11 +289,20 @@ for jx, jy, b in string.gmatch(os.getenv("N1_CLICKS") or "", "(%d+),(%d+),(%d)")
   n = n + 1
   c, d, lv = state()
   local calls = {}
-  for i = 0, math.min(sp:read_u8(0x1B0A), 8) - 1 do calls[#calls + 1] = tostring(sp:read_u8(0x1B0B + i)) end
+  if os.getenv("N1_DEBUG") then
+    local cpu = m.devices[":maincpu"]
+    local pcs = {}
+    for i = 1, 8 do pcs[#pcs + 1] = string.format("%04X", cpu.state["PC"].value); emu.wait(0.013) end
+    print(string.format("click %d,%d,%d: pc %s, $FFA1 %02X $FFA2 %02X", jx, jy, b, table.concat(pcs, " "),
+      sp:read_u8(0xFFA1), sp:read_u8(0xFFA2)))
+  end
+  if b > 0 then
+    for i = 0, math.min(sp:read_u8(0x1B0A), 8) - 1 do calls[#calls + 1] = tostring(sp:read_u8(0x1B0B + i)) end
+  end
   local name = string.format("%02d-CLICK.png", n)
   m.screens[":screen"]:snapshot(out .. "/" .. name)
-  logw(string.format("%s %d %d %d J=%d,%d C=%d:%d:%s:%d\n", name, c, d, lv, jx, jy, b, sp:read_u8(0x1B08),
-    table.concat(calls, "."), sp:read_u8(0x19D0)))
+  logw(string.format("%s %d %d %d J=%d,%d C=%d:%d:%s:%d K=%d:%d:%d\n", name, c, d, lv, jx, jy, b, sp:read_u8(0x1B08),
+    table.concat(calls, "."), sp:read_u8(0x19D0), sp:read_u8(0x1FA1), sp:read_u8(0x1FA3), sp:read_u8(0x1FA5)))
 end
 -- N1_PARTY "hex ...": on the level the party is on, the harness writes the program's party table (196
 -- bytes at $1700, src/kern/ui.asm), asks for the blocks to be drawn again ($10F0 = 2, as a level change does)
@@ -347,6 +378,11 @@ if #msgs > 0 then
     for _, t in ipairs(msgs) do l[#l + 1] = string.format("%.0f", 1000 * t) end
     print("n1: each message (ms): " .. table.concat(l, " "))
   end
+end
+if #cmp > 0 then
+  local l = {}
+  for _, t in ipairs(cmp) do l[#l + 1] = string.format("%.0f", 1000 * t) end
+  print("n1: the camp's drawing, ms: " .. table.concat(l, " "))
 end
 if #pnl > 0 then
   local l = {}

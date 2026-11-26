@@ -19,6 +19,7 @@
         SECTION code
         EXPORT  uion,uioff,uilevel,uiinit,uparty,ucopyp,umsg,utext,fillr
         EXPORT  ushp,upanel,uhptx,itoa,div,vline
+        EXPORT  uband,solid
         IMPORT  tinit,tdraw,pshoff,pshon
 
 R_DTOP          EQU     $1200           the level's dither table (4 by 256)

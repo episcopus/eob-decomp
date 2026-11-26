@@ -381,3 +381,28 @@ colour takes the next nearest shared colour, here lilac on the grey panel. It to
 page and nothing else; the model and MAME agree on all 306 screens and 128 clicks again.
 
 ![Before (left) and after (right): the charisma value's last rows, now lilac](docs/img/n4e-guard.png)
+
+## N4f: the camp menu (2026-11-25)
+
+The CAMP button now opens the camp menu. On the PC it is a window over the 3D view with a header and a column of
+bevelled buttons: Camp, then Game Options and Preferences, each with an Exit. This step draws the menus and their
+buttons and makes them behave as on the PC; what most buttons open (resting, spells, scrolls, loading and saving)
+comes with the rules, in N7.
+
+The PC's menu loop runs all the time, so the button under the pointer lights up as the pointer moves over it, and
+a button the pointer has left is redrawn plainly, losing the shadow under its text but keeping the old one under
+the frame. Clicking a button flashes it, then it acts. The Preferences toggles work: tunes, sounds, and the bar
+graphs, which redraw the party's hit points as bars at once. The model matched all 19 shots of a tour through the
+menus on the PC the first time.
+
+The CoCo runs the menu from a page of its own, the eighth of the interface, freed from the levels' window, which
+never needed more than five. It builds each menu off screen and copies it in, as the PC does. In MAME all 334
+screens match the model, among them 28 clicks in the camp, including the buttons that do nothing yet. Building a
+menu takes about a second, lighting a button about 60 ms.
+
+Two bugs along the way. The camp's flags sat in memory nothing cleared at start, so the camp could open on its own
+at boot. And a wait the test harness made after every click crashed MAME itself, always at the same click of the
+inventory tour; it now waits only when the camp is involved.
+
+![Preferences on the PC (left) and on the CoCo (right), the bar graphs just turned on](docs/img/n4f-camp.png)
+

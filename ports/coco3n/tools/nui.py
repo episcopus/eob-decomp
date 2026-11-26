@@ -186,6 +186,17 @@ def font6() -> Font:
     return _FONT6
 
 
+_FONT8 = None
+
+
+def font8() -> Font:
+    """gFont8x8, the camp menu's (RunCampMenu's SetFont)"""
+    global _FONT8
+    if _FONT8 is None:
+        _FONT8 = Font((REPO / "eob" / "FONT8.FNT").read_bytes())
+    return _FONT8
+
+
 def glyph(pg: Page, f: Font, ch, x, y, c, back):
     """DrawGlyph (MCGA.OVL 241E): not drawn past the screen; set bits in c, clear bits in back, each
     unless 0"""
@@ -311,6 +322,7 @@ class Game:
         self.mouse_disabled = 0            # gMouseDisabled: the host shots are taken with a mouse
         self.inventory_member, self.cursor_slot = 0, 0   # EnterMapScreen sets gInventoryMember 0
         self.panel_mode = 0
+        self.camp = None                   # the camp menu while it is up (step N4f): a Camp
         self.tails = []                    # the members whose frame's sides RestorePortraitPanel left 2 lines longer
         # when the state comes from the program's party table (from_table): each hand's icon and CanUseHand,
         # each member's portrait slot, as the table holds them
@@ -333,6 +345,7 @@ class Game:
             m.m_df, m.m_e0 = r[24], r[25]
             self.port.append(r[26])
         self.spell_flags, self.bar_graphs_on, self.moving_member = t[192], t[193], s8(t[194])
+        self.tunes_on, self.sound_on = t[195] & 1, t[195] >> 1 & 1     # the Preferences' (step N4f)
         return self
 
     def inv_from_table(self, t: bytes):
@@ -639,10 +652,10 @@ STATUS_DEAD, STATUS_UNCONSCIOUS, STATUS_SLOW, STATUS_POISONED, STATUS_PARALYZED 
     ("DEAD", 0xF7), ("UNCONSCIOUS", 0xE2), ("POISON (SLOW)", 0xDC), ("POISONED", 0xEB), ("PARALYZED", 0xE8))
 
 
-def draw_shadow_text(pg: Page, s, x, y, colour, colour2):
+def draw_shadow_text(pg: Page, s, x, y, colour, colour2, f: Font | None = None):
     """DrawShadowText (082C:0898): the shadow in 0Ch at (x - 1, y) on colour2, (x, y + 1) and (x - 1, y + 1),
-    then the text in colour"""
-    f = font6()
+    then the text in colour, in the font set (the 6 by 6 one unless `f`)"""
+    f = f or font6()
     text(pg, f, s, x - 1, y, 0xC, colour2)
     text(pg, f, s, x, y + 1, 0xC, 0)
     text(pg, f, s, x - 1, y + 1, 0xC, 0)
@@ -875,6 +888,12 @@ def party_page(lv, save_bytes: bytes, facing: int | None = None, game: Game | No
     if mode in (1, 2):
         redraw_inventory(screen, Page(picture("INVENT", lv), KIND_PANEL), g, pics)
     draw_compass(screen, pics, g.facing if facing is None else facing)
+    if g.camp is not None:                  # the camp menu over the view and the option field (step N4f)
+        x, y, w, h = CAMP_WINDOW
+        for yy in range(y, y + h):
+            a = yy * W + x
+            screen.pix[a:a + w] = g.camp.page.pix[a:a + w]
+            screen.kind[a:a + w] = g.camp.page.kind[a:a + w]
     return bytes(screen.pix), screen.kind
 
 
@@ -1153,6 +1172,9 @@ def dispatch_click(nodes, g: Game, x: int, y: int, button: int, handler: int = 0
             r = n.key                       # RestorePortraitPanel (0ACD:01E3)
             g.panel_mode, g.cursor_slot = 0, 0
             g.tails = tailed(g)
+        elif cb == "camp":
+            r = 1                           # RunCampMenu (ovl1:1ACD), a callback30: 1, the walk stops
+            camp_open(g)
         else:
             r = n.key
             if cb in MOVE_BITS:
@@ -1160,6 +1182,203 @@ def dispatch_click(nodes, g: Game, x: int, y: int, button: int, handler: int = 0
         if r:
             break
     return calls, move
+
+
+# ---- the camp menu (step N4f): RunCampMenu (ovl1:1ACD) and the button lists it builds, src/EOV1.C
+
+MENU_CAMP, MENU_OPTIONS, MENU_PREFS = 0, 1, 2
+CAMP_HEADERS = {MENU_CAMP: 0x38, MENU_OPTIONS: 0x0D, MENU_PREFS: 0x39}   # MSG_CAMP, MSG_GAME_OPTIONS, MSG_PREFERENCES
+CAMP_WINDOW = (0, 0, 176, 144)     # gRegions[10] (whitepaper 5.10.5): the view and the option field under it
+BUTTON_COLOUR, BUTTON_LIT = 0xF, 6  # DrawListNode: 0Fh (VGA), 6 the highlight
+CAMP_EXITS = {6: MENU_CAMP, 11: MENU_OPTIONS, 16: MENU_PREFS}    # BTN_EXIT, BTN_OPTIONS_EXIT, BTN_PREFERENCES_EXIT
+_CAMP = None
+
+
+class ButtonDef:
+    """a 9-byte button definition (struct ButtonDef, 208E:0000): the label, the box (x and width in 8-pixel
+    columns), the key word, the flags (bit 0 a frame, bit 1 selectable, bit 2 the label centred)"""
+
+    def __init__(self, r: bytes):
+        self.message, x, self.y, w, self.h, self.key, self.flags = struct.unpack("<b4BHH", r)
+        self.x, self.w = x << 3, w << 3
+
+    def hit(self, x, y) -> bool:
+        """DispatchNodeEvent's box test, as for every node"""
+        return self.x <= x < self.x + self.w and self.y <= y < self.y + self.h
+
+    def over(self, x, y) -> bool:
+        """RunCampMenu's hover test, IsPointInRect (14EF:00E1) on x .. x + width: both edges in"""
+        return self.x <= x <= self.x + self.w and self.y <= y <= self.y + self.h
+
+
+def camp_tables():
+    """gMenus (ds:628C, 7 records of 5 bytes: message, window, first, count, colour), gButtonDefs (208E:0000)
+    and gCampStrings (2003:0000, NUL-ended messages, SkipStrings' index), from EOB.EXE's load image"""
+    global _CAMP
+    if _CAMP is None:
+        exe = (REPO / "eob" / "EOB.EXE").read_bytes()
+        base = struct.unpack_from("<H", exe, 8)[0] * 16
+        dg = nslots.dg()
+        menus = [struct.unpack_from("<5b", dg, 0x628C + 5 * i) for i in range(7)]
+        n = max(m[2] + m[3] for m in menus)
+        defs = [ButtonDef(exe[base + 0x208E0 + 9 * i:base + 0x208E0 + 9 * (i + 1)]) for i in range(n)]
+        strings = exe[base + 0x20030:base + 0x20030 + 4096].split(b"\0")
+        _CAMP = menus, defs, strings
+    return _CAMP
+
+
+def bool_string(on) -> bytes:
+    """BoolString (ovl1:10DE): message 15h "ON" or 16h "OFF" """
+    return camp_tables()[2][0x15 if on else 0x16]
+
+
+def camp_label(g: Game, msg: int) -> bytes:
+    """a gCampStrings message; 11h to 14h as RunCampMenu rewrites them for the Preferences ("%-3s")"""
+    if msg == 0x11:
+        return b"Tunes are %-3s" % bool_string(g.tunes_on)
+    if msg == 0x12:
+        return b"Sounds are %-3s" % bool_string(g.sound_on)
+    if msg == 0x13:
+        return b"Bar Graphs are %-3s" % bool_string(g.bar_graphs_on)
+    if msg == 0x14:
+        return b"Mouse is %-3s" % bool_string(not g.mouse_disabled)
+    return camp_tables()[2][msg]
+
+
+class Camp:
+    """RunCampMenu's state: the menu shown (curMenu) and the one asked for (nextMenu, -1 none), the button lit
+    and the one to light (lit, hot: gButtonDefs indices, None for none), and what it has drawn over the
+    window (a page: the camp's drawing persists, as a button let go keeps its shadow)"""
+
+    def __init__(self):
+        self.cur, self.next, self.lit, self.hot = -1, MENU_CAMP, None, None
+        self.page = Page(bytes(W * H), KIND_SOLID)
+
+
+def framed_panel(pg: Page, x, y, w, h, first, second):
+    """DrawFramedPanel (0D1C:0C21): the outer bevel (flat in the fill when `first`), the inner one inside it,
+    filled unless `second`"""
+    x1, y1, x2, y2 = x, y, x + w - 1, y + h - 1
+    c1, c2 = (PANEL_FILL, PANEL_FILL) if first else (PANEL_HIGHLIGHT, PANEL_SHADOW)
+    filled_panel(pg, x1, y1, x2, y2, c1, c2, -1)
+    filled_panel(pg, x1 + 1, y1 + 1, x2 - 1, y2 - 1, PANEL_HIGHLIGHT, PANEL_SHADOW, -1 if second else PANEL_FILL)
+
+
+def draw_list_node(pg: Page, g: Game, i, first, highlight, second):
+    """DrawListNode (ovl1:1551) for button definition i (None: nothing): the frame when the definition asks,
+    then the label, centred or at (4, 3), plain when `first` or `second`, else with its shadow"""
+    if i is None:
+        return
+    d = camp_tables()[1][i]
+    if d.flags & 1:
+        framed_panel(pg, d.x, d.y, d.w, d.h, first, second)
+    if d.message != 0:
+        t = camp_label(g, d.message)
+        if d.flags & 4:
+            x, y = int((d.w - len(t) * 8) / 2) + 1, int((d.h - 7) / 2)
+        else:
+            x, y = 4, 3
+        c = BUTTON_LIT if highlight else BUTTON_COLOUR
+        if second or first:
+            text(pg, font8(), t, d.x + x, d.y + y, c, 0)
+        else:
+            draw_shadow_text(pg, t, d.x + x, d.y + y, c, 0, font8())
+
+
+def menu_buttons(m: int):
+    menus = camp_tables()[0]
+    return range(menus[m][2], menus[m][2] + menus[m][3])
+
+
+def build_menu(g: Game, m: int):
+    """BuildMenuButtons (ovl1:1153) for menu m: window 10 cleared in the panels' fill and framed, the header
+    (RunCampMenu's) with its shadow at (5, 5) in the menu's colour, each button drawn as let go"""
+    pg = g.camp.page
+    x, y, w, h = CAMP_WINDOW
+    fill(pg, x, y, x + w - 1, y + h - 1, PANEL_FILL)
+    framed_panel(pg, x, y, w, h, 0, 0)
+    draw_shadow_text(pg, camp_label(g, CAMP_HEADERS[m]), 5, 5, camp_tables()[0][m][4], 0, font8())
+    for i in menu_buttons(m):
+        draw_list_node(pg, g, i, 0, 0, 0)
+
+
+def camp_open(g: Game):
+    """RunCampMenu's start: the inventory closed first (RestorePortraitPanel), then the Camp menu"""
+    if g.panel_mode:
+        g.panel_mode, g.cursor_slot = 0, 0
+        g.tails = tailed(g)
+    g.camp = Camp()
+
+
+def camp_pass(g: Game, x: int, y: int, press: bool = False):
+    """one pass of RunCampMenu's loop with the pointer at (x, y) and, when `press`, the left button just
+    pressed: the menu asked for built (the first button to light when the menu is another); a press on a
+    button flashes it and acts; else the selectable button under the pointer is the one to light; then it is
+    lit (the one lit before let go, plainly). The buttons that act here: the menus' Exits, Preferences, Game
+    Options, and the Preferences' tunes, sounds and bar graphs. The others (rest, spells, scrolls, load, save,
+    drop, quit: step N7; the mouse, which would leave keyboard play, not yet done) are flashed and do nothing"""
+    c = g.camp
+    if c.next != -1:
+        build_menu(g, c.next)
+        if c.next != c.cur:
+            c.hot, c.lit = menu_buttons(c.next)[0], None
+        c.cur, c.next = c.next, -1
+    hit = None
+    if press:
+        hit = next((i for i in menu_buttons(c.cur) if camp_tables()[1][i].hit(x, y)), None)
+    if hit is not None:
+        draw_list_node(c.page, g, c.lit, 0, 0, 1)
+        draw_list_node(c.page, g, hit, 1, 1, 1)
+        draw_list_node(c.page, g, hit, 0, 1, 1)
+        c.lit, c.hot = None, hit
+        if hit in CAMP_EXITS:
+            if c.cur == MENU_CAMP:
+                g.camp = None
+                return
+            c.next = MENU_CAMP
+        elif hit == 4:
+            c.next = MENU_PREFS
+        elif hit == 5:
+            c.next = MENU_OPTIONS
+        elif hit == 12:
+            g.tunes_on = int(not g.tunes_on)
+            c.next = MENU_PREFS
+        elif hit == 13:
+            g.sound_on = int(not g.sound_on)
+            c.next = MENU_PREFS
+        elif hit == 14:
+            g.bar_graphs_on = int(not g.bar_graphs_on)
+            c.next = MENU_PREFS
+    else:
+        for i in menu_buttons(c.cur):
+            d = camp_tables()[1][i]
+            if not g.mouse_disabled and d.flags & 2 and d.over(x, y):
+                c.hot = i
+                break
+    if c.lit != c.hot and c.next == -1:
+        draw_list_node(c.page, g, c.lit, 0, 0, 1)
+        draw_list_node(c.page, g, c.hot, 0, 1, 1)
+        c.lit = c.hot
+
+
+def camp_step(g: Game, action: str, x: int, y: int, button: int = 1):
+    """a step of a tour (tools/hostshots.py CAMP_TOUR): "move" the pointer to (x, y); "click" there with `button`,
+    a move, a press and a let go (on the map screen the press goes to the screen's nodes, and the camp's loop runs
+    once after it opens; in the camp only a left press is one, its buttons taking no other). Returns the nodes a
+    press on the screen called"""
+    calls = []
+    if g.camp is None:
+        if action == "click":
+            calls, _ = dispatch_click(screen_nodes(g), g, x, y, button)
+            if g.camp is not None:
+                camp_pass(g, x, y)
+        return calls
+    camp_pass(g, x, y)
+    if action == "click":
+        camp_pass(g, x, y, button == 1)
+        if g.camp is not None:
+            camp_pass(g, x, y)
+    return calls
 
 
 def draw_pointer(pg: Page, pics, x: int, y: int):
@@ -1174,12 +1393,12 @@ def node_table(nodes) -> bytes:
     member's select, 2 a move or a turn, 3 the others: done in later steps, they end the walk) and its
     argument (the slot, or the move's key bits); and from step N4d 4 the inventory opened (OpenInventory, the
     slot), 5 and 6 the next and the previous member's, 7 closed (RestorePortraitPanel); from step N4e 8 the
-    character information toggled (ToggleCharacterInfo)"""
+    character information toggled (ToggleCharacterInfo); from step N4f 9 the camp menu (RunCampMenu)"""
     out = b""
     for n in nodes:
         mask = 0 if n.flags & NODE_INACTIVE else (1 if n.flags & NODE_LEFT_PRESS else 0) | (2 if n.flags & NODE_RIGHT_PRESS else 0)
         kind, arg = {"view": (0, 0), "select": (1, n.slot), "inventory": (4, n.slot), "next": (5, 0), "prev": (6, 0),
-                     "close": (7, 0), "info": (8, 0)}.get(n.callback, (3, 0))
+                     "close": (7, 0), "info": (8, 0), "camp": (9, 0)}.get(n.callback, (3, 0))
         if n.callback in MOVE_BITS:
             kind, arg = 2, MOVE_BITS[n.callback]
         out += struct.pack(">HHBBBBB", n.x, n.x + n.w, n.y, n.y + n.h, mask, kind, arg)
@@ -1425,7 +1644,7 @@ def ui_bake(lv, save: bytes, top, bottom, view, play: bytes, screen: bytes):
     sym["U_BGPAGE"], sym["U_BG0"], sym["U_BG1"] = PHYS_UI + 4, addr, addr + 1600
     put("U_PORTS", b"".join(place(sh, 4) if sh else b"\0\0\0" for sh in pics.portraits))
     put("U_PINIT", b"".join(member_record(g, w) for w in range(6))
-        + bytes([g.spell_flags, g.bar_graphs_on, g.moving_member & 0xFF, 0]))
+        + bytes([g.spell_flags, g.bar_graphs_on, g.moving_member & 0xFF, prefs_byte(g)]))
     put("U_PTR", place(pics.pointer, 0, 1, 2, 3))   # the pointer's shape (step N4c)
     # src/kern/ptr.asm draws it through one slot per colour and band: its colours must be 0Ch to 0Fh, and each
     # one slot at every place below the split (above it, tools/nbake.py checks each level's table)
@@ -1441,7 +1660,94 @@ def ui_bake(lv, save: bytes, top, bottom, view, play: bytes, screen: bytes):
     if at > CODE_AT - UI_BASE:
         raise SystemExit("nui: the interface's data page is %d bytes; its code starts at $%04X" % (at, CODE_AT))
     out = [(PHYS_UI, bytes(data))] + [(phys[k], bytes(pg).ljust(8192, b"\0")) for k, pg in enumerate(pages)]
-    return out, sym
+    mp, ms = menu_bake(g)
+    sym.update(ms)
+    return out + [(PHYS_MENU, mp)], sym
+
+
+PHYS_MENU = 0x28             # the camp menu's page (step N4f): its data from $4000, its code at MENU_CODE
+MENU_BASE, MENU_CODE = 0x4000, 0x5400   # (src/kern/menu.asm, put there by tools/bank.py; n1.asm's camp maps it)
+PREF_OF = {0x11: 1, 0x12: 2, 0x13: 3, 0x14: 4}   # a Preferences label's setting: tunes, sounds, bar graphs, mouse
+
+
+def prefs_byte(g: Game) -> int:
+    """the party table's last byte (src/kern/menu.inc P_PREFS): bit 0 the tunes on, bit 1 the sounds"""
+    return (1 if g.tunes_on else 0) | (2 if g.sound_on else 0)
+
+
+def menu_bake(g: Game):
+    """the camp menu's page (step N4f), from MENU_BASE: the 8 by 8 font (128 glyphs of 8 lines, a byte a line),
+    menus 0 to 2 (first button, count, the header's colour and its string), their 17 buttons (box, flags, the
+    Preferences setting the label shows, the label's place, the label: for a setting, its ON and OFF forms),
+    the strings; then two buffers, the option field's (24 lines of 88 bytes, under the camp's window) and a copy's
+    (8 lines of 88). The code follows at MENU_CODE"""
+    menus, defs, _ = camp_tables()
+    f = font8()
+    if (f.w, f.h) != (8, 8):
+        raise SystemExit("nui: FONT8.FNT is %d by %d" % (f.w, f.h))
+    data = bytearray(MENU_CODE - MENU_BASE)
+    sym = {"PHYS_MENU": PHYS_MENU}
+    at = 0
+    strs = {}
+
+    def put(name, b):
+        nonlocal at
+        sym[name] = MENU_BASE + at
+        data[at:at + len(b)] = b
+        at += len(b)
+
+    put("M_FONT", b"".join(r[0:1] for c in range(128) for r in f.rows(c)))
+    nbtn = menus[2][2] + menus[2][3]
+    strings = bytearray()
+    sbase = at + 5 * 3 + 12 * nbtn
+
+    def sref(t: bytes) -> int:
+        if t not in strs:
+            strs[t] = MENU_BASE + sbase + len(strings)
+            strings.extend(t + b"\0")
+        return strs[t]
+
+    rec = b""
+    for m in range(3):
+        rec += bytes([menus[m][2], menus[m][3], menus[m][4]]) + struct.pack(">H", sref(camp_label(g, CAMP_HEADERS[m])))
+    put("M_MENUS", rec)
+    rec = b""
+    for i in range(nbtn):
+        d = defs[i]
+        pref = PREF_OF.get(d.message, 0)
+        on, off = 0, 0
+        lx = ly = 0
+        if d.message:
+            if pref:
+                saved = g.tunes_on, g.sound_on, g.bar_graphs_on, g.mouse_disabled
+                g.tunes_on = g.sound_on = g.bar_graphs_on = 1
+                g.mouse_disabled = 0
+                t_on = camp_label(g, d.message)
+                g.tunes_on = g.sound_on = g.bar_graphs_on = 0
+                g.mouse_disabled = 1
+                t_off = camp_label(g, d.message)
+                g.tunes_on, g.sound_on, g.bar_graphs_on, g.mouse_disabled = saved
+                on, off = sref(t_on), sref(t_off)
+                t = t_on
+            else:
+                t = camp_label(g, d.message)
+                on = off = sref(t)
+            if d.flags & 4:
+                lx, ly = int((d.w - len(t) * 8) / 2) + 1, int((d.h - 7) / 2)
+            else:
+                lx, ly = 4, 3
+        rec += bytes([d.x, d.y, d.w, d.h, d.flags & 0xFF, pref, d.x + lx, d.y + ly]) + struct.pack(">HH", on, off)
+    put("M_DEFS", rec)
+    put("M_STR", bytes(strings))
+    put("M_WIN", bytes(CAMP_WINDOW))
+    sym["M_SAVE"] = MENU_BASE + at
+    at += 24 * 88
+    sym["M_BUF"] = MENU_BASE + at
+    at += 8 * 88
+    sym["M_SIZE"] = at
+    if MENU_BASE + at > MENU_CODE:
+        raise SystemExit("nui: the camp menu's data is %d bytes; its code starts at $%04X" % (at, MENU_CODE))
+    return bytes(data).ljust(8192, b"\0"), sym
 
 
 # ---- the proof
@@ -1647,6 +1953,49 @@ def cmd_inventory(a) -> int:
     return 1 if bad else 0
 
 
+def cmd_camp(a) -> int:
+    """the model's camp menu against the host's shots (tools/hostshots.py camp): each step of the tour through
+    camp_step, then the play screen (party_page, the camp's window over the view while it is up) and the
+    pointer, every pixel (outside the 3D view while the camp is closed); with --out, the shot, the model and
+    the differences of each shot that differs"""
+    import json
+    from PIL import Image
+    lv = nb.Level(1)
+    d = Path(a.dir)
+    tour = json.loads((d / "camp.json").read_text())["tour"]
+    save = (REPO / "eob" / "EOBDATA.SAV").read_bytes()
+    g = Game(lv, save)
+    decay_food(g)
+    pics = Pictures(lv, g)
+    in_view = lambda j: VIEW[0] <= j % W <= VIEW[2] and VIEW[1] <= j // W <= VIEW[3]   # noqa: E731
+    bad = 0
+    for i, (act, x, y) in enumerate(tour):
+        calls = camp_step(g, act, x, y)
+        page, _ = party_page(lv, save, game=g)
+        pg = Page(page, KIND_PICTURE)
+        draw_pointer(pg, pics, x, y)
+        im = Image.open(d / ("camp-%02d.png" % (i + 1))).convert("RGB")
+        px = im.load()
+        diff = [j for j in range(W * H) if (g.camp is not None or not in_view(j)) and px[j % W, j // W] != lv.cols[pg.pix[j]]]
+        bad += bool(diff)
+        st = "closed" if g.camp is None else "menu %d, lit %s" % (g.camp.cur, g.camp.lit)
+        print("nui camp: %02d %-5s (%3d, %3d) nodes %-8s %-18s %s" % (i + 1, act, x, y, ",".join(map(str, calls)), st,
+                                                                  "the same" if not diff else "%d pixels differ" % len(diff)))
+        if diff and a.out:
+            out = Image.new("RGB", (W * 3, H))
+            o = out.load()
+            ds = set(diff)
+            for j in range(W * H):
+                xx, yy = j % W, j // W
+                o[xx, yy] = px[xx, yy]
+                o[W + xx, yy] = lv.cols[pg.pix[j]]
+                o[2 * W + xx, yy] = (255, 255, 255) if j in ds else (0, 0, 0)
+            Path(a.out).mkdir(parents=True, exist_ok=True)
+            out.resize((W * 6, H * 2), Image.NEAREST).save(Path(a.out) / ("nui-camp-%02d.png" % (i + 1)))
+    print("nui camp: %d shots, %d differ" % (len(tour), bad))
+    return 1 if bad else 0
+
+
 def main(argv) -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -1662,8 +2011,11 @@ def main(argv) -> int:
         c.add_argument("dir", nargs="?", default=str(HERE.parent / "build" / "hostshots"))
         c.add_argument("--out")
         c.set_defaults(what=name, prefix=prefix)
+    c = sub.add_parser("camp")
+    c.add_argument("dir", nargs="?", default=str(HERE.parent / "build" / "hostshots"))
+    c.add_argument("--out")
     a = p.parse_args(argv[1:])
-    return {"walk": cmd_walk, "pointer": cmd_pointer, "inventory": cmd_inventory, "info": cmd_inventory}.get(a.cmd, cmd_check)(a)
+    return {"walk": cmd_walk, "camp": cmd_camp, "pointer": cmd_pointer, "inventory": cmd_inventory, "info": cmd_inventory}.get(a.cmd, cmd_check)(a)
 
 
 if __name__ == "__main__":

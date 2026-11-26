@@ -19,7 +19,9 @@ from pathlib import Path
 
 PAGE = 8192
 # the banks: (physical block, the CPU address of the block's start, where its code may start, where it must end)
-BANKS = ((0x2A, 0x2000, 0x3800, 0x4000), (0x29, 0x4000, 0x4000, 0x4900))
+# (two banks share the CPU's $4000: the inventory's page and, from step N4f, the camp menu's, PHYS_MENU, whose code
+# is linked at $5400 above its data, src/kern/menu.asm; a segment goes to the bank whose code range holds it)
+BANKS = ((0x2A, 0x2000, 0x3800, 0x4000), (0x29, 0x4000, 0x4000, 0x4900), (0x28, 0x4000, 0x5400, 0x6000))
 
 
 def segments(b: bytes):
@@ -42,8 +44,10 @@ def main(argv) -> int:
     keep = []
     used = {b[0]: 0 for b in BANKS}
     for a, d in segs:
-        bank = [b for b in BANKS if b[1] <= a < b[1] + PAGE]
+        bank = [b for b in BANKS if b[2] <= a < b[3]]
         if not bank:
+            if 0x2000 <= a < 0x6000:
+                raise SystemExit("bank: a segment at $%04X is in no bank's code range" % a)
             keep.append((a, d))
             continue
         blk, lo, code, hi = bank[0]

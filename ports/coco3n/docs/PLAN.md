@@ -485,6 +485,38 @@ MAME session now runs 360 emulated seconds.
 
 Not done in N4e: the spell menu's nodes (N5), the keys matched through the nodes.
 
+**N4f, done (2026-11-25).** The camp menu's frames and buttons. The camp icon (list 1b's node 7, and list 2b's)
+calls `RunCampMenu` (ovl1:1ACD), which closes the inventory first, saves the option field (the 24 lines under the
+view) and loops: `BuildMenuButtons` (ovl1:1153) clears text window 10 (the view and the option field, 176 by 144) in
+the panels' fill, frames it (`DrawFramedPanel`, 0D1C:0C21, two bevels), writes the header shadowed in the 8 by 8
+font and draws each button of the menu's run of `gButtonDefs` (208E:0000; `gMenus`, ds:628C; the labels in
+`gCampStrings`, 2003:0000). Every pass of the loop lights the selectable button under the pointer (`IsPointInRect`,
+both edges in), or the menu's first after a change; the one lit before is drawn again plainly, without its shadow
+(`DrawListNode`, ovl1:1551, with `second` set, and no fill), so a button once lit keeps a shadow under plain text. A
+press on a button flashes it (pressed, 5 frames, lit) and acts. The menus are Camp, Game Options and Preferences;
+what acts here is the Exits, the two menus, and the Preferences' tunes, sounds and bar graphs ("%-3s" of ON and
+OFF; the bar graphs redraw the blocks). The model (`tools/nui.py` `camp_pass`, `build_menu`, `draw_list_node`)
+equals the host's 19 shots of `tools/hostshots.py camp` (the camp opened, the pointer over buttons and over none,
+Preferences and its three toggles, Game Options, the Exits, the camp opened from the inventory), every pixel,
+the view's included while the camp is up (`nui.py camp`). The host's playtest has no pointer move, so the tour
+splices mouse events in (`tour_runs`).
+
+On the CoCo `src/kern/menu.asm` runs the loop from a page of its own, physical $28 (the window's seventh: a level's
+window takes at most 5 pages, so `WIN_MAX` is 6), mapped at $4000: its data from $4000 (the font, the 3 menus, 17
+buttons with their labels' places and ON and OFF forms, the strings, the option field's save and a copy buffer)
+and its code at $5400 (1,245 bytes, 1,827 free), which `tools/bank.py` tells from the inventory's by its address
+range. A press goes to the camp while it is up (`ptr.asm` pdisp); a menu is built on the hidden screen and copied to
+the one on view; a button is lit, let go or flashed on the screen on view. Leaving puts the option field back on
+both screens and draws the view. Proofs: every MAME screen (334) is the model's, and 156 clicks, 28 of them in the
+camp (the PC's tour, a right press on a button and a press on none, which only light, the buttons not done yet,
+which flash and do nothing, and a move out of the window); the harness can now move the pointer without a press.
+Cost: a menu takes 1.05 to 1.2 s to build, a button 55 to 75 ms to light, a flash 0.15 to 0.2 s; the bar graphs
+toggled redraw the blocks in 0.75 s more. The MAME session now runs 480 emulated seconds.
+
+Not done in N4f: what Rest, Memorize, Pray, Scribe, Load, Save, Drop and Quit open (N7; the message box and the
+yes/no box with them); "Mouse is ON", which leaves for keyboard play (with the keys matched through the nodes:
+Esc for the Exit, the cursor keys and the confirm keys in the menus).
+
 Not done in N1, in order of the plan: decorations, doors' leaves, items, monsters, the compass, the pointer (N4c); the other
 eleven levels; only changed blocks redrawn; the copy by stack moves (about half the cycles).
 
@@ -508,7 +540,7 @@ The project's rule holds here: evidence or it did not happen, and tools write th
 | N2 | the whole view: decorations, doors and their animation, items on the floor, the compass; all twelve levels baked (five wall sets); the level pack read from the card on a level change; stairs | every view of every level equals the model; the model equals the host's shots (decorations, doors, items included). Done so far: N2a, the walls of all twelve levels (4,096 views each against the model), `LEVELS.PAK` and the engine's loader, N and P for the stairs until the scripts (N6); N2b, the wall decorations as overlay blocks (section 4.2), every view of every level against the model, the model against the host's shots; N2c, the doors as sprites in all their states, the same proofs and the door states in MAME on levels 1, 4, 8 and 10. N2d, the compass (DrawCompass's icons baked per facing, drawn when a screen shows another) and SPACE to open or close the door ahead through its five states; the program moved to $E000 (7.5 KB). N2e, the items on the floor (DrawSlotItems: the cell rings in item order, the places, sizes, jitter and the door clip) as sprites, from a new game's ITEM.DAT, the model equal to the host's shots with the save's items. N2 is done but for the stairs (N6) |
 | N3 | monsters in the view: pictures pre-scaled and pre-mirrored, masked blits; their records and movement | views with monsters against the host's. Done (section 4.3) but the movement, which is the rules' (N5) |
 | M2 | the memory plan's view changes (`docs/MEMORY.md`): decorations as sprites, monsters mirrored while drawn, one window | done: every level at most 34 pages, the same proofs |
-| N4 | the interface: portraits, panels, text and fonts, the pointer (save-under on two screens), the mouse and joystick, the inventory and character screens | the playtests' menus and screens on the CoCo against the host's. Done so far: N4a, the party blocks; N4b, the message window; N4c, the pointer and the mouse; N4d, the inventory; N4e, the character information (section 4.4) |
+| N4 | the interface: portraits, panels, text and fonts, the pointer (save-under on two screens), the mouse and joystick, the inventory and character screens | the playtests' menus and screens on the CoCo against the host's. Done so far: N4a, the party blocks; N4b, the message window; N4c, the pointer and the mouse; N4d, the inventory; N4e, the character information; N4f, the camp menu's frames and buttons (section 4.4) |
 | N5 | the rules: characters, items, combat, spells, monsters' turns, in native C, with the host build beside the decomp's port | level D passes on the goldens and playtests |
 | N6 | the level scripts (Westwood's bytecode, 26 opcodes), timers, level state | the scripts' effects equal the decomp's on every level |
 | N7 | camp, rest, saves (native; a host tool imports a PC `EOBDATA.SAV`), character generation | a save from the PC loads and plays the same |

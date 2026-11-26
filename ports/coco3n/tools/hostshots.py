@@ -258,9 +258,57 @@ def info(out: Path) -> int:
     return 0
 
 
+# the camp menu (step N4f): its frames and buttons, the pointer lighting the button under it, Preferences and Game
+# Options and back, the toggles that are the interface's (bar graphs, tunes, sounds), and the camp opened from the
+# inventory. ("click", x, y) presses and lets go there; ("move", x, y) only moves the pointer
+CAMP_ICON, CAMP_EXIT = (300, 185), (147, 128)
+CAMP_TOUR = [("click",) + CAMP_ICON, ("move", 80, 77), ("move", 80, 10), ("click", 80, 94), ("click", 80, 60),
+             ("click", 80, 26), ("click", 80, 43), ("move", 150, 100), ("click",) + CAMP_EXIT, ("click", 80, 111),
+             ("move", 80, 60), ("click",) + CAMP_EXIT, ("click",) + CAMP_EXIT, ("click",) + FACE0,
+             ("click",) + CAMP_ICON, ("click", 80, 94), ("click", 80, 60), ("click",) + CAMP_EXIT,
+             ("click",) + CAMP_EXIT]
+
+
+def tour_runs(prefix: str, tour):
+    """playtest's runs for a script prefix and a tour of clicks and moves, a shot after each (NN): playtest has
+    no move, so the moves are spliced in as mouse events at their times"""
+    from port import playtest
+    script = prefix + "".join(("click %d %d\n" % (x, y) if a == "click" else "wait 400\n") + "wait 1500\nshot %02d\n" % i
+                              for i, (a, x, y) in enumerate(tour))
+    runs = playtest.parse(script)
+    t = sum(int(w.split()[1]) if w.startswith("wait") else 400 if w.startswith(("key", "click")) else 0
+            for w in prefix.splitlines())
+    for a, x, y in tour:
+        if a == "move":
+            runs[0].events.append("%d:M%d.%d.0" % (t, x, y))
+        t += 400 + 1500
+    runs[0].events.sort(key=lambda e: int(e.split(":")[0]))
+    return runs
+
+
+def camp(out: Path) -> int:
+    """the camp menu on the fixture save: a shot after each step of CAMP_TOUR (camp-NN.png, camp.json)"""
+    from port import playtest
+    from port.replay import game_dir
+    out.mkdir(parents=True, exist_ok=True)
+    gd = game_dir(out / "camp-game", REPO / "eob" / "EOBDATA.SAV")
+    runs = tour_runs("save camp\nwait 40000\nkey ENTER\nwait 6000\nshot start\n", CAMP_TOUR)
+    res = playtest.play("hostshots-camp", runs, REPO / "build" / "port" / "eob-port-headless", {"camp": gd}, {})
+    if res.problems or len(res.shots) != len(CAMP_TOUR) + 1:
+        print("hostshots: camp: %s" % ("; ".join(res.problems) or "%d shots" % len(res.shots)))
+        return 1
+    for i, sh in enumerate(res.shots):
+        (out / ("camp-%02d.png" % i)).write_bytes(sh.read_bytes())
+    (out / "camp.json").write_text(json.dumps({"tour": CAMP_TOUR}) + "\n")
+    print("hostshots: camp: %d shots in %s" % (len(res.shots), out))
+    return 0
+
+
 def main(argv) -> int:
     from port import playtest
     from port.replay import game_dir
+    if argv[1:2] == ["camp"]:
+        return camp(Path(argv[2]) if len(argv) > 2 else HERE.parent / "build" / "hostshots")
     if argv[1:2] == ["info"]:
         return info(Path(argv[2]) if len(argv) > 2 else HERE.parent / "build" / "hostshots")
     if argv[1:2] == ["inventory"]:

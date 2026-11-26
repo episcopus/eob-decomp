@@ -26,7 +26,8 @@ build() {
     lwasm --6809 -fobj -I$O -Isrc/kern -o $O/text.o --list=$O/text.lst --symbols src/kern/text.asm
     lwasm --6809 -fobj -I$O -Isrc/kern -o $O/ptr.o --list=$O/ptr.lst --symbols src/kern/ptr.asm
     lwasm --6809 -fobj -I$O -Isrc/kern -o $O/inv.o --list=$O/inv.lst --symbols src/kern/inv.asm
-    lwlink --format=decb --script=src/kern/n1.link --map=$O/n1.map -o $O/GAME.BIN $O/n1.o $O/ui.o $O/text.o $O/ptr.o $O/inv.o $O/ide.o
+    lwasm --6809 -fobj -I$O -Isrc/kern -o $O/menu.o --list=$O/menu.lst --symbols src/kern/menu.asm
+    lwlink --format=decb --script=src/kern/n1.link --map=$O/n1.map -o $O/GAME.BIN $O/n1.o $O/ui.o $O/text.o $O/ptr.o $O/inv.o $O/menu.o $O/ide.o
     lwasm --6809 -fobj -Isrc/kern -o $O/boot1.o src/boot/boot1.asm
     lwlink --format=decb --script=src/boot/boot1.link --map=$O/boot1.map -o $O/BOOT1.BIN $O/boot1.o $O/ide.o
     rm -f $O/BOOT.DSK
@@ -57,7 +58,7 @@ case $what in
       mame coco3 -rompath /work/roms -ramsize 512K -ext multi -ext:multi:slot1 ide -ext:multi:slot4 fdc \
         -flop1 /work/$O/BOOT.DSK -hard3 /work/$O/CARD.chd -video none -sound none -nothrottle -skip_gameinfo -window \
         -nvram_directory /tmp/mame -cfg_directory /tmp/mame -homepath /tmp/mame -diff_directory /tmp/mamediff \
-        -seconds_to_run 360 -autoboot_script /work/lua/n1.lua 2>&1 | grep -v -E "^Average|^ALSA" | tee $O/mame.log
+        -seconds_to_run 480 -autoboot_script /work/lua/n1.lua 2>&1 | grep -v -E "^Average|^ALSA" | tee $O/mame.log
     "$PY" tools/n1check.py $O/shots
     ;;
   play)

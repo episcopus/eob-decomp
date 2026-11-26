@@ -710,7 +710,8 @@ WIN_BASE = 0x6000            # the window (slots 3 to 6): the draw lists, then t
 WIN_SIZE = 0x8000
 PHYS_LEVEL = 0x20            # the level's tables, two blocks
 PHYS_WIN = 0x22              # the window's first physical block; it takes as many as it needs, up to WIN_MAX
-WIN_MAX = 7                  # (the eighth, 29h, is the inventory's page since step N4d: tools/nui.py PHYS_UIC)
+WIN_MAX = 6                  # (the eighth, 29h, is the inventory's page since step N4d: tools/nui.py PHYS_UIC; the
+                             # seventh, 28h, the camp menu's since step N4f, PHYS_MENU: a level's window takes at most 5)
 PHYS_UI = 0x2A               # the interface's pages for the whole game (step N4, docs/PLAN.md 4.4), six blocks
 # the physical blocks a level's native blocks and sprites may take, in order: below the tables, the six that
 # boot1 runs in (free once the program runs; START.IMG has the screens and the interface, the program reads

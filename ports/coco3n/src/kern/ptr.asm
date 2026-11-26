@@ -33,6 +33,7 @@
         INCLUDE level.inc
         INCLUDE ui.inc
         INCLUDE inv.inc
+        INCLUDE menu.inc
 
         SECTION uitext
         EXPORT  pinit,ptick,pnew,pold,pshoff,pshon
@@ -323,13 +324,19 @@ adc     clr     ,-s
 
 * pdisp: B = the press (1 the left button, 2 the right) at the pointer, offered to the screen's nodes in
 * order: list 1b's (U_NODES) on the map screen, list 2b's (I_NODES, in the inventory's page, which bank maps
-* at $4000) while the inventory is up, list 3b's (I_NODES3) on the character information; each node x, x + w, y, y + h, the presses taken, the callback's kind,
+* at $4000) while the inventory is up, list 3b's (I_NODES3) on the character information (while the camp menu is
+* up, menu.asm's loop takes the press instead, c_prs); each node x, x + w, y, y + h, the presses taken, the callback's kind,
 * its argument (tools/nui.py node_table). A = a move's key bits, 0 none. The inventory's callbacks set
 * i_mode, p_sel and i_req, and n1.asm draws the screen's right part again
 pdisp   stb     p_c
         clr     p_n
         clr     p_r
-        ldx     #U_NODES
+        tst     c_on                    the camp menu's loop up (menu.asm): the press is its
+        beq     @go
+        stb     c_prs
+        clra
+        lbra    @end
+@go     ldx     #U_NODES
         lda     #NNODES
         ldb     i_mode
         beq     @l
@@ -361,11 +368,11 @@ pdisp   stb     p_c
         sta     b,u
         inc     p_n
 @cb     lda     7,x
-        beq     @nx                     0, the view: ClickWallAhead's 0, the walk goes on
+        lbeq    @nx                     0, the view: ClickWallAhead's 0, the walk goes on
         deca
         bne     @mo
         lda     8,x                     1, a member's select: the slot, when it holds a character
-        bsr     @mem
+        lbsr    @mem
         beq     @st
         lda     8,x
         sta     p_sel
@@ -379,7 +386,7 @@ pdisp   stb     p_c
         deca
         bne     @k5
         lda     8,x                     4, OpenInventory: the slot's inventory, when it holds a character
-        bsr     @mem
+        lbsr    @mem
         beq     @st
         lda     8,x
         sta     p_sel
@@ -387,6 +394,8 @@ pdisp   stb     p_c
         sta     i_mode
         bra     @rq
 @k5     deca                            5, 6: SelectNextMember, SelectPrevMember: the next character, wrapping
+        cmpa    #4
+        beq     @cp
         cmpa    #3
         beq     @tg
         cmpa    #2
@@ -404,7 +413,7 @@ pdisp   stb     p_c
         ldb     #5
 @ck     pshs    a,b
         tfr     b,a
-        bsr     @mem
+        lbsr    @mem
         puls    a,b
         beq     @sn
         stb     p_sel
@@ -413,6 +422,10 @@ pdisp   stb     p_c
         suba    i_mode                  other
         sta     i_mode
         bra     @rq
+@cp     lda     #1                      9, RunCampMenu: n1.asm's loop opens the camp (menu.asm), the
+        sta     c_req                   inventory closed first
+        tst     i_mode
+        beq     @st
 @cl     clr     i_mode                  7, RestorePortraitPanel: the blocks again, gCursorSlot 0
         clr     i_cur
 @rq     lda     #1

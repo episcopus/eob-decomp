@@ -45,12 +45,15 @@
         INCLUDE level.inc               the baker's symbols (L_MAZE, L_PIECES0, L_INFO, ...)
         INCLUDE ui.inc                  the interface's (tools/nui.py ui_bake)
         INCLUDE inv.inc                 the inventory's RAM (inv.asm)
+        INCLUDE menu.inc                the camp menu's RAM (menu.asm)
 
         SECTION code
         EXPORT  start
         IMPORT  ide_read
         IMPORT  uion,uioff,uilevel,uiinit,uparty,ucopyp,umsg,m_block,m_step
         IMPORT  pinit,ptick,pnew,pold,pshoff,pshon
+        IMPORT  mcamp
+        EXPORT  mpanel
         IMPORT  iinit,idraw,irest,itails
 u_scr           EQU     $103D           ui.asm's: the screen the interface draws on
 u_from          EQU     $1088           and the one ucopyp copies from
@@ -207,6 +210,8 @@ start   orcc    #$50
         lbsr    uion
         lbsr    uiinit
         lbsr    pinit                   the pointer (ptr.asm): where the stick is, drawn with the first view
+        clr     c_req                   no camp asked for, none up (menu.asm)
+        clr     c_on
         lda     #PHYS_UIC               the party's inventories (inv.asm)
         sta     $FFA2
         lbsr    iinit
@@ -277,7 +282,11 @@ loop    lbsr    vsync
         pshs    a
         lbsr    panel
         puls    a
-@nq     tsta
+@nq     tst     c_req                   the camp icon pressed: the camp menu (menu.asm)
+        beq     @nc
+        lbsr    camp
+        bra     loop
+@nc     tsta
         beq     @kb
         lbsr    act
         lbsr    draw
@@ -788,6 +797,24 @@ panel   lda     #1
         ldx     #pshon
         lbsr    bank
         clr     H_PNL
+        rts
+
+* camp: RunCampMenu (ovl1:1ACD): its loop runs in the camp's page (menu.asm mcamp, mapped at $4000) until an
+* Exit leaves it; then the view drawn again (DrawViewFrame). mpanel: the blocks drawn again for it (the bar graphs
+* toggled), the camp's page mapped back after
+camp    clr     c_req
+        lbsr    uion
+        lda     #PHYS_MENU
+        sta     $FFA2
+        jsr     mcamp
+        lbsr    uioff
+        lda     #$FF
+        sta     <curpg
+        lbra    draw
+mpanel  lbsr    panel
+        lbsr    uion
+        lda     #PHYS_MENU
+        sta     $FFA2
         rts
 
 * hidscr: A = the screen on view's first block, B = the hidden one's

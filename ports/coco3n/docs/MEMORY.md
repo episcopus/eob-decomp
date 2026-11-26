@@ -131,14 +131,16 @@ and to use the extra memory as a cache when the machine has it (detected at boot
   scripts (N6) need the level's bytecode (2 to 6 KB). `L_DEC` (6.9 KB, read only while the slots are drawn) can
   move into the window to make room. They go in the
   level's windows' pages, read while the rules run, or the tables move to three pages.
-- The program has 647 bytes left at $E000 (it ends at $FB78 since the guard lines' contrast rule, after N4e). The compass's data moved to the
+- The program has 595 bytes left at $E000 (it ends at $FBAC since N4f). The compass's data moved to the
   interface's pages in N4a, and since N4b the interface's code can be banked: `src/kern/text.asm` and
   `src/kern/ptr.asm` run from the last 2 KB of the interface's data page ($3800 to $3FFF while the interface draws;
-  1,704 bytes used since N4e, 344 left); since N4d `src/kern/inv.asm` runs from a page of its own, physical $29
+  1,735 bytes used since N4f, 313 left); since N4d `src/kern/inv.asm` runs from a page of its own, physical $29
   (the window's eighth, which no level used; the window may now take 7), mapped at $4000 beside it: its code below
   $4900 (1,941 bytes since N4e, 363 left), then its data and 9 of the item icons (5 more in the portraits' page). Both are put there by `tools/bank.py`.
-  The interface now takes seven pages ($29 to $2F) and the levels' pool 45. The portraits' page has 2.8 KB free; N4f (the menus)
-  will want another code page.
+  The interface now takes eight pages ($28 to $2F) and the levels' pool 44: since N4f the camp menu
+  (`src/kern/menu.asm`) runs from physical $28, the window's seventh (no level's window takes more than 5, so the
+  window may now take 6), also mapped at $4000: its data from $4000, its code at $5400 (1,245 bytes, 1,827 free).
+  The portraits' page has 2.8 KB free.
 
 ## 8. M2 done: what A, B and C gave (2026-11-24)
 

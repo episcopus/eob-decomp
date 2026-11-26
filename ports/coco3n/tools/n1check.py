@@ -95,6 +95,7 @@ def main(argv) -> int:
     monsters = {}
     screens = {}
     clicker = nui.Game(nb.Level(1), (nb.REPO / "eob" / "EOBDATA.SAV").read_bytes())   # gInventoryMember, MemberIs
+    base_bars = clicker.bar_graphs_on
     clicks = 0
     tails = []                                # the frames' tails a close of the inventory left (step N4d)
     for row in rows:
@@ -109,7 +110,7 @@ def main(argv) -> int:
             b.lv.maze[:] = mazes[n]           # a level's pack read again: its maze and monsters as the file has them
             b.decor.mons.recs = list(monsters[n])
         game = None
-        ptr = jreq = click = inv = info = sel = None
+        ptr = jreq = click = inv = info = sel = camp = None
         closed = False
         mode = 1
         for e in row[4:]:
@@ -137,6 +138,9 @@ def main(argv) -> int:
             if e.startswith("C="):
                 click = e[2:]
                 continue
+            if e.startswith("K="):            # and the camp menu's state after it (step N4f)
+                camp = tuple(int(v) for v in e[2:].split(":"))
+                continue
             if e.startswith("T="):            # a TEXT shot: the harness had the program print a string
                 tw.draw(bytes.fromhex(e[2:]))
                 ver += 1
@@ -160,10 +164,21 @@ def main(argv) -> int:
                 moves += 1
                 print("n1check: %s: the pointer is at %s, the stick %s puts it at %s" % (name, ptr, jreq, nui.stick_pointer(*jreq)))
             was = clicker.panel_mode
-            want_calls, move = nui.dispatch_click(nui.screen_nodes(clicker), clicker, ptr[0], ptr[1], int(bt),
-                                                  nui.wall_ahead_handler(levels[plv].lv, pc, pd))
+            if bt == "0" or clicker.camp is not None:     # a move, or the camp menu's loop up (step N4f)
+                want_calls, move = [], None
+                nui.camp_step(clicker, "move" if bt == "0" else "click", ptr[0], ptr[1], int(bt))
+            else:
+                want_calls, move = nui.dispatch_click(nui.screen_nodes(clicker), clicker, ptr[0], ptr[1], int(bt),
+                                                      nui.wall_ahead_handler(levels[plv].lv, pc, pd))
+                if clicker.camp is not None:
+                    nui.camp_pass(clicker, ptr[0], ptr[1])
             if was and not clicker.panel_mode:
                 tails = clicker.tails
+            kc = clicker.camp
+            want_camp = (0, 0, 0) if kc is None else (1, kc.cur, 255 if kc.lit is None else kc.lit)
+            if camp is not None and (camp[0], camp[1] if camp[0] else 0, camp[2] if camp[0] else 0) != want_camp:
+                moves += 1
+                print("n1check: %s: the camp is %s, the rule: %s" % (name, camp, want_camp))
             want = expect_move(levels[plv].lv, pc, pd, move) if move else prev
             if (called != want_calls or int(csel) != clicker.inventory_member or want != (n, cell, d)
                     or int(mode) != clicker.panel_mode):
@@ -192,8 +207,9 @@ def main(argv) -> int:
             game.panel_mode, game.inventory_member = mode, sel
         if closed:
             tails = nui.tailed(game)
-        if game is None and (clicker.panel_mode or tails):
-            game = clicker                    # the clicks' state: the fixture's party, the inventory or the tails
+        if game is None and (clicker.panel_mode or tails or clicker.camp is not None
+                             or clicker.bar_graphs_on != base_bars):
+            game = clicker                    # the clicks' state: the inventory, the tails, the camp, the bars
         if game is not None:
             game.tails = tails
             g = bytearray(ui_screen(b, d, game))
@@ -207,7 +223,7 @@ def main(argv) -> int:
         for y in MSG_LINES:
             g[y * 160:y * 160 + MSG_BYTES] = msg_gime[y * 160:y * 160 + MSG_BYTES]
         v = b.native_gime(cell, d)
-        for y in range(120):
+        for y in range(120 if game is None or game.camp is None else 0):    # the camp's window covers the view
             g[y * 160:y * 160 + 88] = v[y * 88:(y + 1) * 88]
         if ptr is not None:
             pointer_over(g, b, *ptr)
@@ -279,7 +295,7 @@ def party_table(game=None) -> bytearray:
     save = (nb.REPO / "eob" / "EOBDATA.SAV").read_bytes()
     g = game or nui.Game(lv, save)
     return bytearray(b"".join(nui.member_record(g, w) for w in range(6))
-                     + bytes([g.spell_flags, g.bar_graphs_on, g.moving_member & 0xFF, 0]))
+                     + bytes([g.spell_flags, g.bar_graphs_on, g.moving_member & 0xFF, nui.prefs_byte(g)]))
 
 
 def party_specs():
@@ -358,7 +374,19 @@ def click_specs():
         return best[1:] if best else None
 
     g = nui.Game(nb.Level(1), (nb.REPO / "eob" / "EOBDATA.SAV").read_bytes())
+    base = nui.Game(nb.Level(1), (nb.REPO / "eob" / "EOBDATA.SAV").read_bytes())
     inv = nui.inventory_nodes()
+
+    defs = nui.camp_tables()[1]
+
+    def step(box, b):
+        r = reach(*box)
+        out.append(r + (b,))
+        nui.camp_step(g, "move" if b == 0 else "click", *nui.stick_pointer(*r), max(b, 1))
+
+    def btn(i, b=1):                                    # a button of the camp menu (step N4f)
+        d = defs[i]
+        step((d.x, d.y, d.x + d.w, d.y + d.h), b)
 
     def click(n, b=None):
         r = reach(n.x, n.y, n.x + n.w, n.y + n.h)
@@ -366,7 +394,9 @@ def click_specs():
             return
         b = b or (1 if n.flags & nui.NODE_LEFT_PRESS else 2)
         out.append(r + (b,))
-        nui.dispatch_click(nui.screen_nodes(g), g, *nui.stick_pointer(*r), b)
+        nui.camp_step(g, "click", *nui.stick_pointer(*r), b)
+        if g.camp is not None:
+            btn(6)                                      # the camp opened: left by its Exit
 
     for n in nui.map_nodes():
         click(n)
@@ -377,7 +407,7 @@ def click_specs():
         click(inv[31])                                  # the next member's (four members: back to the first)
     click(inv[32])                                      # the previous one's
     for i, n in enumerate(inv):
-        if i not in (30, 31, 32):
+        if i not in (30, 31, 32) and n.callback != "camp":
             click(n)
     click(inv[30])
     info = nui.info_nodes()                             # the character information (step N4e)
@@ -387,7 +417,7 @@ def click_specs():
         click(info[16])
     click(info[17])
     for i, n in enumerate(info):
-        if n.callback not in ("spell", "info", "close", "next", "prev"):
+        if n.callback not in ("spell", "info", "close", "next", "prev", "camp"):
             click(n)
     click(info[14])                                     # back to the inventory, and to the information again
     click(inv[29])
@@ -396,6 +426,43 @@ def click_specs():
     out.append(reach(181, 3, 213, 35) + (1,))           # closed
     out.append(reach(24, 128, 45, 144) + (2,))          # the forward arrow, the right button
     out += [(32, 19, 1), (62, 54, 1), (20, 61, 2), (0, 0, 1)]   # (160, 59), (310, 168), (100, 190), (0, 0)
+    for c in out[-4:]:
+        nui.camp_step(g, "click", *nui.stick_pointer(c[0], c[1]), c[2])
+    # the camp menu (step N4f): tools/hostshots.py CAMP_TOUR's steps, and what the PC's tour leaves out: a right
+    # press on a button and a press on none (the pointer over only), the buttons that do nothing yet, a move
+    # without a click outside the window
+    camp = [n for n in nui.map_nodes() if n.callback == "camp"][0]
+    click(camp)                                         # opened and left at once (click's Exit)
+    step((camp.x, camp.y, camp.x + camp.w, camp.y + camp.h), 1)
+    btn(3, 0)                                           # over Scribe Scrolls
+    step((60, 8, 100, 13), 0)                           # over the header: Scribe stays lit
+    btn(0, 2)                                           # Rest Party, the right button: lit only
+    step((60, 8, 100, 13), 1)                           # a press on no button
+    btn(0)                                              # Rest Party: flashed (step N7's)
+    btn(4)                                              # Preferences
+    btn(14)                                             # the bar graphs on
+    btn(12)                                             # the tunes off
+    btn(13)                                             # the sounds off
+    btn(15)                                             # the mouse (kept on)
+    step((140, 95, 160, 110), 0)
+    step((250, 100, 270, 110), 0)                       # out of the window
+    btn(16)                                             # Exit: the Camp
+    btn(5)                                              # Game Options
+    btn(9, 0)                                           # over Drop Character
+    btn(10)                                             # Quit Game: flashed (step N7's)
+    btn(11)                                             # Exit: the Camp
+    btn(6)                                              # Exit: out
+    click(nui.map_nodes()[12])                          # the first face: its inventory
+    inv_camp = [n for n in inv if n.callback == "camp"][0]
+    step((inv_camp.x, inv_camp.y, inv_camp.x + inv_camp.w, inv_camp.y + inv_camp.h), 1)   # the camp from it
+    btn(4)
+    btn(14)                                             # the bar graphs off again
+    btn(12)                                             # the tunes and the sounds on again
+    btn(13)
+    btn(16)
+    btn(6)
+    if g.camp is not None or g.panel_mode or g.bar_graphs_on != base.bar_graphs_on:
+        raise SystemExit("n1check: the camp's clicks do not end where they began")
     return " ".join("%d,%d,%d" % c for c in out)
 
 
