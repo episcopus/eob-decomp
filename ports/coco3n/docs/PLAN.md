@@ -751,7 +751,9 @@ its relocation table) and the port did not, so the port printed "taken." with no
 corrected it at first (`nlevd.py PATCHES`); the decomp then fixed its source (unit e0bd2, merged into main and from
 it into this branch, 2026-11-26: `DrawItemName` names `gItemNames`; playbook 80, note 5), so level D compares with the
 port as built again: 81 calls of `SetMouseItem` (names, cursed and "+n" ones among them) are all the native rules',
-and all 228,116 checkpoints are the same. The bank sizes: the
+and all 228,116 checkpoints are the same. To try it in a window before the hands take items (N5b3): `make n1-play
+CARRY=356` starts with item 356 (a short sword) on the pointer (`tools/nsave.py import --carry`), and `SAVE=` starts
+from any PC saved game. The bank sizes: the
 common bank 955 bytes, bank 1 3,588, bank 2 3,318 (2,531 of them names); the resident program ends at $FD4C (180
 bytes left), the interface's bank at $3800 has 135 bytes free.
 

@@ -4,7 +4,8 @@
 #   scripts/n1.sh check     build, then boot it in headless MAME as a user would (Disk BASIC, LOADM"BOOT":EXEC), walk
 #                           (lua/n1.lua), time every redraw, and compare every screen with the baker's (tools/n1check.py)
 #   scripts/n1.sh play      build, then an XRoar window (UP forward, DOWN back, LEFT and RIGHT sideways, F1 and F2 turn;
-#                           the host's mouse is the right joystick port: the pointer, and a click on the arrows walks)
+#                           the host's mouse is the right joystick port: the pointer, and a click on the arrows walks);
+#                           SAVE=file starts from another PC saved game, CARRY=item with that item on the pointer
 # KEYS="UP F2 ..." for check: the keys pressed, one redraw each (default: a walk of level 1's first corridors,
 # then N through the other eleven levels and P back to level 1, a step and a turn on each);
 # then POKES (default 40) places over the level where the harness sets the party and redraws.
@@ -18,7 +19,9 @@ build() {
   mkdir -p $O/rules
   RULES_C=$("$PY" tools/nrules.py files)  # the rules' C (src/rules/), in their banks (tools/nrules.py BANKS)
   "$PY" tools/nrules.py gdata $O         # and the game's data they read, from the pinned files ($O/rules/gdata.c)
-  "$PY" tools/nsave.py import "$ROOT/../../eob/EOBDATA.SAV" $O/SAVE.DAT   # the saved game, native (step N5b)
+  # the saved game, native (step N5b): the fixture, or for play SAVE= (a PC EOBDATA.SAV) and CARRY= (an item on the
+  # pointer at the start); the check always takes the fixture, which its model draws
+  "$PY" tools/nsave.py import "${N1_SAVE:-$ROOT/../../eob/EOBDATA.SAV}" $O/SAVE.DAT ${N1_CARRY:+--carry $N1_CARRY}
   "$PY" tools/nbake.py level 1 $O --png > $O/bake.log
   if [ ! -f $O/LEVELS.PAK ] || [ tools/nbake.py -nt $O/LEVELS.PAK ] || [ tools/npal.py -nt $O/LEVELS.PAK ] || [ tools/nslots.py -nt $O/LEVELS.PAK ] || [ tools/nui.py -nt $O/LEVELS.PAK ]; then
     "$PY" tools/nbake.py levels $O/LEVELS.PAK
@@ -79,6 +82,7 @@ case $what in
     "$PY" tools/nrules.py check $O/shots/rules.txt
     ;;
   play)
+    N1_SAVE=${SAVE:+$(realpath "$SAVE")} N1_CARRY=$CARRY       # SAVE: absolute, or from ports/coco3n
     build
     exec xroar -m coco3 -rompath "$(rom_dir):$(rom_dir)/coco_fdc" -ram 512 -ram-init clear -tv-input rgb -joy-right mjoy0 \
       -cart mpi -mpi-load-cart 0=ide -mpi-load-cart 3=rsdos -mpi-slot 3 \

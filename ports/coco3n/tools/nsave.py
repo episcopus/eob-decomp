@@ -7,7 +7,10 @@ LEVELS.TMP, in that order (0x21AD bytes, state.h struct GameState), with every f
 6809's order (big-endian); the item types' records (the spell items') stay bytes, as the rules read them. The
 CoCo reads SAVE.DAT at boot into the state's pages (src/kern/n1.asm lsave).
 
-  nsave.py import PC.SAV OUT.DAT     the PC's save as the native state (big-endian)
+  nsave.py import PC.SAV OUT.DAT [--carry ITEM]
+                                     the PC's save as the native state (big-endian); with --carry, the header's
+                                     carried item (gMouseItem) set to ITEM, so the game starts with it on the pointer
+                                     (make n1-play CARRY=, for trying the carried item before the hands take items)
   nsave.py host PC.SAV OUT           the same state in the PC's order (the host build's and level D's)
   nsave.py check PC.SAV              the import and its reverse give the PC's blocks back
 """
@@ -55,8 +58,16 @@ def swap(s: bytearray) -> bytearray:
 
 def main(argv) -> int:
     what = argv[1] if len(argv) > 1 else ""
+    carry = None
+    if len(argv) == 6 and argv[4] == "--carry":
+        carry = int(argv[5])
+        argv = argv[:4]
     if what in ("import", "host") and len(argv) == 4:
         s = state(Path(argv[2]).read_bytes())
+        if carry is not None:
+            if not 0 <= carry < NITEM:
+                raise SystemExit("nsave: --carry %d is not an item (0 to 499)" % carry)
+            struct.pack_into("<h", s, CHAR * NCHAR + 6, carry)       # the header's mouseItem, the PC's order
         Path(argv[3]).write_bytes(bytes(swap(s) if what == "import" else s))
         return 0
     if what == "check" and len(argv) == 3:
