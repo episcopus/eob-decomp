@@ -19,12 +19,13 @@
 *   $1910-$19EE  the party's inventories and the inventory's state (inv.inc, inv.asm)
 *   $1A00-$1AFF  the harness's message (H_TBUF); $1B00-$1ED2 the pointer's state (ptr.asm)
 *   $1F00-$1F9B  the party's character information (inv.inc INFO); $1FA0-$1FA6 the camp menu's (menu.inc)
-*   $1FC0-$1FFF  the rules' variables (src/rules/rules.link, cleared at boot); the rest free
+*   $1FC0-$1FFF  a message from the rules (src/rules/rules.inc K_MBUF, k_msg); $1FA7 to $1FBF free
 *   $2000-$5FFF  the level's tables (physical $20, $21); while the interface draws, $2000 the interface's
 *                data page (PHYS_UI) with its banked code at $3800 (text.asm, ptr.asm), $4000 the
 *                inventory's page (PHYS_UIC, $29: inv.asm and its data, mapped by bank) or a shape's page
-*   $6000-$7FFF  the window a native block or a sprite is read through; while the rules run (rcall), their
-*                bank (PHYS_RULES: src/rules/rhead.asm's jump table, CMOC's C and its runtime)
+*   $6000-$7FFF  the window a native block or a sprite is read through
+*   $6000-$DFFF  while the rules run (rcall, kserv): a switched bank, the common bank at $8000, the game state at
+*                $A000 (src/rules/rules.inc: CMOC's C, step N5a)
 *   $6000-$DFFF  while the map is built: the window (tools/nbake.py level_image), the draw lists from
 *                PHYS_WIN, then the piece runs from L_PWIN; then the hidden screen's first 24 KB at $8000
 *   $E000-$FDFF  this program (physical $3F, where Disk BASIC's copy of the ROM was)
@@ -49,7 +50,7 @@
         INCLUDE ui.inc                  the interface's (tools/nui.py ui_bake)
         INCLUDE inv.inc                 the inventory's RAM (inv.asm)
         INCLUDE menu.inc                the camp menu's RAM (menu.asm)
-        INCLUDE rules.inc               the rules' bank (src/rules/rhead.asm: CMOC's C, step N5a)
+        INCLUDE rules.inc               the rules' banks and state (CMOC's C, step N5a)
 
         SECTION code
         EXPORT  start
@@ -66,7 +67,8 @@ H_TBUF          EQU     $1A00           (to $1AFF)
 H_MSG           EQU     $10F6           written for the harness: 1 while a message is printed, then 0
 H_PT            EQU     $10F7           written for the harness: 1 while the pointer's frame work runs, then 0
 H_PF            EQU     $10F8           and 1 while draw moves it to the screen drawn, then 0
-H_RUL           EQU     $10FB           the harness's: n, the dice rolled n times (rtest) from the state at H_TBUF
+H_RUL           EQU     $10FB           the harness's: n, the dice rolled n times (rtest) from the state at H_TBUF;
+*                                       128, the party's check
 uidirty         EQU     $10F0           a level change: 2, the party blocks to draw on the hidden screen before
 *                                       it is shown; 1, to copy from it to the other once it is
 
@@ -205,10 +207,19 @@ start   orcc    #$50
         sta     $FFA2
         lda     #$FF
         sta     <curpg
-        ldx     #R_BSS                  the rules' variables cleared (CMOC's C has no start-up of its own here)
-@rz     clr     ,x+
-        cmpx    #$2000
+        lda     #PHYS_STATE             the game state and the rules' variables cleared (CMOC's C has no
+        sta     $FFA5                   start-up of its own here: src/rules/rules.inc), in slots 5 and 6
+        inca
+        sta     $FFA6
+        ldx     #ST_BASE
+        ldd     #0
+@rz     std     ,x++
+        cmpx    #$E000
         bne     @rz
+        ldd     #$3D3E                  (the slots as Disk BASIC left them)
+        sta     $FFA5
+        stb     $FFA6
+        clr     K_MBUF
         clr     H_RUL
         lda     #1                      level 1 from LEVELS.PAK (START.IMG has the screens and the interface)
         lbsr    loadlvl
@@ -682,17 +693,50 @@ firq    pshs    d,x,u
         puls    d,x,u
         rti
 
-* rcall: X = an entry of the rules' jump table (rules.inc), run with the rules' bank in slot 3 ($6000), the
-* arguments on the stack as CMOC takes them (words, the first on top, popped by the caller); D is its answer.
-* The C may change X, Y and D. The block window's slot is left to be mapped again (curpg)
-rcall   lda     #PHYS_RULES
-        sta     $FFA3
-        lda     #$FF
-        sta     <curpg
+* rcall: X = an entry of the rules (rules.inc R_), the arguments on the stack as CMOC takes them (words, the first
+* on top, popped by the caller); D is the answer. The rules' map (rules.inc): the level's tables in slots 1 and 2,
+* the first switched bank in slot 3 and farcall's stack empty, the common bank in slot 4, the game state in 5 and 6.
+* The C may change X, Y and D; slots 3 to 6 are left holding the rules' (every phase of the kernel maps its own),
+* the block window's to be mapped again (curpg)
+rcall   lda     #PHYS_RB1
+        bsr     rmap
+        sta     R_CUR
+        ldd     #R_BSTK
+        std     R_BSP
         jmp     ,x
 
-* rtest: the harness's check of the dice (H_RUL): the state set from the four bytes at H_TBUF (big-endian),
-* then H_RUL rolls of r_selftest's dice into H_TBUF as words, the state's high word after them at H_TBUF+$FE
+* kserv: a service of the kernel's for the rules (src/rules/rcom.asm): Y = the routine, X its argument; the routine
+* may map anything but the kernel's own RAM and this page. The rules' map back after it, D kept (its answer)
+kserv   lda     R_CUR
+        pshs    a,u
+        jsr     ,y
+        pshs    d
+        lda     2,s
+        bsr     rmap
+        puls    d
+        leas    1,s
+        puls    u,pc
+
+* rmap: the rules' map, A the switched bank for slot 3 (A kept)
+rmap    pshs    a
+        ldd     #PHYS_LEVEL*256+PHYS_LEVEL+1
+        sta     $FFA1
+        stb     $FFA2
+        ldd     #PHYS_STATE*256+PHYS_STATE+1
+        sta     $FFA5
+        stb     $FFA6
+        puls    a
+        ldb     #PHYS_RCOM
+        sta     $FFA3
+        stb     $FFA4
+        ldb     #$FF
+        stb     <curpg
+        rts
+
+* rtest: the harness's checks of the rules (H_RUL, lua/n1.lua N1_RULES): the random state set from the four bytes at
+* H_TBUF (big-endian), then for H_RUL 1 to 127, H_RUL rolls of r_selftest's dice into H_TBUF as words; for 128,
+* r_ptest's party (the six members' hit points into H_TBUF as words; src/rules/party.c). The state's high word
+* after them at H_TBUF+$FE
 rtest   ldd     H_TBUF+2
         pshs    d
         ldd     H_TBUF
@@ -701,6 +745,7 @@ rtest   ldd     H_TBUF+2
         lbsr    rcall
         leas    4,s
         ldb     H_RUL
+        bmi     @p
         clra
         pshs    d
         ldd     #H_TBUF
@@ -708,7 +753,13 @@ rtest   ldd     H_TBUF+2
         ldx     #R_SELFTEST
         lbsr    rcall
         leas    4,s
-        std     H_TBUF+$FE
+        bra     @e
+@p      ldd     #H_TBUF
+        pshs    d
+        ldx     #R_PTEST
+        lbsr    rcall
+        leas    2,s
+@e      std     H_TBUF+$FE
         clr     H_RUL
         rts
 

@@ -354,23 +354,50 @@ if invs > 0 then
   m.screens[":screen"]:snapshot(out .. "/" .. name)
   logw(string.format("%s %d %d %d P=%s X\n", name, c, d, lv, last))
 end
--- N1_RULES "STATE,N ...": the rules' dice (step N5a, src/rules/dice.c, called through the kernel's rcall): the
--- harness writes the random state (big-endian) at $1A00 and N at $10FB; the loop rolls r_selftest's dice N times
--- into $1A00 as words, the state's high word at $1AFE, and clears $10FB. Logged to rules.txt as
--- "STATE N word ... high" (tools/nrules.py check)
+-- N1_RULES "STATE,N ...": the rules' checks (step N5a, src/rules/, called through the kernel's rcall): the harness
+-- writes the random state (big-endian) at $1A00 and N at $10FB; the loop runs the check and clears $10FB. For N 1 to
+-- 127, r_selftest's dice rolled N times into $1A00 as words; logged to rules.txt as "STATE N word ... high". For N
+-- 128, r_ptest's party (src/rules/party.c): the six members' hit points as words, a message printed through the
+-- kernel (k_msg, at $1FC0) and the party blocks drawn again from the table it changed; logged as "STATE 128 before
+-- word ... high message after" (the kernel's party table, 196 bytes at $1700, before and after), then a turn and
+-- NN-PARTY.png with the table and the message (P=, T=: tools/n1check.py). The state's high word is at $1AFE
+-- (tools/nrules.py check)
 local rulesf
+local function mem(a, len)
+  local b = {}
+  for i = 0, len - 1 do b[#b + 1] = string.format("%02x", sp:read_u8(a + i)) end
+  return table.concat(b)
+end
 for st, rn in string.gmatch(os.getenv("N1_RULES") or "", "(%x+),(%d+)") do
   rulesf = rulesf or assert(io.open(out .. "/rules.txt", "w"))
   local v, k = tonumber(st, 16), tonumber(rn)
+  local before = mem(0x1700, 196)
   for i = 0, 3 do sp:write_u8(0x1A00 + i, (v >> (24 - 8 * i)) & 0xFF) end
   sp:write_u8(0x10FB, k)
   local w0 = m.time:as_double()
   while sp:read_u8(0x10FB) ~= 0 and m.time:as_double() - w0 < 5 do emu.wait(0.02) end
+  local dt = m.time:as_double() - w0
   local w = {}
-  for i = 0, k - 1 do w[#w + 1] = string.format("%04x", (sp:read_u8(0x1A00 + 2 * i) << 8) | sp:read_u8(0x1A01 + 2 * i)) end
+  for i = 0, (k == 128 and 6 or k) - 1 do
+    w[#w + 1] = string.format("%04x", (sp:read_u8(0x1A00 + 2 * i) << 8) | sp:read_u8(0x1A01 + 2 * i))
+  end
   w[#w + 1] = string.format("%04x", (sp:read_u8(0x1AFE) << 8) | sp:read_u8(0x1AFF))
-  rulesf:write(string.format("%s %d %s\n", st, k, table.concat(w, " ")))
-  print(string.format("n1: the rules' dice from %s, %d rolls: %.1f ms to the answer", st, k, 1000 * (m.time:as_double() - w0)))
+  if k == 128 then
+    local mlen = 0
+    while mlen < 64 and sp:read_u8(0x1FC0 + mlen) ~= 0 do mlen = mlen + 1 end
+    local msg, after = mem(0x1FC0, mlen), mem(0x1700, 196)
+    rulesf:write(string.format("%s %d %s %s %s %s\n", st, k, before, table.concat(w, " "), msg, after))
+    print(string.format("n1: the rules' party check from %s: %.1f ms to the answer", st, 1000 * dt))
+    n = n + 1
+    press(6, 0x20)
+    c, d, lv = state()
+    local name = string.format("%02d-PARTY.png", n)
+    m.screens[":screen"]:snapshot(out .. "/" .. name)
+    logw(string.format("%s %d %d %d P=%s T=%s\n", name, c, d, lv, after, msg))
+  else
+    rulesf:write(string.format("%s %d %s\n", st, k, table.concat(w, " ")))
+    print(string.format("n1: the rules' dice from %s, %d rolls: %.1f ms to the answer", st, k, 1000 * dt))
+  end
 end
 if rulesf then rulesf:close() end
 log:close()

@@ -1,13 +1,24 @@
 #!/usr/bin/env python3
 """nrules.py: the native rules' builds and checks (step N5a, docs/PLAN.md 4.5; scripts/n1.sh).
 
-  nrules.py map RULES.MAP     lwlink's map of the rules' bank (src/rules/rules.link) checked: the bank below
-                              $8000, the variables inside $1FC0 to $1FFF (src/rules/rules.inc R_BSS), no
-                              initialised data (rwdata, initgl: no start-up runs them); the sizes printed
+  nrules.py files             the rules' C files (src/rules/*.c, by BANKS), for CMOC
+  nrules.py split O           CMOC's assembly of each file (O/rules/NAME.s) made into a bank's (O/rules/NAME.asm):
+                              its sections named for its bank, a call into another switched bank made a call of its
+                              far stub; anything else naming another switched bank's code or constants refused.
+                              Writes O/rules/rtab.asm (the common bank's head, the kernel's ENTRIES in rules.inc's
+                              order; the far stubs; each switched bank's head), O/rules/rules.link and, from the
+                              kernel's map (O/n1.map), O/rules/kern.inc
+  nrules.py plant O           split's planted faults, on a copy of O's assembly: a second switched bank, a call into
+                              it from bank 1 (made a far call) and a constant of it named there (refused)
+  nrules.py map O             lwlink's map of the rules (O/rules.map) checked: each bank's code inside its 8 KB, the
+                              variables inside R_BSS to R_BSS_END, no initialised data (nothing runs CMOC's start-up);
+                              O/RULES.BIN split into one binary a bank (O/RULES-PP.BIN, PP its physical block); the
+                              sizes printed
+  nrules.py banks O           tools/bank.py's arguments for the banks: PP:AAAA=O/RULES-PP.BIN ...
   nrules.py host              the host build (the host's cc, src/rules/*.c and src/rules/host/main.c) at
                               build/rules/rules-host
   nrules.py ref [COUNT]       the host build's r_roll against the decomp's RollDice (082C:0458) on COUNT states
-  nrules.py specs             the harness's checks of the dice (lua/n1.lua N1_RULES): "STATE,N ..."
+  nrules.py specs             the harness's checks (lua/n1.lua N1_RULES): "STATE,N ...", N 128 the party's
   nrules.py check RULES.TXT   the CoCo's words (lua/n1.lua's rules.txt) against the host build's
 """
 from __future__ import annotations
@@ -19,33 +30,299 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 HOST = ROOT / "build" / "rules" / "rules-host"
-BSS, BSS_END, BANK_END = 0x1FC0, 0x2000, 0x8000
-SPECS = ((0x00000001, 64), (0x12345678, 100), (0xDEADBEEF, 127), (0x00000000, 1), (0x7FFFFFFF, 40))
+PAGE = 0x2000
+# the banks: name, physical block (src/rules/rules.inc), CPU address, C files, assembly files (src/rules/). The
+# first is the common bank, mapped in slot 4 whenever the rules run; the others are switched in slot 3
+BANKS = (
+    ("com", 0x1F, 0x8000, ("dice", "kern"), ("rcom",)),
+    ("b1", 0x1E, 0x6000, ("party",), ()),
+)
+# the kernel's entries (src/rules/rules.inc R_, src/kern/n1.asm rcall), in their order at $8000
+ENTRIES = ("r_srand", "r_rand", "r_roll", "r_selftest", "r_ptest")
+# the kernel's addresses the rules' assembly uses (src/rules/rcom.asm)
+KERNEL = ("kserv", "umsg")
+SECTIONS = ("code", "rodata", "rwdata", "initgl")
+CALLS = ("LBSR", "JSR")
+SPECS = ((0x00000001, 64), (0x12345678, 100), (0xDEADBEEF, 127), (0x00000000, 1), (0x7FFFFFFF, 40),
+         (0xCAFEF01E, 128))   # a state that leaves 4 members below their maximum, 2 healed to it
+PTEST = 128
 
 
-def cmd_map(path: str) -> int:
+def rules_inc() -> dict:
+    out = {}
+    for ln in (ROOT / "src" / "rules" / "rules.inc").read_text().splitlines():
+        m = re.match(r"(\w+)\s+EQU\s+\$([0-9A-Fa-f]+)", ln)
+        if m:
+            out[m.group(1)] = int(m.group(2), 16)
+    return out
+
+
+def cmd_files() -> int:
+    print(" ".join(c for b in BANKS for c in b[3]))
+    return 0
+
+
+def parse_s(text: str):
+    """a CMOC file's (or our assembly's) exports, each with the section it is defined in, and its imports"""
+    sec, defs, exports, imports = None, {}, set(), set()
+    for ln in text.splitlines():
+        if ln.startswith("*"):
+            continue
+        m = re.match(r"\s+SECTION\s+(\w+)", ln)
+        if m:
+            sec = m.group(1)
+            continue
+        m = re.match(r"(\S+)\s+(EXPORT|IMPORT)\s*$", ln)
+        if m:
+            (exports if m.group(2) == "EXPORT" else imports).add(m.group(1))
+            continue
+        m = re.match(r"\s+(EXPORT|IMPORT)\s+(\S+)", ln)
+        if m:
+            (exports if m.group(1) == "EXPORT" else imports).update(m.group(2).split(","))
+            continue
+        m = re.match(r"([A-Za-z_][\w.]*)(\s|$)", ln)
+        if m and sec:
+            defs[m.group(1)] = sec
+    return {s: defs.get(s) for s in exports}, imports - exports
+
+
+def cmd_split(o: str) -> int:
+    o = Path(o)
+    rd = o / "rules"
+    inc = rules_inc()
+    bad = []
+    if inc.get("PHYS_RCOM") != BANKS[0][1] or inc.get("RCOM_BASE") != BANKS[0][2]:
+        bad.append("rules.inc's common bank is not BANKS[0]")
+    for k, b in enumerate(BANKS[1:], 1):
+        if inc.get("PHYS_RB%d" % k) != b[1] or inc.get("RB_BASE") != b[2]:
+            bad.append("rules.inc's PHYS_RB%d is not bank %s's" % (k, b[0]))
+    for k, e in enumerate(ENTRIES):
+        name = "R_" + e[2:].upper()
+        if inc.get(name) != BANKS[0][2] + 3 * k:
+            bad.append("rules.inc's %s is not $%04X (ENTRIES)" % (name, BANKS[0][2] + 3 * k))
+    files = []                                  # (bank, name, text, is CMOC's)
+    for bank, phys, base, cs, asms in BANKS:
+        for c in cs:
+            files.append((bank, c, (rd / (c + ".s")).read_text(), True))
+        for a in asms:
+            files.append((bank, a, (ROOT / "src" / "rules" / (a + ".asm")).read_text(), False))
+    where = {}                                  # symbol: (bank, section)
+    parsed = []
+    for bank, name, text, cmoc in files:
+        exp, imp = parse_s(text)
+        for s, sec in exp.items():
+            where[s] = (bank, sec)
+        parsed.append((bank, name, text, cmoc, imp))
+    com = BANKS[0][0]
+    far = {b[0]: set() for b in BANKS[1:]}
+    for e in ENTRIES:
+        if "_" + e not in where:
+            bad.append("the entry %s is defined nowhere" % e)
+        elif where["_" + e][0] != com:
+            far[where["_" + e][0]].add("_" + e)
+    if bad:
+        for b in bad:
+            print("nrules: " + b)
+        return 1
+    for bank, name, text, cmoc, imp in parsed:
+        if not cmoc:
+            continue
+        out = []
+        for ln in text.splitlines():
+            m = re.match(r"(\s+SECTION\s+)(\w+)(.*)", ln)
+            if m and m.group(2) in SECTIONS:
+                ln = "%s%s_%s%s" % (m.group(1), bank, m.group(2), m.group(3))
+            elif not ln.startswith("*") and not re.match(r"\S+\s+(IMPORT|EXPORT)\s*$", ln):
+                fields = ln.split("\t")
+                code = "\t".join(fields[:3])        # label, operation, operand: CMOC's comment is the fourth
+                for s in imp:
+                    if s not in where or not re.search(r"(?<![\w.@$])%s(?![\w.@$])" % re.escape(s), code):
+                        continue
+                    yb, ysec = where[s]
+                    if ysec == "bss" or yb == bank or yb == com:
+                        continue
+                    m2 = re.match(r"(\s+)(%s)(\s+)%s(\s.*)?$" % ("|".join(CALLS), re.escape(s)), ln)
+                    if m2:
+                        ln = "%sLBSR%sfar%s%s" % (m2.group(1), m2.group(3), s, m2.group(4) or "")
+                        far[yb].add(s)
+                    else:
+                        bad.append("%s.c (bank %s) names %s of bank %s other than by a call: %s"
+                                   % (name, bank, s, yb, ln.strip()))
+            out.append(ln)
+        text = "\n".join(out)
+        imports = sorted("far" + s for b in far for s in far[b] if re.search(r"\sfar%s\b" % re.escape(s), text))
+        end = max(k for k, x in enumerate(out) if re.match(r"\s+END\s*$", x))
+        out[end:end] = ["%s\tIMPORT" % s for s in imports]
+        (rd / (name + ".asm")).write_text("\n".join(out) + "\n")
+    # rtab.asm: the common bank's head, the far stubs, each switched bank's head
+    first = lambda e: ("_" + e) if where["_" + e][0] == com else ("far_" + e)
+    t = ["* rtab.asm: written by tools/nrules.py split (do not edit): the rules' entries and far stubs", "",
+         "        SECTION rhead"]
+    t += ["        IMPORT  %s" % first(e) for e in ENTRIES if first(e).startswith("_")]
+    t += ["        lbra    %s" % first(e) for e in ENTRIES]
+    t += ["        ENDSECTION", "", "        SECTION com_code", "        IMPORT  farcall"]
+    heads = []
+    for bank, phys, base, cs, asms in BANKS[1:]:
+        names = sorted(far[bank])
+        heads.append((bank, names))
+        for k, s in enumerate(names):
+            t += ["        EXPORT  far%s" % s, "far%s ldx     #$%04X" % (s, base + 3 * k),
+                  "        ldb     #$%02X" % phys, "        lbra    farcall"]
+    t += ["        ENDSECTION"]
+    for bank, names in heads:
+        t += ["", "        SECTION %s_head" % bank] + ["        IMPORT  %s" % s for s in names]
+        t += ["        lbra    %s" % s for s in names] + ["        ENDSECTION"]
+    (rd / "rtab.asm").write_text("\n".join(t) + "\n")
+    # the link script
+    ln = ["section rhead load %X" % BANKS[0][2]]
+    ln += ["section %s" % s for sec in SECTIONS for s in ("%s_%s" % (com, sec), sec)]
+    for bank, phys, base, cs, asms in BANKS[1:]:
+        ln += ["section %s_head load %X" % (bank, base)] + ["section %s_%s" % (bank, s) for s in SECTIONS]
+    ln += ["section bss,bss load %X" % inc["R_BSS"]]
+    (rd / "rules.link").write_text("\n".join(ln) + "\n")
+    # the kernel's addresses
+    kmap = {}
+    for line in (o / "n1.map").read_text().splitlines():
+        m = re.match(r"Symbol: (\S+) \(.+\) = ([0-9A-F]+)", line)
+        if m:
+            kmap[m.group(1)] = int(m.group(2), 16)
+    with open(rd / "kern.inc", "w") as f:
+        f.write("* the kernel's addresses for the rules, from %s by tools/nrules.py split (do not edit)\n" % (o / "n1.map"))
+        for k in KERNEL:
+            if k not in kmap:
+                bad.append("the kernel's map has no %s" % k)
+            else:
+                f.write("%-15s EQU     $%04X\n" % (k, kmap[k]))
+    for b in bad:
+        print("nrules: " + b)
+    print("nrules: %d C files and %d of assembly in %d banks; far entries: %s" % (
+        sum(len(b[3]) for b in BANKS), sum(len(b[4]) for b in BANKS), len(BANKS),
+        ", ".join("%s %s" % (b, " ".join(sorted(s[1:] for s in far[b]))) for b in far)))
+    return 1 if bad else 0
+
+
+def cmd_plant(o: str) -> int:
+    import shutil
+    global BANKS, rules_inc
+    o = Path(o)
+    t = o / "plant"
+    shutil.rmtree(t, ignore_errors=True)
+    (t / "rules").mkdir(parents=True)
+    for b in BANKS:
+        for c in b[3]:
+            shutil.copy(o / "rules" / (c + ".s"), t / "rules")
+    shutil.copy(o / "n1.map", t)
+    (t / "rules" / "plant.s").write_text("\tSECTION\tcode\n_r_x\tEXPORT\n_r_x\tEQU\t*\n\tRTS\n\tENDSECTION\n"
+                                         "\tSECTION\trodata\n_r_tab\tEXPORT\n_r_tab\tEQU\t*\n\tFCB\t1\n\tENDSECTION\n\tEND\n")
+    victim = BANKS[1][3][0]
+    s = (t / "rules" / (victim + ".s")).read_text()
+    s = s.replace("\tSECTION\tcode\n", "\tSECTION\tcode\n_r_x\tIMPORT\n_r_tab\tIMPORT\n"
+                  "\tLBSR\t_r_x\t\tthe planted call\n\tLEAX\t_r_tab,PCR\tthe planted reference\n", 1)
+    (t / "rules" / (victim + ".s")).write_text(s)
+    keep_banks, keep_inc = BANKS, rules_inc
+    inc = rules_inc()
+    inc["PHYS_RB%d" % len(BANKS)] = 0x1D
+    BANKS = BANKS + (("plant", 0x1D, BANKS[1][2], ("plant",), ()),)
+    rules_inc = lambda: inc
+    import contextlib
+    import io
+    buf = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(buf):
+            rc = cmd_split(str(t))
+    finally:
+        BANKS, rules_inc = keep_banks, keep_inc
+    asm = (t / "rules" / (victim + ".asm")).read_text()
+    called = "\tLBSR\tfar_r_x" in asm and "far_r_x\tIMPORT" in asm
+    refused = rc == 1 and "names _r_tab of bank plant other than by a call" in buf.getvalue()
+    shutil.rmtree(t)
+    print("nrules: the planted call %s, the planted reference %s" % ("made far" if called else "NOT made far",
+                                                                      "refused" if refused else "NOT refused"))
+    return 0 if called and refused else 1
+
+
+def segments(b: bytes):
+    out, i = [], 0
+    while b[i] == 0:
+        n, a = int.from_bytes(b[i + 1:i + 3], "big"), int.from_bytes(b[i + 3:i + 5], "big")
+        out.append((a, b[i + 5:i + 5 + n]))
+        i += 5 + n
+    if b[i] != 0xFF:
+        raise SystemExit("nrules: RULES.BIN is not a DECB binary")
+    return out
+
+
+def section_bank(name: str) -> str:
+    if name in ("rhead",) + SECTIONS:
+        return BANKS[0][0]
+    if name == "bss":
+        return "bss"
+    for b in BANKS:
+        if name.startswith(b[0] + "_"):
+            return b[0]
+    return "?"
+
+
+def cmd_map(o: str) -> int:
+    o = Path(o)
+    inc = rules_inc()
     secs = []
-    for ln in Path(path).read_text().splitlines():
+    for ln in (o / "rules.map").read_text().splitlines():
         m = re.match(r"Section: (\S+) \((.+)\) load at ([0-9A-F]+), length ([0-9A-F]+)", ln)
         if m:
             secs.append((m.group(1), m.group(2), int(m.group(3), 16), int(m.group(4), 16)))
     bad = []
-    size = {}
+    info = {b[0]: {"c": 0, "rt": 0, "tab": 0, "end": b[2]} for b in BANKS}
+    nbss = 0
     for name, obj, at, n in secs:
-        size[name] = size.get(name, 0) + n
-        if name == "bss":
-            if not (BSS <= at and at + n <= BSS_END):
-                bad.append("%s's variables at $%04X to $%04X, outside $%04X to $%04X" % (obj, at, at + n - 1, BSS, BSS_END - 1))
-        elif name in ("rwdata", "initgl"):
-            if n:
-                bad.append("%s has %d bytes of %s: the rules' variables may not be initialised" % (obj, n, name))
-        elif at + n > BANK_END:
-            bad.append("%s's %s ends at $%04X, past the bank" % (obj, name, at + n - 1))
-    runtime = sum(n for name, obj, at, n in secs if name == "code" and obj.endswith(".void_o"))
-    end = max(at + n for name, obj, at, n in secs if name != "bss")
-    print("nrules: the bank $6000 to $%04X (%d bytes, %d free): %d of C, %d of CMOC's runtime, %d of tables; "
-          "%d bytes of variables" % (end - 1, end - 0x6000, BANK_END - end, size.get("code", 0) - runtime, runtime,
-                                     size.get("rodata", 0), size.get("bss", 0)))
+        bank = section_bank(name)
+        if bank == "bss":
+            nbss += n
+            if not (inc["R_BSS"] <= at and at + n <= inc["R_BSS_END"]):
+                bad.append("%s's variables at $%04X to $%04X, outside $%04X to $%04X"
+                           % (obj, at, at + n - 1, inc["R_BSS"], inc["R_BSS_END"] - 1))
+            continue
+        if bank == "?":
+            bad.append("%s's section %s is in no bank" % (obj, name))
+            continue
+        base = next(b[2] for b in BANKS if b[0] == bank)
+        if name.endswith(("rwdata", "initgl")) and n:
+            bad.append("%s has %d bytes of %s: the rules' variables may not be initialised" % (obj, n, name))
+        if n and not (base <= at and at + n <= base + PAGE):
+            bad.append("%s's %s at $%04X to $%04X, outside bank %s ($%04X to $%04X)"
+                       % (obj, name, at, at + n - 1, bank, base, base + PAGE - 1))
+        d = info[bank]
+        if obj.endswith(".void_o"):
+            d["rt"] += n
+        elif name.endswith("rodata"):
+            d["tab"] += n
+        else:
+            d["c"] += n
+        d["end"] = max(d["end"], at + n)
+    # the binary split by bank: its segments come in the map's order of sections
+    data = [s for s in secs if s[3] and section_bank(s[0]) != "bss"]
+    out = {b[0]: [] for b in BANKS}
+    i = 0
+    for a, d in segments((o / "RULES.BIN").read_bytes()):
+        if not d:
+            continue
+        pos, bank = a, None
+        while pos < a + len(d):
+            if i >= len(data) or data[i][2] != pos:
+                raise SystemExit("nrules: RULES.BIN's segment at $%04X does not follow the map" % a)
+            sb = section_bank(data[i][0])
+            if bank not in (None, sb):
+                raise SystemExit("nrules: RULES.BIN's segment at $%04X spans banks %s and %s" % (a, bank, sb))
+            bank, pos, i = sb, pos + data[i][3], i + 1
+        out[bank].append((a, d))
+    for bank, phys, base, cs, asms in BANKS:
+        b = b"".join(bytes([0]) + len(d).to_bytes(2, "big") + a.to_bytes(2, "big") + d for a, d in out[bank])
+        (o / ("RULES-%02X.BIN" % phys)).write_bytes(b + bytes([0xFF, 0, 0, 0, 0]))
+        d = info[bank]
+        print("nrules: bank %s (block %02X) $%04X to $%04X: %d bytes, %d free: %d of code, %d of CMOC's runtime, "
+              "%d of tables" % (bank, phys, base, d["end"] - 1, d["end"] - base, base + PAGE - d["end"], d["c"],
+                                d["rt"], d["tab"]))
+    print("nrules: %d bytes of variables at $%04X" % (nbss, inc["R_BSS"]))
     for b in bad:
         print("nrules: " + b)
     return 1 if bad else 0
@@ -60,7 +337,6 @@ def cmd_host() -> int:
 
 
 def host(*args) -> str:
-    cmd_host()
     return subprocess.run([str(HOST)] + [str(a) for a in args], check=True, capture_output=True, text=True).stdout
 
 
@@ -72,28 +348,45 @@ def cmd_ref(count: int) -> int:
 
 
 def cmd_check(path: str) -> int:
+    cmd_host()
     rows = [ln.split() for ln in Path(path).read_text().splitlines() if ln.strip()]
     if len(rows) != len(SPECS):
-        print("nrules: %d checks of the dice in %s, %d asked for" % (len(rows), path, len(SPECS)))
+        print("nrules: %d checks in %s, %d asked for" % (len(rows), path, len(SPECS)))
         return 1
-    bad = 0
+    bad = rolls = 0
     for (state, n), row in zip(SPECS, rows):
-        want = host("dice", "%08x" % state, n).split()
-        got = row[2:]
+        if n == PTEST:
+            what = "the party"
+            want = host("ptest", "%08x" % state, row[2]).split()
+            got = row[3:]
+        else:
+            what = "%d rolls" % n
+            rolls += n
+            want = host("dice", "%08x" % state, n).split()
+            got = row[2:]
         if row[0] != "%08x" % state or int(row[1]) != n or got != want:
             bad += 1
             k = next((i for i, (a, b) in enumerate(zip(got, want)) if a != b), min(len(got), len(want)))
-            print("nrules: state %08x, %d rolls: the CoCo's word %d is %s, the host's %s"
-                  % (state, n, k, got[k] if k < len(got) else "missing", want[k] if k < len(want) else "missing"))
-    print("nrules: %d checks of the dice (%d rolls) on the CoCo, %d differ from the host build"
-          % (len(rows), sum(n for _, n in SPECS), bad))
+            print("nrules: state %08x, %s: the CoCo's word %d is %s, the host's %s"
+                  % (state, what, k, got[k] if k < len(got) else "missing", want[k] if k < len(want) else "missing"))
+    print("nrules: %d checks on the CoCo (%d rolls of the dice; the party wounded and healed), %d differ from the "
+          "host build" % (len(rows), rolls, bad))
     return 1 if bad else 0
 
 
 def main(argv) -> int:
     what = argv[1] if len(argv) > 1 else ""
+    if what == "files":
+        return cmd_files()
+    if what == "split" and len(argv) == 3:
+        return cmd_split(argv[2])
+    if what == "plant" and len(argv) == 3:
+        return cmd_plant(argv[2])
     if what == "map" and len(argv) == 3:
         return cmd_map(argv[2])
+    if what == "banks" and len(argv) == 3:
+        print(" ".join("%02X:%04X=%s/RULES-%02X.BIN" % (b[1], b[2], argv[2], b[1]) for b in BANKS))
+        return 0
     if what == "host":
         return cmd_host()
     if what == "ref":

@@ -1420,7 +1420,7 @@ CODE_AT = 0x3800             # the data page's last 2 KB: the interface's banked
 MEMBER = 32                  # a member's record in the program's party table (src/kern/ui.asm P_ fields)
 NO_ITEM = 0xFF
 PHYS_UIC = 0x29              # the inventory's page (step N4d): its code at $4000 (src/kern/inv.asm), its data from INV_DATA
-INV_DATA = 0x4900            # (the window's eighth block, which no level used: tools/nbake.py WIN_MAX is 7)
+INV_DATA = 0x4900            # (the window's eighth block, which no level uses: tools/nbake.py WIN_MAX is 5)
 INV_REC = 32                 # a member's inventory in the program's table (src/kern/inv.asm I_ fields)
 PANEL_LINES = 168            # the inventory's area: x 176 to 319, lines 0 to 167 (RedrawMember case 1's CopyRegion)
 

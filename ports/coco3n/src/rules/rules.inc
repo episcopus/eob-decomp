@@ -1,7 +1,31 @@
-* rules.inc: the rules' bank as the kernel calls it (step N5a, src/rules/rhead.asm, src/kern/n1.asm rcall)
-PHYS_RULES      EQU     $1F             the bank's physical block (tools/nbake.py PHYS_RULES), at $6000 while it runs
-R_SRAND         EQU     $6000           r_srand(hi, lo): the random state (src/rules/dice.c)
-R_RAND          EQU     $6003           r_rand(): the next random number, 0 to 32767
-R_ROLL          EQU     $6006           r_roll(count, sides, bonus): RollDice (082C:0458)
-R_SELFTEST      EQU     $6009           r_selftest(out, n): the harness's check of the dice (lua/n1.lua)
-R_BSS           EQU     $1FC0           the rules' variables, to $1FFF (src/rules/rules.link), cleared at boot
+* rules.inc: the rules as the kernel and their own assembly see them (step N5a, docs/PLAN.md 4.5; src/kern/n1.asm
+* rcall and kserv, src/rules/rcom.asm). tools/nbake.py reads the PHYS_ lines, tools/nrules.py the R_ entries.
+*
+* The CPU's map while the rules run (rcall):
+*   $2000-$5FFF  the level's tables (PHYS_LEVEL): the maze and the monsters are the rules' data too
+*   $6000-$7FFF  a switched bank (R_CUR): PHYS_RB1 on entry, another through farcall
+*   $8000-$9FFF  the common bank (PHYS_RCOM): the kernel's entries (R_), farcall, the stubs, CMOC's runtime, the
+*                C every bank calls (the dice)
+*   $A000-$DFFF  the game state (PHYS_STATE, two blocks, cleared at boot): src/rules/state.h
+PHYS_RCOM       EQU     $1F             the common bank's physical block
+PHYS_RB1        EQU     $1E             the first switched bank's
+PHYS_STATE      EQU     $39             the game state's first block (and $3A)
+RCOM_BASE       EQU     $8000
+RB_BASE         EQU     $6000
+* the kernel's entries, the common bank's head (tools/nrules.py ENTRIES writes it in this order: LBRA each)
+R_SRAND         EQU     $8000           r_srand(hi, lo): the random state (src/rules/dice.c)
+R_RAND          EQU     $8003           r_rand(): the next random number, 0 to 32767
+R_ROLL          EQU     $8006           r_roll(count, sides, bonus): RollDice (082C:0458)
+R_SELFTEST      EQU     $8009           r_selftest(out, n): the harness's check of the dice (lua/n1.lua)
+R_PTEST         EQU     $800C           r_ptest(out): the harness's check of the party (src/rules/party.c)
+* the game state's blocks (src/rules/state.h struct GameState), then the rules' own
+ST_BASE         EQU     $A000           the characters, the header, the items, the options, the spell items
+R_BSS           EQU     $C200           the C's variables (src/rules/*.c), to R_BSS_END
+R_BSS_END       EQU     $DF00
+R_BSTK          EQU     $DF00           farcall's stack: three bytes a call (the caller's bank, its return), to R_CUR
+R_CUR           EQU     $DFF0           the switched bank in slot 3
+R_BSP           EQU     $DFF2           farcall's stack pointer (word)
+* in the kernel's RAM, always mapped
+K_MBUF          EQU     $1FC0           a message from the rules (k_msg), 0-ended, to $1FFF
+K_PARTY         EQU     $1700           the kernel's party table (src/kern/ui.asm PARTY): 32 bytes a member
+K_UIDIRTY       EQU     $10F0           2: the party blocks drawn again (src/kern/n1.asm uidirty)

@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import struct
 import sys
 from pathlib import Path
@@ -710,15 +711,38 @@ WIN_BASE = 0x6000            # the window (slots 3 to 6): the draw lists, then t
 WIN_SIZE = 0x8000
 PHYS_LEVEL = 0x20            # the level's tables, two blocks
 PHYS_WIN = 0x22              # the window's first physical block; it takes as many as it needs, up to WIN_MAX
-WIN_MAX = 6                  # (the eighth, 29h, is the inventory's page since step N4d: tools/nui.py PHYS_UIC; the
-                             # seventh, 28h, the camp menu's since step N4f, PHYS_MENU: a level's window takes at most 5)
+WIN_MAX = 5                  # (no level's window takes more: the sixth, 27h, is a rules bank's since step N5a, RESERVED; the
+                             # seventh, 28h, the camp menu's since N4f, PHYS_MENU; the eighth, 29h, the inventory's since N4d,
+                             # tools/nui.py PHYS_UIC)
 PHYS_UI = 0x2A               # the interface's pages for the whole game (step N4, docs/PLAN.md 4.4), six blocks
-PHYS_RULES = 0x1F            # the rules' first code bank (step N5a, src/rules/rules.inc): CMOC's C, at $6000 while it runs
-# the physical blocks a level's native blocks and sprites may take, in order: below the tables (but the rules' bank), the six that
-# boot1 runs in (free once the program runs; START.IMG has the screens and the interface, the program reads
-# level 1 itself), then the window's that it leaves, from the last down
-FREE_PAGES = (list(range(0x00, PHYS_RULES)) + list(range(0x39, 0x3F))
+
+
+def _rules_inc() -> dict:
+    out = {}
+    for ln in (Path(__file__).resolve().parent.parent / "src" / "rules" / "rules.inc").read_text().splitlines():
+        m = re.match(r"(PHYS_\w+)\s+EQU\s+\$([0-9A-Fa-f]+)", ln)
+        if m:
+            out[m.group(1)] = int(m.group(2), 16)
+    return out
+
+
+_RI = _rules_inc()
+PHYS_RULES = _RI["PHYS_RCOM"]  # the rules' common bank (step N5a, src/rules/rules.inc), at $8000 while they run
+# the rules' banks in use (the common one, then PHYS_RB1, ...): START.IMG carries them, tools/bank.py fills them
+RULES_PAGES = [PHYS_RULES] + [_RI["PHYS_RB%d" % k] for k in range(1, 10) if "PHYS_RB%d" % k in _RI]
+# the page budget (docs/MEMORY.md section 4, settled in N5a against the worst level, 3 and 6: 27 pages of blocks and
+# sprites, a window of 5): what no level may take
+RESERVED = {
+    0x1B: "rules' code", 0x1C: "rules' code", 0x1D: "rules' code", 0x1E: "rules' code", 0x1F: "rules' common bank",
+    0x27: "rules' code",
+    _RI["PHYS_STATE"]: "game state", _RI["PHYS_STATE"] + 1: "game state",
+    0x3B: "overlay area (cold code, M3)", 0x3C: "overlay area (cold code, M3)", 0x3D: "sound (N8)", 0x3E: "spare",
+}
+# the physical blocks a level's native blocks and sprites may take, in order: below the tables (but the rules'), then
+# the window's that it leaves, from the last down
+FREE_PAGES = ([k for k in range(0x00, PHYS_LEVEL) if k not in RESERVED]
               + list(range(PHYS_WIN + WIN_MAX - 1, PHYS_WIN - 1, -1)))
+assert not set(RULES_PAGES) - set(RESERVED) and not set(FREE_PAGES) & set(RESERVED)
 BWIN_BASE = 0x6000           # the block window, where the program reads native blocks and sprites
 DK_MAX = 63                  # decorated wall types and doors a level may have (L_DEC's rows)
 NFACE = 3                    # a slot's draw lists: its first face (B), its second (A), its door
@@ -1098,8 +1122,9 @@ def cmd_level(a) -> int:
     for k, pg in ui:
         blocks.append(pg)
         phys.append(k)
-    blocks.append(bytes(PAGE))      # the rules' bank, empty: tools/bank.py writes RULES.BIN into it
-    phys.append(PHYS_RULES)
+    for k in RULES_PAGES:           # the rules' banks, empty: tools/bank.py writes them (tools/nrules.py map)
+        blocks.append(bytes(PAGE))
+        phys.append(k)
     (out / "START.IMG").write_bytes(image(blocks, phys))
     with open(out / "ui.inc", "w") as f:
         f.write("* the interface's symbols, from tools/nui.py ui_bake (do not edit)\n")

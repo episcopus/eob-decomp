@@ -11,12 +11,12 @@
 source "$(dirname "$0")/lib.sh"
 cd "$ROOT"
 O=build/n1
-RULES_C="dice"                          # the rules' C (src/rules/), CMOC's flags as the bake-off chose (docs/PLAN.md 4.5)
-CMOC_FLAGS="-O2 -fomit-frame-pointer"
+CMOC_FLAGS="-O2 -fomit-frame-pointer"   # CMOC's flags as the bake-off chose (docs/PLAN.md 4.5)
 what=${1:-build}
 
 build() {
-  mkdir -p $O
+  mkdir -p $O/rules
+  RULES_C=$("$PY" tools/nrules.py files)  # the rules' C (src/rules/), in their banks (tools/nrules.py BANKS)
   "$PY" tools/nbake.py level 1 $O --png > $O/bake.log
   if [ ! -f $O/LEVELS.PAK ] || [ tools/nbake.py -nt $O/LEVELS.PAK ] || [ tools/npal.py -nt $O/LEVELS.PAK ] || [ tools/nslots.py -nt $O/LEVELS.PAK ] || [ tools/nui.py -nt $O/LEVELS.PAK ]; then
     "$PY" tools/nbake.py levels $O/LEVELS.PAK
@@ -30,17 +30,21 @@ build() {
     lwasm --6809 -fobj -I$O -Isrc/kern -o $O/inv.o --list=$O/inv.lst --symbols src/kern/inv.asm
     lwasm --6809 -fobj -I$O -Isrc/kern -o $O/menu.o --list=$O/menu.lst --symbols src/kern/menu.asm
     lwlink --format=decb --script=src/kern/n1.link --map=$O/n1.map -o $O/GAME.BIN $O/n1.o $O/ui.o $O/text.o $O/ptr.o $O/inv.o $O/menu.o $O/ide.o
-    for c in $RULES_C; do cmoc --void-target $CMOC_FLAGS -c -o $O/\$c.o src/rules/\$c.c; done
-    lwasm --6809 -fobj -o $O/rhead.o src/rules/rhead.asm
-    lwlink --format=decb --script=src/rules/rules.link --map=$O/rules.map -o $O/RULES.BIN -L/usr/local/share/cmoc/lib \
-      $O/rhead.o $(for c in $RULES_C; do printf '%s ' $O/$c.o; done)-lcmoc-crt-void
+    (cd $O/rules && for c in $RULES_C; do cmoc --void-target $CMOC_FLAGS -S /work/src/rules/\$c.c; done)
     lwasm --6809 -fobj -Isrc/kern -o $O/boot1.o src/boot/boot1.asm
     lwlink --format=decb --script=src/boot/boot1.link --map=$O/boot1.map -o $O/BOOT1.BIN $O/boot1.o $O/ide.o
     rm -f $O/BOOT.DSK
     decb dskini $O/BOOT.DSK
     decb copy -2 -b $O/BOOT1.BIN $O/BOOT.DSK,BOOT.BIN"
-  "$PY" tools/nrules.py map $O/rules.map
-  "$PY" tools/bank.py $O/GAME.BIN $O/START.IMG $O/RULES.BIN
+  "$PY" tools/nrules.py split $O         # the banks: far calls, the heads, the link script, the kernel's addresses
+  "$PY" tools/nrules.py plant $O         # and split's planted faults caught
+  docker_run sh -c "set -e
+    for f in $RULES_C rtab; do lwasm --6809 -fobj -Isrc/rules -o $O/rules/\$f.o $O/rules/\$f.asm; done
+    lwasm --6809 -fobj -Isrc/rules -I$O/rules -o $O/rules/rcom.o src/rules/rcom.asm
+    lwlink --format=decb --script=$O/rules/rules.link --map=$O/rules.map -o $O/RULES.BIN -L/usr/local/share/cmoc/lib \
+      $O/rules/rtab.o $O/rules/rcom.o $(for c in $RULES_C; do printf '%s ' $O/rules/$c.o; done)-lcmoc-crt-void"
+  "$PY" tools/nrules.py map $O
+  "$PY" tools/bank.py $O/GAME.BIN $O/START.IMG $("$PY" tools/nrules.py banks $O)
   "$PY" tools/card.py image $O/CARD.IMG --file GAME.BIN=$O/GAME.BIN --file START.IMG=$O/START.IMG --file LEVELS.PAK=$O/LEVELS.PAK --chs $O/chs.txt
   echo "n1: $(cat $O/bake.log)"
   echo "n1: GAME.BIN $(wc -c < $O/GAME.BIN) bytes, START.IMG $(wc -c < $O/START.IMG) bytes"

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """bank.py: the interface's code into its pages (steps N4b, N4d; scripts/n1.sh build).
 
-  bank.py GAME.BIN START.IMG [RULES.BIN]
+  bank.py GAME.BIN START.IMG [PP:AAAA=RULES-PP.BIN ...]
 
 lwlink links the program at $E000, the interface's banked code (src/kern/text.asm and ptr.asm, section
 uitext) at $3800, where the interface's data page (PHYS_UI) sits while the interface draws (src/kern/ui.asm
@@ -10,9 +10,9 @@ uion), and the inventory's (src/kern/inv.asm, section uicode) at $4000, where n1
 segments between $2000 and $5FFF out of GAME.BIN and writes them into START.IMG's blocks (tools/nbake.py
 image: a header sector, the count and each block's physical number, then 16 sectors a block). The data
 page's tables end below $3800 and the inventory's data starts at $4900 (tools/nui.py INV_DATA); the bytes
-under the code must be zero before. RULES.BIN (step N5a) is the rules' bank, linked apart at $6000
-(src/rules/rules.link: the jump table, CMOC's C and its runtime): every segment of it goes to its block
-(PHYS_RULES, src/rules/rules.inc), none elsewhere.
+under the code must be zero before. Each PP:AAAA=FILE (step N5a) is one of the rules' banks, physical block PP
+mapped at AAAA while the rules run (src/rules/rules.inc), its binary split by tools/nrules.py map from the rules'
+one link: every segment of it goes to that block, none elsewhere.
 """
 from __future__ import annotations
 
@@ -24,7 +24,6 @@ PAGE = 8192
 # (two banks share the CPU's $4000: the inventory's page and, from step N4f, the camp menu's, PHYS_MENU, whose code
 # is linked at $5400 above its data, src/kern/menu.asm; a segment goes to the bank whose code range holds it)
 BANKS = ((0x2A, 0x2000, 0x3800, 0x4000), (0x29, 0x4000, 0x4000, 0x4900), (0x28, 0x4000, 0x5400, 0x6000))
-RULES = (0x1F, 0x6000, 0x6000, 0x8000)      # the rules' bank: its block, mapped at $6000 (src/kern/n1.asm rcall)
 
 
 def segments(b: bytes):
@@ -35,7 +34,7 @@ def segments(b: bytes):
         out.append((a, b[i + 5:i + 5 + n]))
         i += 5 + n
     if b[i] != 0xFF:
-        raise SystemExit("bank: GAME.BIN is not a DECB binary")
+        raise SystemExit("bank: not a DECB binary")
     return out, int.from_bytes(b[i + 3:i + 5], "big")
 
 
@@ -45,12 +44,17 @@ def main(argv) -> int:
     img = bytearray(start.read_bytes())
     phys = list(img[1:1 + img[0]])
     keep = []
-    used = {b[0]: 0 for b in BANKS + (RULES,)}
-    rules = segments(Path(argv[3]).read_bytes())[0] if len(argv) > 3 else []
-    for a, d, from_rules in [(a, d, False) for a, d in segs] + [(a, d, True) for a, d in rules]:
+    rules, rbanks = [], []
+    for arg in argv[3:]:                    # PP:AAAA=FILE, a rules bank
+        k, f = arg.split("=", 1)
+        blk, lo = (int(v, 16) for v in k.split(":"))
+        rbanks.append((blk, lo, lo, lo + PAGE))
+        rules += [(a, d, rbanks[-1]) for a, d in segments(Path(f).read_bytes())[0]]
+    used = {b[0]: 0 for b in BANKS + tuple(rbanks)}
+    for a, d, rbank in [(a, d, None) for a, d in segs] + rules:
         if not d:
             continue
-        bank = [RULES] if from_rules else [b for b in BANKS if b[2] <= a < b[3]]
+        bank = [rbank] if rbank else [b for b in BANKS if b[2] <= a < b[3]]
         if not bank:
             if 0x2000 <= a < 0x6000:
                 raise SystemExit("bank: a segment at $%04X is in no bank's code range" % a)
@@ -70,7 +74,7 @@ def main(argv) -> int:
     out += bytes([0xFF, 0, 0]) + entry.to_bytes(2, "big")
     game.write_bytes(out)
     start.write_bytes(bytes(img))
-    for blk, lo, code, hi in BANKS + ((RULES,) if rules else ()):
+    for blk, lo, code, hi in BANKS + tuple(rbanks):
         print("bank: %d bytes of banked code at $%04X in block %02X (%d free)" % (used[blk], code, blk, hi - code - used[blk]))
     return 0
 

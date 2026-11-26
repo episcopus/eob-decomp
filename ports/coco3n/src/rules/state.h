@@ -1,0 +1,109 @@
+/* state.h: the game state (step N5a, docs/PLAN.md 4.5), two physical blocks at $A000 to $DFFF while the rules run
+   (src/rules/rules.inc PHYS_STATE, ST_BASE), cleared at boot. The records are the decomp's (src/EOB.H, whitepaper
+   5.11.1), field for field and at the same offsets, and the blocks are in EOBDATA.SAV's order without LEVELS.TMP:
+   the six characters, the 64-byte header, the 500 items, the three options, the six spell items' types. A field
+   of two or four bytes is the CoCo's order (big-endian) on the CoCo and the host's in the host build, so a save
+   from the PC is read field by field (N7). */
+#ifndef STATE_H
+#define STATE_H
+
+#ifdef RULES_HOST
+#pragma pack(push, 1)
+#endif
+
+/* the 243-byte character records (gChars, ds:F580) */
+struct CharRec {
+    s8 index;                   /* +00 */
+    u8 status;                  /* +01: bit 0 alive, 1 poisoned, 2 paralysed */
+    char name[11];              /* +02 */
+    s8 strength;                /* +0D */
+    s8 baseStrength;            /* +0E */
+    s8 strengthPct;             /* +0F */
+    s8 baseStrengthPct;         /* +10 */
+    s8 intelligence;            /* +11 */
+    s8 m12;                     /* +12 */
+    s8 wisdom;                  /* +13 */
+    s8 m14;                     /* +14 */
+    s8 dexterity;               /* +15 */
+    s8 m16;                     /* +16 */
+    s8 constitution;            /* +17 */
+    s8 m18;                     /* +18 */
+    s8 charisma;                /* +19 */
+    s8 m1A;                     /* +1A */
+    s8 hp;                      /* +1B */
+    s8 maxHp;                   /* +1C */
+    s8 armorClass;              /* +1D */
+    s8 m1E;                     /* +1E: bit n, hand n busy */
+    s8 race;                    /* +1F */
+    s8 classIndex;              /* +20 */
+    s8 alignment;               /* +21 */
+    s8 portraitIndex;           /* +22 */
+    u8 food;                    /* +23 */
+    s8 levels[3];               /* +24 */
+    u32 experience[3];          /* +27 */
+    u8 portrait[4];             /* +33: the PC's far pointer to the picture; not used here */
+    s8 mageSpells[30];          /* +37 */
+    s8 clericSpells[30];        /* +55 */
+    s32 spellBook;              /* +73 */
+    s16 items[27];              /* +77 */
+    u32 timers[10];             /* +AD */
+    s8 mD5[10];                 /* +D5 */
+    s8 mDF;                     /* +DF */
+    s8 mE0;                     /* +E0 */
+    s8 padE1;                   /* +E1 */
+    s8 mE2;                     /* +E2 */
+    s32 effectFlags;            /* +E3 */
+    s8 lastDamage;              /* +E7 */
+    s8 lastAction[11];          /* +E8 */
+};
+
+/* the 14-byte item records (gItems, ds:8DD0) */
+struct ItemRecord {
+    s8 nameIndex;               /* +0 */
+    s8 identifiedNameIndex;     /* +1 */
+    u8 flags;                   /* +2 */
+    s8 icon;                    /* +3 */
+    s8 type;                    /* +4 */
+    s8 cellPos;                 /* +5 */
+    s16 key;                    /* +6: -2 a free record */
+    s16 prevLink;               /* +8 */
+    s16 nextLink;               /* +A */
+    s8 level;                   /* +C */
+    s8 value;                   /* +D */
+};
+
+/* the header (ds:FBC8 to ds:FC07) */
+struct GameHdr {
+    s16 curLevel;               /* +00: gCurLevel, 1 to 12 */
+    s16 partyCell;              /* +02: gPartyCell */
+    s16 partyDir;               /* +04: gPartyDir */
+    s16 mouseItem;              /* +06: gMouseItem */
+    u16 savedLevels;            /* +08: gSavedLevels */
+    u16 spellFlags;             /* +0A: the party's spell flags */
+    u32 levelFlags[12];         /* +0C: gLevelFlags, indexed by gCurLevel (level 12's are gameFlags) */
+    u32 gameFlags;              /* +3C: gGameFlags */
+};
+
+struct GameState {
+    struct CharRec chars[6];    /* $A000 */
+    struct GameHdr hdr;         /* $A5B2 */
+    struct ItemRecord items[500]; /* $A5F2 */
+    u8 options[3];              /* $C14A: gTunesOn, gSoundOn, gBarGraphsOn */
+    u8 spellItemTypes[6][16];   /* $C14D */
+};
+
+#ifdef RULES_HOST
+#pragma pack(pop)
+extern struct GameState g_state;
+#define G (&g_state)
+#else
+#define G ((struct GameState *)0xA000)
+#endif
+
+/* the sizes the decomp's records have (a negative array if not) */
+typedef char state_check_char[sizeof(struct CharRec) == 243 ? 1 : -1];
+typedef char state_check_item[sizeof(struct ItemRecord) == 14 ? 1 : -1];
+typedef char state_check_hdr[sizeof(struct GameHdr) == 64 ? 1 : -1];
+typedef char state_check_all[sizeof(struct GameState) == 0x21AD ? 1 : -1];  /* to $C1AC, below R_BSS */
+
+#endif

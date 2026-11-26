@@ -628,26 +628,46 @@ the floor). N5c: the clock and the timed effects (food, poison, durations). N5d:
 attacks). N5e: combat (melee, missiles, thrown items, the damage shown). N5f: spells (slots, the spell menu's nodes,
 the effects). Keyboard play (the keys through the nodes, the hand cursor, "Mouse is ON") goes with N5b.
 
-**N5a so far** (2026-11-26): the rules' first bank. The rules' C is in `src/rules/` (`rules.h`: the types, the two
-writing rules), compiled by CMOC (`--void-target -O2 -fomit-frame-pointer`) and linked apart from the kernel
-(`src/rules/rules.link`): a jump table at $6000 (`src/rules/rhead.asm`, one LBRA an entry, the kernel's names in
-`src/rules/rules.inc`), the C, CMOC's runtime from `libcmoc-crt-void` (only the helpers the C calls are pulled in),
-the C's constant tables; its variables at $1FC0 to $1FFF, cleared at boot, none initialised (no start-up runs CMOC's
-`initgl`; `tools/nrules.py map` refuses them). `tools/bank.py` writes the bank into physical $1F, taken from the levels'
-pool (`tools/nbake.py PHYS_RULES`; START.IMG carries it). The kernel calls an entry with `rcall` (`src/kern/n1.asm`):
-the bank mapped into slot 3, which is the block window's, so the window is mapped again at its next use (`curpg`),
-then a jump to the entry; the arguments are on the stack as CMOC takes them (words, the first on top), the answer in D,
-X, Y and D changed. The first file is `dice.c`: Borland's `rand` (0000:55B7) and `RollDice` (082C:0458), the quotient
-by 32767 found without a division (two 8-bit products and a correction: exact on all 4.2 million inputs). The bank is
-582 bytes: 344 of C, 198 of CMOC's helpers (the 32-bit multiply, add, copy), 28 of tables.
+**N5a so far** (2026-11-26). The rules' C is in `src/rules/` (`rules.h`: the types, the two writing rules, the
+banks' rule), compiled by CMOC (`--void-target -O2 -fomit-frame-pointer`, to assembly) and linked in one lwlink run
+into banks (`tools/nrules.py BANKS`): the common bank, physical $1F at $8000 whenever the rules run, with the kernel's
+entries (`src/rules/rules.inc R_`), farcall and the kernel's stubs (`src/rules/rcom.asm`), CMOC's runtime from
+`libcmoc-crt-void` (only the helpers the C calls) and the C every bank calls; and the switched banks at $6000, the
+first physical $1E. lwlink resolves a name in another bank at the same address without a word, so `nrules.py split`
+reads CMOC's assembly: a call into another switched bank becomes a call of its far stub (the bank's head entry and
+its block, then farcall, which keeps the caller's bank and return on a stack of its own so the callee finds its
+arguments where CMOC puts them), and any other reference across switched banks is refused; every build plants both
+faults in a copy, a call into a second switched bank and a constant of it named, and expects the first made far and
+the second refused (`nrules.py plant`); `nrules.py map` checks
+every bank inside its 8 KB, the variables inside the state's pages and none initialised (no start-up runs CMOC's
+`initgl`), and splits the binary by bank for `tools/bank.py`. The kernel calls an entry with `rcall`
+(`src/kern/n1.asm`): the rules' map (the level's tables, bank 1, the common bank, the state) and an empty stack of
+banks, then a jump; arguments as CMOC takes them (words, the first on top), the answer in D. The C calls the kernel
+through `kserv`, which runs a routine of the kernel's and maps the rules' banks back after it: `k_msg` prints in the
+message window (umsg); `k_member` copies a member's state into the kernel's party table and has the blocks drawn
+again as at a level change.
 
-The first of level D's checks: `tools/nrules.py` builds the same C with the host's compiler (`src/rules/host/main.c`)
-and runs it against the decomp's `RollDice` as `src/E082C.C` has it (`nrules.py ref`: 2.54 million rolls, every one
-the same, the random state too); `scripts/n1.sh check` has the CoCo roll five runs of dice (lua/n1.lua `N1_RULES`:
-the state written at $1A00, the count at $10FB, the kernel's loop calls `r_srand` and `r_selftest`) and compares every
-word with the host build's (`nrules.py check`). Still to do in N5a: the rules' state layout (the game state's pages,
-`docs/MEMORY.md` section 4), the second bank and calls between banks, the kernel's services called from C, the page
-budget against the worst level, and level D's comparison with the decomp's port at checkpoints.
+The game state has two pages, physical $39 and $3A at $A000, cleared at boot (`src/rules/state.h`): the decomp's
+records field for field (`src/EOB.H`: the six 243-byte characters, the 64-byte header, the 500 items, the options and
+the spell items), in `EOBDATA.SAV`'s order less `LEVELS.TMP`, then the C's variables from $C200 and farcall's stack.
+The page budget is settled against the worst level (`docs/MEMORY.md` section 9): levels 3 and 6 fill the pool's pages
+$00 to $1A, so $1B to $1F and $27 are the rules' code (six banks), $39 and $3A the state, $3B and $3C the overlay
+area, $3D sound, $3E spare (`tools/nbake.py RESERVED`). The files so far: `dice.c` (the common bank): Borland's
+`rand` (0000:55B7) and `RollDice` (082C:0458), the quotient by 32767 found without a division (exact on all 4.2
+million inputs); `kern.c` (the common bank): `k_member`, `k_num`; `party.c` (bank 1): `MemberIs` (0D1C:0670) and
+`HealCharacter` (0DE8:0ADB), the first of N5b's rules. The common bank is 932 bytes (264 of CMOC's helpers), bank 1
+774; the program at $E000 has 421 bytes left.
+
+Level D's checks so far: `tools/nrules.py` builds the same C with the host's compiler (`src/rules/host/main.c`, the
+state and the kernel's table in host memory) and runs it against the decomp's `RollDice` as `src/E082C.C` has it
+(`nrules.py ref`: 2.54 million rolls, every one the same, the random state too). `scripts/n1.sh check` has the CoCo
+run the rules (lua/n1.lua `N1_RULES`: the state written at $1A00, the check's number at $10FB, the kernel's loop
+calls the entries): five runs of dice, and the party's check (`r_ptest`, through farcall into bank 1: each member
+wounded by 2d6 and given a potion of healing, `HealCharacter(who, RollDice(2, 4, 2))` as UseItem's case 2, then a
+message through `k_msg`); every word, the message and the kernel's party table after are compared with the host
+build's (`nrules.py check`), and the screen after, with the blocks drawn again and the message printed, with the
+baker's model (`tools/n1check.py`, a PARTY shot). Still to do in N5a: level D's comparison with the decomp's port at
+checkpoints (the port's state on the goldens and playtests against the host build's).
 
 ## 5. How each piece is proven
 
@@ -658,7 +678,7 @@ The project's rule holds here: evidence or it did not happen, and tools write th
 | A | the baker's model of a screen equals the host port's screenshot | `tools/viewref.py` (walls: three of the walk playtest's shots the same pixel for pixel, six more differ only by the 93 to 98 pixels of the pointer) |
 | B | the baked tables draw the model, everywhere | `tools/nbake.py check` (level 1: all 4,096 views, every cell and facing, the same) |
 | C | the CoCo draws the baked screen | `scripts/n1.sh check`: booted from Disk BASIC in headless MAME; every snapshot compared with the baker's screen pixel for pixel (67 of 67 the same: a walk of 26 keys and 40 places over the level) and every move with the decomp's rule (`StepIfOpen`) |
-| D | the rules: the native rules' host build beside the decomp's port, on the playtests and goldens, state compared at checkpoints (party, maze, monsters, items) | begun (N5a): `tools/nrules.py`, the host build against the decomp's `RollDice`, the CoCo's dice against the host build; the checkpoints to build |
+| D | the rules: the native rules' host build beside the decomp's port, on the playtests and goldens, state compared at checkpoints (party, maze, monsters, items) | begun (N5a): `tools/nrules.py`, the host build against the decomp's `RollDice`, the CoCo's dice and party's check against the host build; the checkpoints to build |
 | E | play: the host playtests' scripts played on the CoCo build (as `ports/coco3`'s `playtl.py` does), screens against the baker's model | to build (N4 on) |
 
 ## 6. Milestones
@@ -670,7 +690,7 @@ The project's rule holds here: evidence or it did not happen, and tools write th
 | N3 | monsters in the view: pictures pre-scaled and pre-mirrored, masked blits; their records and movement | views with monsters against the host's. Done (section 4.3) but the movement, which is the rules' (N5) |
 | M2 | the memory plan's view changes (`docs/MEMORY.md`): decorations as sprites, monsters mirrored while drawn, one window | done: every level at most 34 pages, the same proofs |
 | N4 | the interface: portraits, panels, text and fonts, the pointer (save-under on two screens), the mouse and joystick, the inventory and character screens | the playtests' menus and screens on the CoCo against the host's. Done so far: N4a, the party blocks; N4b, the message window; N4c, the pointer and the mouse; N4d, the inventory; N4e, the character information; N4f, the camp menu's frames and buttons (section 4.4) |
-| N5 | the rules: characters, items, combat, spells, monsters' turns, in native C, with the host build beside the decomp's port | level D passes on the goldens and playtests. First N5.0, the compiler bake-off (section 4.5): CMOC chosen, with its GPLv3 runtime. N5a begun: the rules' first bank, the dice |
+| N5 | the rules: characters, items, combat, spells, monsters' turns, in native C, with the host build beside the decomp's port | level D passes on the goldens and playtests. First N5.0, the compiler bake-off (section 4.5): CMOC chosen, with its GPLv3 runtime. N5a: the banks (common and switched, farcall), the game state's pages, the kernel's services from C, the page budget; the dice and the first party rules. Level D's checkpoints to build |
 | N6 | the level scripts (Westwood's bytecode, 26 opcodes), timers, level state | the scripts' effects equal the decomp's on every level |
 | N7 | camp, rest, saves (native; a host tool imports a PC `EOBDATA.SAV`), character generation | a save from the PC loads and plays the same |
 | N8 | sound (the speaker effects on the DAC, `../coco3/docs/SOUND-STUDY.md`), the intro and the ending (cold, packed) | listened to by the host |

@@ -445,3 +445,18 @@ helpers linked beside it: only the four the dice use, 198 bytes. The kernel call
 instruction stub. A Mac build of the same C rolls 2.54 million dice against the decomp's own `RollDice` without a
 difference, and the CoCo, booted in MAME, rolls five runs of dice that match the Mac build word for word.
 
+
+## N5a: two banks, the game state, the page budget (2026-11-26)
+
+The rules now span two banks. A common bank at $8000 is mapped whenever the rules run: it holds the kernel's
+entries, the dice and CMOC's helpers. Beside it, a switched bank at $6000 holds the first of the party's rules,
+`MemberIs` and `HealCharacter`. A call from one switched bank into another goes through a short trampoline that
+keeps its own little stack of banks, so the C never knows. The build tool rewrites those calls and refuses
+anything else that would reach across banks. That matters, because the linker resolves such a reference to the
+wrong code without a word.
+
+The game state has its two pages at $A000, laid out record for record as the PC's save file. The C can call
+back into the kernel: a message printed in the message window, the party's blocks drawn again. The page budget is
+settled against the worst level. Levels 3 and 6 fill pages $00 to $1A exactly, so everything above is given out:
+six pages of rules code, two of state, two for cold code, one for sound and one spare. The check heals the party
+on the CoCo; the hit points and the message match the Mac build's, and the redrawn blocks match the baker's model.

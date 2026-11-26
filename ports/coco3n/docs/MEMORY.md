@@ -141,9 +141,11 @@ and to use the extra memory as a cache when the machine has it (detected at boot
   (`src/kern/menu.asm`) runs from physical $28, the window's seventh (no level's window takes more than 5, so the
   window may now take 6), also mapped at $4000: its data from $4000, its code at $5400 (1,245 bytes, 1,827 free).
   The portraits' page has 2.8 KB free.
-- Since N5a the rules' first code bank takes physical $1F from the levels' pool (43 pages now; `tools/nbake.py
-  PHYS_RULES`), mapped at $6000 while the rules run (`src/kern/n1.asm rcall`): 582 bytes used, 7,610 free. Its
-  variables sit at $1FC0 to $1FFF until the game state's pages are laid out; the program at $E000 has 520 bytes left.
+- Since N5a the pages above what the worst level takes are given out (section 9): the levels' pool is 32 pages, and
+  levels 3 and 6 need all 32 (27 of blocks and sprites, a window of 5). A level that grows by a page fails the bake
+  (`tools/nbake.py level_image`); the reserve is then the spare page, $3E, or the overlay area while no cold code is
+  in it. The rules have 6 pages of resident code against section 2's estimate of 8 to 10: what does not fit is cold
+  code (M3). The program at $E000 has 421 bytes left (`rcall`, `kserv`, `rmap`).
 
 ## 8. M2 done: what A, B and C gave (2026-11-24)
 
@@ -189,3 +191,37 @@ smaller pack to read), and the first view is shown 7.1 s after the LOADM.
 Kept in reserve, not done: decorations and doors drawn mirrored too would save their mirrored copies, 3 to 13
 KB a level (up to two pages, the most on the brick levels), at the mirrored blit's cost; and the walls' blocks
 unmirrored (section 3), which would slow the redraw itself.
+
+## 9. N5a: the page budget settled (2026-11-26)
+
+Measured on the twelve packs (`LEVELS.PAK`'s headers): a level's blocks and sprites take 22 to 27 pages, 27 on levels
+3 and 6 (physical $00 to $1A), and its window 4 or 5 ($22 to $26). The pool's pages above those were never used, so
+they are given out (`tools/nbake.py RESERVED`, which no level may take; `LEVELS.PAK` is the same byte for byte):
+
+| Pages | What | Filled by |
+|---|---|---|
+| $00 to $1A | the level's blocks and sprites (27; levels 3 and 6 fill them) | `LEVELS.PAK` |
+| $1B to $1E, $27 | the rules' switched banks, mapped at $6000 (five; $1E is bank 1 since N5a) | START.IMG, as each gets code |
+| $1F | the rules' common bank, at $8000 | START.IMG |
+| $20, $21 | the level's tables | `LEVELS.PAK` |
+| $22 to $26 | the window (up to 5) | `LEVELS.PAK` |
+| $28 to $2F | the interface: the camp menu's page, the inventory's, six of art, text and code | START.IMG |
+| $30 to $37 | the two screens | START.IMG |
+| $38, $3F | the CPU's fixed pages | GAME.BIN |
+| $39, $3A | the game state, at $A000 | cleared at boot |
+| $3B, $3C | the overlay area: the rules' cold code (M3) | from the card when it runs |
+| $3D | sound (N8) | |
+| $3E | spare | |
+
+boot1 runs in $39 to $3E, so START.IMG cannot carry those; what goes there the program makes or reads itself.
+
+The CPU's map while the rules run (`src/rules/rules.inc`, `src/kern/n1.asm rcall`): the level's tables at $2000 to
+$5FFF, a switched bank at $6000, the common bank at $8000, the game state at $A000 to $DFFF. The state's first 8,621
+bytes are `EOBDATA.SAV`'s blocks in its order, less `LEVELS.TMP` (`src/rules/state.h`); then the C's variables
+($C200 to $DEFF, 7.4 KB) and farcall's stack of banks.
+
+Against section 4's plan, the rules' resident code has 6 pages (48 KB) instead of 10, because the interface took 8
+pages instead of 3 (N4: its art, text and banked code, the camp menu and the inventory), and the plan's 2 spare
+pages are down to 1. The first two banks' code: 932 bytes in the common bank (the dice, the kernel's stubs, 264 of
+CMOC's helpers), 774 in bank 1 (`MemberIs`, `HealCharacter` and the party's check). Where the rules outgrow 48 KB,
+the rarely run parts go to the overlay area, as M3 already does for the PC's own overlays.

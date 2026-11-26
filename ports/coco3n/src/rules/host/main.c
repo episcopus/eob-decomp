@@ -2,11 +2,43 @@
    for level D (docs/PLAN.md 5), beside the decomp's port.
      rules-host dice STATE N   the words r_selftest writes from the state (hex), then the state's high word
      rules-host ref COUNT      r_roll against the decomp's RollDice (082C:0458, src/E082C.C) on COUNT states:
-                               every die of 1 to 127 sides from each, the sums compared; "ref: N rolls, M differ" */
+                               every die of 1 to 127 sides from each, the sums compared; "ref: N rolls, M differ"
+     rules-host ptest STATE P  r_ptest (src/rules/party.c) from the state and the kernel's party table P (196 bytes,
+                               hex): the six hit points, the state's high word, then the message k_msg printed and
+                               the table after, in hex */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "../rules.h"
+
+/* what the CoCo keeps elsewhere: the game state's pages, the kernel's party table, its flag and its message */
+struct GameState g_state;
+u8 k_party[196];
+u8 k_uidirty;
+static char k_msgbuf[64];
+
+void k_msg(const char *s)
+{
+    strncpy(k_msgbuf, s, 63);
+    k_msgbuf[63] = 0;
+}
+
+static int unhex(const char *h, u8 *out, int n)
+{
+    int k;
+    unsigned v;
+
+    if ((int)strlen(h) != 2 * n) {
+        return 0;
+    }
+    for (k = 0; k < n; k++) {
+        if (sscanf(h + 2 * k, "%2x", &v) != 1) {
+            return 0;
+        }
+        out[k] = (u8)v;
+    }
+    return 1;
+}
 
 /* the decomp's RollDice, as src/E082C.C has it, with rand (0000:55B7) on a state of its own; int is the PC's 16
    bits where it matters (the sum), long its 32 */
@@ -53,6 +85,31 @@ int main(int argc, char **argv)
         printf("%04x\n", hi);
         return 0;
     }
+    if (argc == 4 && !strcmp(argv[1], "ptest")) {
+        u16 out[6];
+        u32 s = (u32)strtoul(argv[2], 0, 16);
+        u16 hi;
+        int k;
+
+        if (!unhex(argv[3], k_party, sizeof k_party)) {
+            return 2;
+        }
+        r_srand((u16)(s >> 16), (u16)s);
+        hi = r_ptest(out);
+        for (k = 0; k < 6; k++) {
+            printf("%04x ", out[k]);
+        }
+        printf("%04x ", hi);
+        for (k = 0; k_msgbuf[k]; k++) {
+            printf("%02x", (u8)k_msgbuf[k]);
+        }
+        printf(" ");
+        for (k = 0; k < (int)sizeof k_party; k++) {
+            printf("%02x", k_party[k]);
+        }
+        printf("\n");
+        return 0;
+    }
     if (argc == 3 && !strcmp(argv[1], "ref")) {
         long count = atol(argv[2]), t, rolls = 0, bad = 0;
         u32 st = 1;
@@ -75,6 +132,6 @@ int main(int argc, char **argv)
         printf("ref: %ld rolls, %ld differ\n", rolls, bad);
         return bad != 0;
     }
-    fprintf(stderr, "rules-host dice STATE N | ref COUNT\n");
+    fprintf(stderr, "rules-host dice STATE N | ref COUNT | ptest STATE PARTY\n");
     return 2;
 }
