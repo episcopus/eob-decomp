@@ -61,6 +61,7 @@ void k_member(u8 who)
         p[K_P_PORT] = who;
     }
     *K_UIDIRTY = 2;
+    *K_UIMASK |= (u8)(1 << who);
 }
 
 /* a member's inventory (I_ fields): the 27 places' icons, the food, the quiver's count (ScanListItem of the quiver,

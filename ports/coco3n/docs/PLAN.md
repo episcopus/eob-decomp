@@ -757,6 +757,36 @@ from any PC saved game. The bank sizes: the
 common bank 955 bytes, bank 1 3,588, bank 2 3,318 (2,531 of them names); the resident program ends at $FD4C (180
 bytes left), the interface's bank at $3800 has 135 bytes free.
 
+**N5b3, done (2026-11-26).** The hands. A press on a member's hands (list 1b's nodes, kind 10) is handed by
+`ptr.asm pdisp` to `n1.asm`'s loop (`hand`), which has the rules run `ClickHandSlot` (0ACD:0415, `r_click_hand`:
+the hand by the press's height, `gHandSplitY`): the left button `SwapSelectedItem` (0BD2:0C8E: the hand's item and
+the carried one exchanged when the hand takes its kind, `gSlotItemMask` against the type's slot mask; then
+`ComputeArmourClass`, 0DE8:0D5E, with `GetArmourClassBase`, `FindClassSlot` and `GetClassSlot24Value`); the right
+`UseItemSlot` (0BD2:1001): its refusals and its messages ("This item automatically used when worn.", "This item is
+not used in this way.", "<name> can not use this item."), and the potions (`ApplyItemEffect`, 0BD2:0D2D, with
+`TakeItemFromSlot`: healing, extra healing, food, the plain ones, "<name> feels <...>!"). Left for their steps, doing
+nothing until then: attacking (N5e), the spell books, symbols, scrolls and wands (N5f), the potions of timed effects
+(giant strength, poison, neutralize: N5c), eating with the mouse off (N5b7), the flash of the member's block and the
+sound (N5e, N8). The rules ask for the blocks they change (`k_member` marks the member in `uimask`), and `hand` draws
+only those, on both screens; the inventory's and the information's tables follow (`k_inv`, `k_info`). The game's
+tables are generated with the others (`gDexArmourAdjust`, `gClassSlotBaseClass`, `gArmourSlots`, `gSlotItemMask`,
+`gHandSplitY`, `gPotionFeelings`). Bank 1 is now 6,325 bytes (1,867 free): the next rules start bank 3.
+
+Proofs. The MAME check presses each of list 1b's hand nodes twice (the item taken, then put back, so the state is the
+save's again for the checks after) and the model (`tools/nui.py click_hand`, `swap_item`, `armour_class`) follows
+every press: 350 screens, 162 clicks, all the model's, the carried icons and the messages among them. The harness
+waits for the rules and the blocks (`H_PNL` while `hand` runs; a second press while the first was being handled was
+lost before). Level D probes the four rules that change the state (`SwapSelectedItem`, `ComputeArmourClass`,
+`ApplyItemEffect`, `UseItemSlot`) with the whole state, rand's state and the text, on the sessions and a new scene
+("use": an item of each kind `UseItemSlot` treats in the party's hands, each right-clicked): 116 of their calls are the native rules' (16 more are uses of later steps, not compared), and
+all 229,265 checkpoints are the same. A first run differed twice: the records carried the game state but not rand's,
+so the host build healed with other dice; they carry it now.
+
+To try it: `make n1-play`, then a left click on a hand takes its item onto the pointer ("Short Sword taken.") and a
+second click puts it back; the item can be put in another member's hand where it fits. `make n1-play
+SAVE=build/levd/saves/heal.SAV` (the party wounded, potions in their hands: `tools/nlevd.py run` writes it) and a
+right click on a hand drinks one.
+
 ## 5. How each piece is proven
 
 The project's rule holds here: evidence or it did not happen, and tools write the verdicts.
@@ -766,7 +796,7 @@ The project's rule holds here: evidence or it did not happen, and tools write th
 | A | the baker's model of a screen equals the host port's screenshot | `tools/viewref.py` (walls: three of the walk playtest's shots the same pixel for pixel, six more differ only by the 93 to 98 pixels of the pointer) |
 | B | the baked tables draw the model, everywhere | `tools/nbake.py check` (level 1: all 4,096 views, every cell and facing, the same) |
 | C | the CoCo draws the baked screen | `scripts/n1.sh check`: booted from Disk BASIC in headless MAME; every snapshot compared with the baker's screen pixel for pixel (67 of 67 the same: a walk of 26 keys and 40 places over the level) and every move with the decomp's rule (`StepIfOpen`) |
-| D | the rules: the native rules' host build beside the decomp's port, on the playtests and goldens, state compared at checkpoints (party, maze, monsters, items) | `tools/nlevd.py all`: every call of a native rule's function in the probed port (7 goldens, 19 playtests, 8 monkey runs, level D's scenes) made again on the host build, the answer and the state after compared (N5b2: 228,116 checkpoints of `RollDice`, `MemberIs`, `HealCharacter`, `ItemClassAllowed`, `CanUseHand`, `ScanListItem`, `SetMouseItem`, none different); `tools/nrules.py`: the host build against the decomp's `RollDice`, the CoCo's dice and party check against the host build |
+| D | the rules: the native rules' host build beside the decomp's port, on the playtests and goldens, state compared at checkpoints (party, maze, monsters, items) | `tools/nlevd.py all`: every call of a native rule's function in the probed port (7 goldens, 19 playtests, 8 monkey runs, level D's scenes) made again on the host build, the answer and the state after compared (N5b3: 229,265 checkpoints of `RollDice`, `MemberIs`, `HealCharacter`, `ItemClassAllowed`, `CanUseHand`, `ScanListItem`, `SetMouseItem`, `SwapSelectedItem`, `ComputeArmourClass`, `ApplyItemEffect`, `UseItemSlot`, none different); `tools/nrules.py`: the host build against the decomp's `RollDice`, the CoCo's dice and party check against the host build |
 | E | play: the host playtests' scripts played on the CoCo build (as `ports/coco3`'s `playtl.py` does), screens against the baker's model | to build (N4 on) |
 
 ## 6. Milestones
@@ -778,7 +808,7 @@ The project's rule holds here: evidence or it did not happen, and tools write th
 | N3 | monsters in the view: pictures pre-scaled and pre-mirrored, masked blits; their records and movement | views with monsters against the host's. Done (section 4.3) but the movement, which is the rules' (N5) |
 | M2 | the memory plan's view changes (`docs/MEMORY.md`): decorations as sprites, monsters mirrored while drawn, one window | done: every level at most 34 pages, the same proofs |
 | N4 | the interface: portraits, panels, text and fonts, the pointer (save-under on two screens), the mouse and joystick, the inventory and character screens | the playtests' menus and screens on the CoCo against the host's. Done so far: N4a, the party blocks; N4b, the message window; N4c, the pointer and the mouse; N4d, the inventory; N4e, the character information; N4f, the camp menu's frames and buttons (section 4.4) |
-| N5 | the rules: characters, items, combat, spells, monsters' turns, in native C, with the host build beside the decomp's port | level D passes on the goldens and playtests. First N5.0, the compiler bake-off (section 4.5): CMOC chosen, with its GPLv3 runtime. N5a: the banks (common and switched, farcall), the game state's pages, the kernel's services from C, the page budget; the dice and the first party rules; level D's tool (`tools/nlevd.py`), every checkpoint the same. N5a is done. N5b (section 4.5's table): N5b1 done, the saved game as the state and the kernel's tables from it; N5b2 done, the carried item |
+| N5 | the rules: characters, items, combat, spells, monsters' turns, in native C, with the host build beside the decomp's port | level D passes on the goldens and playtests. First N5.0, the compiler bake-off (section 4.5): CMOC chosen, with its GPLv3 runtime. N5a: the banks (common and switched, farcall), the game state's pages, the kernel's services from C, the page budget; the dice and the first party rules; level D's tool (`tools/nlevd.py`), every checkpoint the same. N5a is done. N5b (section 4.5's table): N5b1 done, the saved game as the state and the kernel's tables from it; N5b2 done, the carried item; N5b3 done, the hands |
 | N6 | the level scripts (Westwood's bytecode, 26 opcodes), timers, level state | the scripts' effects equal the decomp's on every level |
 | N7 | camp, rest, saves (native; a host tool imports a PC `EOBDATA.SAV`), character generation | a save from the PC loads and plays the same |
 | N8 | sound (the speaker effects on the DAC, `../coco3/docs/SOUND-STUDY.md`), the intro and the ending (cold, packed) | listened to by the host |

@@ -55,7 +55,7 @@
         SECTION code
         EXPORT  start
         IMPORT  ide_read
-        IMPORT  uion,uioff,uilevel,uiinit,uparty,ucopyp,umsg,m_block,m_step
+        IMPORT  uion,uioff,uilevel,uiinit,uparty,ucopyp,umsg,m_block,m_step,umask
         IMPORT  pinit,ptick,pnew,pold,pshoff,pshon,pcut
         IMPORT  mcamp
         EXPORT  mpanel
@@ -310,7 +310,12 @@ loop    lbsr    vsync
         ldx     #ptick                  the pointer moved, a press offered to the nodes: a move or a turn
         lbsr    bank
         clr     H_PT
-        tst     i_req                   the inventory opened, stepped or closed: the right part again
+        tst     h_req                   a hand pressed: the rules' ClickHandSlot (step N5b3)
+        beq     @nh
+        pshs    a
+        lbsr    hand
+        puls    a
+@nh     tst     i_req                   the inventory opened, stepped or closed: the right part again
         beq     @nq
         pshs    a
         lbsr    panel
@@ -354,7 +359,7 @@ loop    lbsr    vsync
 @none   clr     <hold
 @next   lda     <keys
         sta     <prev
-        bra     loop
+        lbra    loop
 
 * act: A = keys; the first of them moves or turns the party, or changes the level (a message the harness
 * asked for printed first)
@@ -911,6 +916,46 @@ draw    inc     <H_STARTED
         lbsr    blocks
 @nd     inc     <H_DRAWN
         rts
+* hand: ClickHandSlot (src/rules/items.c r_click_hand: the slot, the press's line, its button); then the blocks
+* the rules changed drawn again on both screens, the pointer off the one on view meanwhile (the PC draws the block
+* on page 2 and copies it)
+hand    lda     #1                      (for the harness: busy, as panel is)
+        sta     H_PNL
+        clr     h_req
+        clr     uimask
+        clra
+        ldb     h_btn
+        pshs    d
+        ldb     h_y
+        pshs    d
+        ldb     h_slot
+        pshs    d
+        ldx     #R_CLICK_HAND
+        lbsr    rcall
+        leas    6,s
+        ldd     #$3D3E
+        sta     $FFA5
+        stb     $FFA6
+        lda     #$FF
+        sta     <curpg
+        tst     uimask
+        beq     @x
+        ldx     #pshoff
+        lbsr    bank
+        lbsr    hidscr
+        pshs    b
+        sta     u_scr
+        lbsr    umask
+        puls    a
+        sta     u_scr
+        lbsr    umask
+        ldx     #pshon
+        lbsr    bank
+        clr     uimask
+        clr     uidirty
+@x      clr     H_PNL
+        rts
+
 * panel: the screen's right part drawn again (i_req, set by ptr.asm pdisp: the inventory opened, another
 * member's, or closed): on the hidden screen (its view does not reach x 176), the inventory (idraw) or the
 * play screen's own pixels and the blocks (irest, uparty), then copied to the screen on view, the pointer off

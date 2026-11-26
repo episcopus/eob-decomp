@@ -15,9 +15,10 @@
 
         INCLUDE level.inc
         INCLUDE ui.inc
+        INCLUDE inv.inc                 the inventory's RAM (and uimask, h_bits: umask)
 
         SECTION code
-        EXPORT  uion,uioff,uilevel,uiinit,uparty,ucopyp,umsg,utext,fillr
+        EXPORT  uion,uioff,uilevel,uiinit,uparty,ucopyp,umsg,utext,fillr,umask
         EXPORT  ushp,upanel,uhptx,itoa,div,vline
         EXPORT  uband,solid
         IMPORT  tinit,tdraw,pshoff,pshon
@@ -739,6 +740,24 @@ uparty  lbsr    uion
         cmpa    #6
         blo     @m
         lda     #$FF                    (the blocks are done)
+        sta     H_UI
+        lbra    uioff
+
+* umask: the blocks of the members whose bits are set in uimask (src/rules/sync.c k_member, step N5b3) on the screen
+* u_scr (interface mode on and off here)
+umask   lbsr    uion
+        lda     uimask
+        sta     h_bits
+        clr     b_who
+@m      lsr     h_bits
+        bcc     @n
+        lda     b_who
+        lbsr    umember
+@n      inc     b_who
+        lda     b_who
+        cmpa    #6
+        blo     @m
+        lda     #$FF
         sta     H_UI
         lbra    uioff
 

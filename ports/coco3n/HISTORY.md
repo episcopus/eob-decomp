@@ -503,3 +503,12 @@ something more interesting: the decomp's portable build prints "taken." with no 
 relocates the address of the names table when it loads, and the decomp's C source has that address as a plain
 number, so the portable build looked in the wrong place. The decomp's source now names the table, its portable
 build prints the names, and level D compares against it with no correction: 228,116 checkpoints, all the same.
+
+## N5b3: the hands (2026-11-26)
+
+The first thing a player does with the party now works on the CoCo: a click on a hand takes its item onto the
+pointer, with its name in the message window, and a click puts it back or into another member's hand. A right
+click uses the item: a potion is drunk and heals, armour says it is used when worn, a key says it is not used that
+way. The kernel hands the click to the rules in C, and only the changed member's block is drawn again. The model
+follows every click of the MAME check, and level D finds every rule that changes the state the same as the decomp's
+port, once its records carried the dice's state too.

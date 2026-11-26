@@ -21,6 +21,13 @@
                                                  (ds:814A), gPartySpellFlags (ds:FBD2), the item's record before;
                                                  gMouseItem after (ds:FBCE), the pointer's hot spot (ds:8158,
                                                  ds:815A) and what DrawText printed meanwhile (hex, - none)
+     X f who arg panel region off seed seed' STATE STATE' TEXT  a rule that changes the state (step N5b3): f is S
+                                                 SwapSelectedItem
+                                                 (0BD2:0C8E), A ComputeArmourClass (0DE8:0D5E), E ApplyItemEffect
+                                                 (0BD2:0D2D) or U UseItemSlot (0BD2:1001); arg the row or slot (0
+                                                 for A); gPanelMode (ds:FB44), gTextRegion, gMouseDisabled; rand's
+                                                 state before and after; the whole game state before and after; what
+                                                 DrawText printed (- none)
      N name calls kept                           at the end: the calls of each, and how many were written
    M, C, U and S keep one record a distinct call (the same arguments, answer and bytes).
    LEVD_OUT names the directory; each process writes <pid>.levd there. Without it the probe writes nothing. */
@@ -41,6 +48,10 @@ s16 REAL_CanUseHand(s16 who, s16 flag);
 s16 REAL_ScanListItem(farptr head, s16 target, s16 type, s16 count);
 void REAL_SetMouseItem(s16 item);
 void REAL_DrawText(farptr text);
+void REAL_SwapSelectedItem(s16 who, s16 row);
+void REAL_ComputeArmourClass(s16 who);
+void REAL_ApplyItemEffect(s16 who, s16 slot);
+void REAL_UseItemSlot(s16 who, s16 slot);
 
 #define RAND_SEED 0x8784u           /* port/runtime/tcdos.c, Borland's rand state */
 #define STATE_SIZE 0x21AD
@@ -56,14 +67,14 @@ static const struct { u16 off, size; } BLOCKS[] = {
 
 static FILE *out;
 static int opened;
-#define NFN 7
+#define NFN 8
 static long calls[NFN], kept[NFN];
 static long redraws;
 
 static void at_end(void)
 {
     static const char *names[NFN] = {"RollDice", "MemberIs", "HealCharacter", "ItemClassAllowed", "CanUseHand",
-                                     "ScanListItem", "SetMouseItem"};
+                                     "ScanListItem", "SetMouseItem", "state rules"};
     int k;
 
     if (out == 0) {
@@ -309,9 +320,9 @@ s16 ScanListItem(farptr head, s16 target, s16 type, s16 count)
     return r;
 }
 
-/* DrawText's text while SetMouseItem runs */
+/* DrawText's text while a probed rule runs (the rules nest: each record takes what was printed since it began) */
 static int in_smi;
-static char smi_text[256];
+static char smi_text[1024];
 static unsigned smi_n;
 
 void DrawText(farptr text)
@@ -343,10 +354,10 @@ void SetMouseItem(s16 item)
     for (k = 0; k < 14; k++) {
         rec[k] = peek(tc_fp_add(ITEMP(item), (u16)k));
     }
-    in_smi = 1;
-    smi_n = 0;
+    unsigned start = smi_n;
+    in_smi++;
     REAL_SetMouseItem(item);
-    in_smi = 0;
+    in_smi--;
     calls[6]++;
     if (f != 0 && kept[6] < CAP_X) {
         kept[6]++;
@@ -355,12 +366,70 @@ void SetMouseItem(s16 item)
             fprintf(f, "%02x", rec[k]);
         }
         fputc(' ', f);
-        if (smi_n == 0) {
+        if (smi_n == start) {
             fputc('-', f);
         }
-        for (k = 0; k < smi_n; k++) {
+        for (k = start; k < smi_n; k++) {
             fprintf(f, "%02x", (u8)smi_text[k]);
         }
         fputc('\n', f);
     }
+    if (in_smi == 0) {
+        smi_n = 0;
+    }
 }
+
+/* a rule that changes the state: the state before (the caller's buffer), the call, the record */
+static char *x_before(void)
+{
+    char *b = 0;
+    size_t n = 0;
+    FILE *mem = open_memstream(&b, &n);
+
+    state(mem);
+    fclose(mem);
+    return b;
+}
+
+static void x_record(char f_, s16 who, s16 arg, char *before, unsigned start, u32 seed)
+{
+    FILE *f = file();
+    unsigned k;
+
+    if (f != 0 && kept[7] < CAP_H) {
+        kept[7]++;
+        fprintf(f, "X %c %d %d %d %d %d %08x %08x%s", f_, who, arg, (s8)peek(TC_MKFP(tc_ds, 0xFB44)), peek16(0x811F),
+                peek16(0x814A), (unsigned)seed, (unsigned)peek32(TC_MKFP(tc_ds, RAND_SEED)), before);
+        state(f);
+        fputc(' ', f);
+        if (smi_n == start) {
+            fputc('-', f);
+        }
+        for (k = start; k < smi_n; k++) {
+            fprintf(f, "%02x", (u8)smi_text[k]);
+        }
+        fputc('\n', f);
+    }
+    free(before);
+    if (in_smi == 0) {
+        smi_n = 0;
+    }
+}
+
+#define X_PROBE(F, CALL, WHO, ARG) do { \
+        char *before_ = file() != 0 && kept[7] < CAP_H ? x_before() : 0; \
+        unsigned start_ = smi_n; \
+        u32 seed_ = peek32(TC_MKFP(tc_ds, RAND_SEED)); \
+        calls[7]++; \
+        in_smi++; \
+        CALL; \
+        in_smi--; \
+        if (before_ != 0) { \
+            x_record(F, WHO, ARG, before_, start_, seed_); \
+        } \
+    } while (0)
+
+void SwapSelectedItem(s16 who, s16 row) { X_PROBE('S', REAL_SwapSelectedItem(who, row), who, row); }
+void ComputeArmourClass(s16 who) { X_PROBE('A', REAL_ComputeArmourClass(who), who, 0); }
+void ApplyItemEffect(s16 who, s16 slot) { X_PROBE('E', REAL_ApplyItemEffect(who, slot), who, slot); }
+void UseItemSlot(s16 who, s16 slot) { X_PROBE('U', REAL_UseItemSlot(who, slot), who, slot); }

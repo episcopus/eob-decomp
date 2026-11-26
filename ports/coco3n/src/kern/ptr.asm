@@ -277,14 +277,14 @@ pdisp   stb     p_c
         bne     @mo
         lda     8,x                     1, a member's select: the slot, when it holds a character
         lbsr    @mem
-        beq     @st
+        lbeq    @st
         lda     8,x
         sta     p_sel
-        bra     @nx
+        lbra    @nx
 @mo     deca
         bne     @k3
         lda     8,x                     2, a move or a turn: its key bits
-        bra     @end
+        lbra    @end
 @k3     deca                            3: the walk ends (the others: later steps)
         beq     @st
         deca
@@ -298,6 +298,8 @@ pdisp   stb     p_c
         sta     i_mode
         bra     @rq
 @k5     deca                            5, 6: SelectNextMember, SelectPrevMember: the next character, wrapping
+        cmpa    #5
+        beq     @hd
         cmpa    #4
         beq     @cp
         cmpa    #3
@@ -334,6 +336,14 @@ pdisp   stb     p_c
         clr     i_cur
 @rq     lda     #1
         sta     i_req
+        bra     @st
+@hd     lda     8,x                     10, ClickHandSlot (step N5b3): n1.asm's loop has the rules run it
+        sta     h_slot
+        lda     p_y
+        sta     h_y
+        lda     p_c
+        sta     h_btn
+        sta     h_req
 @st     clra                            the walk ends
         bra     @end
 @nx     leax    9,x

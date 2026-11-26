@@ -315,6 +315,7 @@ class Member:
         self.ac, self.race, self.alignment = s8(raw[0x1D]), s8(raw[0x1F]), s8(raw[0x21])
         self.levels = [s8(b) for b in raw[0x24:0x27]]
         self.experience = list(struct.unpack_from("<3i", raw, 0x27))
+        self.dexterity = s8(raw[0x15])
         self.last_damage = s8(raw[0xE7])
         self.last_action = [s8(b) for b in raw[0xE8:0xF3]]
 
@@ -337,6 +338,9 @@ class Game:
         self.mouse_disabled = 0            # gMouseDisabled: the host shots are taken with a mouse
         self.inventory_member, self.cursor_slot = 0, 0   # EnterMapScreen sets gInventoryMember 0
         self.panel_mode = 0
+        self.mouse_item = struct.unpack_from("<h", save, 0x5B2 + 6)[0]   # gMouseItem (the header's word 3)
+        self.msgs = []                     # what the rules printed in the message window, not drawn yet (N5b3)
+        self.dirty = False                 # a member's items changed by the rules (N5b3)
         self.camp = None                   # the camp menu while it is up (step N4f): a Camp
         self.tails = []                    # the members whose frame's sides RestorePortraitPanel left 2 lines longer
         # when the state comes from the program's party table (from_table): each hand's icon and CanUseHand,
@@ -466,6 +470,83 @@ def item_name(g: Game, item: int) -> bytes:
     if rec[2] & 0x40:
         return second
     return first
+
+
+# ---- the hands (step N5b3): the rules as src/rules/items.c has them, for the MAME check's clicks
+
+HAND_SPLIT = nslots.swords(0x36B0, 6)           # gHandSplitY
+SLOT_MASK = nslots.swords(0x1C8D, 35)           # gSlotItemMask
+DEX_AC = nslots.swords(0x349E, 32)              # gDexArmourAdjust and what follows
+CLASS_SLOTS = nslots.sbytes(0x35D4, 60)         # gClassSlotBaseClass
+ARMOUR_SLOTS = nslots.sbytes(0x553E, 5)         # gArmourSlots
+
+
+def set_mouse_item(g: Game, item: int):
+    """SetMouseItem (07A9:010C) in the message window: the item carried, its name and " taken." printed"""
+    g.mouse_item = item
+    if item:
+        g.msgs.append(item_name(g, item) + b" taken.\r")
+
+
+def armour_class(g: Game, who: int):
+    """ComputeArmourClass (0DE8:0D5E)"""
+    m = g.members[who]
+    c8 = lambda v: (v + 128) % 256 - 128          # noqa: E731  (a char's store)
+    base = DEX_AC[m.dexterity & 31]
+    ac = c8(base + 10)
+    for i in range(4):
+        item = m.items[ARMOUR_SLOTS[i]]
+        if not item or (i == 2 and not can_use_hand(g, who, 1)):
+            continue
+        t = g.types[g.items[item][4]]
+        if t[14] & 0x7F or not t[5] & CLASS_BASE_BITS[m.class_index] & 0xFF:
+            continue
+        if 1 <= i <= 2 and g.items[item][4] != 0x1B:
+            continue
+        ac = c8(c8(ac + s8(t[4])) - s8(g.items[item][13]))
+    if s8(g.items[m.items[17]][13]) == 0:
+        b25 = b26 = 0
+        if m.items[25] and not g.types[g.items[m.items[25]][4]][14] & 0x7F:
+            b25 = s8(g.items[m.items[25]][13])
+        if m.items[26] and not g.types[g.items[m.items[26]][4]][14] & 0x7F:
+            b26 = s8(g.items[m.items[26]][13])
+        ac = c8(ac - max(b25, b26))
+    m.ac = ac
+    if s8(m.m_df) > 0:
+        if m.ac > base + 6:
+            m.ac = c8(base + 6)
+        else:
+            m.m_df = 0
+    if m.effect_flags & 2 and m.ac > 4:
+        m.ac = 4
+    if m.effect_flags & 0x100:
+        raise NotImplementedError("nui: effect flag 100h's armour class (GetClassSlot24Value)")
+
+
+def swap_item(g: Game, who: int, row: int):
+    """SwapSelectedItem (0BD2:0C8E)"""
+    m = g.members[who]
+    item = m.items[row]
+    if g.items[item][2] & 0x20:
+        return
+    held = g.mouse_item
+    mask = g.types[g.items[held][4]][0] if held else 0xFF
+    if SLOT_MASK[row] & mask:
+        set_mouse_item(g, item)
+        m.items[row] = held
+        g.dirty = True
+    armour_class(g, who)
+
+
+def click_hand(g: Game, slot: int, y: int, button: int):
+    """ClickHandSlot (0ACD:0415): the left button takes or swaps the hand's item; the right uses it (the MAME
+    check presses the left only)"""
+    if not member_is(g, slot, 1):
+        return
+    hand = 1 if HAND_SPLIT[slot] <= y else 0
+    if button != 1:
+        raise NotImplementedError("nui: UseItemSlot's model (the right button on a hand)")
+    swap_item(g, slot, hand)
 
 
 def member_is(g: Game, who: int, mask: int) -> int:
@@ -1216,7 +1297,10 @@ def dispatch_click(nodes, g: Game, x: int, y: int, button: int, handler: int = 0
             r = 0 if member_is(g, n.slot, 1) else 1
             if not r:
                 g.inventory_member = n.slot
-        elif cb in ("hand", "floor"):
+        elif cb == "hand":
+            r = 1
+            click_hand(g, n.slot, y, button)
+        elif cb == "floor":
             r = 1
         elif cb == "inventory":
             r = n.key                       # OpenInventory (0ACD:0034), gMatchedNodeKey 0 for a click
@@ -1464,12 +1548,13 @@ def node_table(nodes) -> bytes:
     member's select, 2 a move or a turn, 3 the others: done in later steps, they end the walk) and its
     argument (the slot, or the move's key bits); and from step N4d 4 the inventory opened (OpenInventory, the
     slot), 5 and 6 the next and the previous member's, 7 closed (RestorePortraitPanel); from step N4e 8 the
-    character information toggled (ToggleCharacterInfo); from step N4f 9 the camp menu (RunCampMenu)"""
+    character information toggled (ToggleCharacterInfo); from step N4f 9 the camp menu (RunCampMenu); from step N5b3
+    10 a hand (ClickHandSlot, the slot: the rules take it)"""
     out = b""
     for n in nodes:
         mask = 0 if n.flags & NODE_INACTIVE else (1 if n.flags & NODE_LEFT_PRESS else 0) | (2 if n.flags & NODE_RIGHT_PRESS else 0)
         kind, arg = {"view": (0, 0), "select": (1, n.slot), "inventory": (4, n.slot), "next": (5, 0), "prev": (6, 0),
-                     "close": (7, 0), "info": (8, 0), "camp": (9, 0)}.get(n.callback, (3, 0))
+                     "close": (7, 0), "info": (8, 0), "camp": (9, 0), "hand": (10, n.slot)}.get(n.callback, (3, 0))
         if n.callback in MOVE_BITS:
             kind, arg = 2, MOVE_BITS[n.callback]
         out += struct.pack(">HHBBBBB", n.x, n.x + n.w, n.y, n.y + n.h, mask, kind, arg)

@@ -84,7 +84,10 @@ local tap9 = sp:install_write_tap(0x10F9, 0x10F9, "n1pnl", function(o, d, mk)
 end)
 local function panelwait()
   local w0 = m.time:as_double()
-  while (sp:read_u8(0x19D1) ~= 0 or sp:read_u8(0x10F9) ~= 0) and m.time:as_double() - w0 < 5 do emu.wait(0.01) end
+  -- (and a hand pressed, step N5b3: $1EE6 until the rules take it, then $10F9 while they run and the blocks are drawn)
+  while (sp:read_u8(0x19D1) ~= 0 or sp:read_u8(0x10F9) ~= 0 or sp:read_u8(0x1EE6) ~= 0) and m.time:as_double() - w0 < 5 do
+    emu.wait(0.01)
+  end
 end
 -- the camp menu (src/kern/menu.asm, step N4f): asked for ($1FA0) or up ($1FA1), until it is neither asked for nor
 -- drawing ($10FA) for a tenth of a second. (A wait made every click, camp or not, crashed this MAME in the inventory's

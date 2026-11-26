@@ -25,7 +25,8 @@ u8 k_party[196];
 u8 k_inv_t[192];
 u8 k_info_t[156];
 u8 k_uidirty;
-static char k_msgbuf[128];
+u8 k_imode, k_uimask;
+static char k_msgbuf[600];
 /* the two bytes MemberIs reads of a member outside the party (src/rules/party.c r_stray): the port's, from the
    record level D is making again */
 static u8 lv_stray[0x1C];
@@ -100,8 +101,8 @@ static s16 ref_roll(s8 count, s8 sides, s8 bonus)
 /* level D (tools/nlevd.py): the calls the probe recorded in the decomp's port (tools/levd/probe.c), each made
    again here on the state it had, the answers and the states after compared. One line of counts for each kind,
    "levd KIND same differ", then a line for each of the first differences, "x FILE:LINE KIND what" */
-#define LV_KINDS "DMHCUSP"
-#define LV_N 7
+#define LV_KINDS "DMHCUSPX"
+#define LV_N 8
 static long lv_same[LV_N], lv_bad[LV_N], lv_strays, lv_skipped;
 static int lv_shown;
 
@@ -306,6 +307,86 @@ static void lv_line(const char *file, long line, char *s)
             return;
         }
         lv_same[6]++;
+    } else if (s[0] == 'X') {
+        char f;
+        int who, arg, panel, region, off, n, k;
+        unsigned seed, seed2;
+        char *b, *a, *t;
+        static u8 msg[600];
+
+        if (sscanf(s, "X %c %d %d %d %d %d %x %x %n", &f, &who, &arg, &panel, &region, &off, &seed, &seed2, &n) != 8
+            || who < 0 || who > 5
+            || arg < 0 || arg > 26) {
+            lv_differ(file, line, 7, "unreadable, or a member or place outside the native rules' range");
+            return;
+        }
+        b = s + n;
+        a = strchr(b, ' ');
+        t = a ? strchr(a + 1, ' ') : 0;
+        if (t == 0) {
+            lv_differ(file, line, 7, "unreadable");
+            return;
+        }
+        *a++ = 0;
+        *t++ = 0;
+        if (!lv_state(b, (u8 *)&g_state) || !lv_state(a, after)) {
+            lv_differ(file, line, 7, "unreadable state");
+            return;
+        }
+        n = strcmp(t, "-") ? (int)strlen(t) / 2 : 0;
+        if (n >= (int)sizeof msg || (n > 0 && !unhex(t, msg, n))) {
+            lv_differ(file, line, 7, "unreadable text");
+            return;
+        }
+        msg[n] = 0;
+        if (off != 0) {
+            lv_skipped++;               /* the mouse off: N5b7 */
+            return;
+        }
+        k_imode = (u8)panel;
+        r_srand((u16)(seed >> 16), (u16)seed);
+        r_textwin = region == 7 ? 7 : 0;
+        k_msgbuf[0] = 0;
+        k_uimask = 0;
+        if (f == 'S') {
+            r_swap_item((u8)who, (u8)arg);
+        } else if (f == 'A') {
+            r_armour_class((u8)who);
+        } else if (f == 'E') {
+            if (r_apply_item((u8)who, (u8)arg)) {
+                lv_skipped++;           /* a potion of the timed effects: N5c */
+                return;
+            }
+        } else if (f == 'U') {
+            if (r_use_slot((u8)who, (u8)arg)) {
+                lv_skipped++;           /* an attack, a spell, a cast, a wand, a panel: later steps */
+                return;
+            }
+        } else {
+            lv_differ(file, line, 7, "an unknown rule");
+            return;
+        }
+        for (k = 0; k < (int)sizeof after; k++) {
+            if (((u8 *)&g_state)[k] != after[k]) {
+                snprintf(what, sizeof what, "%c(%d,%d): the state's byte %04x is %02x, the port's %02x", f, who, arg, k,
+                         ((u8 *)&g_state)[k], after[k]);
+                lv_differ(file, line, 7, what);
+                return;
+            }
+        }
+        if (r_seed != (u32)seed2) {
+            snprintf(what, sizeof what, "%c(%d,%d): rand's state after %08x, the port's %08x", f, who, arg,
+                     (unsigned)r_seed, seed2);
+            lv_differ(file, line, 7, what);
+            return;
+        }
+        if (strcmp(k_msgbuf, (char *)msg)) {
+            snprintf(what, sizeof what, "%c(%d,%d): printed \"%.60s\", the port \"%.60s\"", f, who, arg, k_msgbuf,
+                     (char *)msg);
+            lv_differ(file, line, 7, what);
+            return;
+        }
+        lv_same[7]++;
     } else if (s[0] == 'S') {
         int head, target, type, count, a, off;
         s16 got;

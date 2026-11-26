@@ -40,12 +40,26 @@ u16 r_ptest(u16 *out);
 s8 r_class_allowed(u8 who, s16 item);
 s8 r_can_use_hand(u8 who, u8 flag);
 s16 r_scan_list(s16 head, s16 target, s16 type, u8 count);
+void r_armour_class(u8 who);
+void r_swap_item(u8 who, u8 row);
+u8 r_use_slot(u8 who, u8 slot);
+u8 r_apply_item(u8 who, u8 slot);
+void r_click_hand(u8 slot, u8 y, u8 button);
 
 /* the game's data the rules read (tools/nrules.py gdata writes gdata.c from the game's files, bank 1): the item
    types (ITEMTYPE.DAT), gClassBaseBits (ds:1231) */
 extern const u8 g_item_types[][16];
 extern const u8 g_ntypes;
 extern const s8 g_class_bits[15];
+/* and (step N5b3) gDexArmourAdjust (ds:349E, 32 words: the table's 25 and what follows), gClassSlotBaseClass
+   (ds:35D4), gArmourSlots (ds:553E), gSlotItemMask (ds:1C8D), gHandSplitY (ds:36B0), gPotionFeelings (ds:3893,
+   the potions' words, 0-ended) */
+extern const s16 g_dex_ac[32];
+extern const s8 g_class_slots[60];
+extern const s8 g_armour_slots[5];
+extern const u16 g_slot_mask[35];
+extern const s16 g_hand_split[6];
+extern const u8 g_feelings[];
 
 /* names.c (bank 2), and the names it reads (gnames.c, written by tools/nrules.py gdata): the item names, the mage
    and cleric spells' (26 and 25 in one list), the bytes of the ring, potion and wand names (ds:37B4 to ds:3875) */
@@ -98,6 +112,16 @@ u8 k_num(char *d, s16 v);
 #define K_P_PORT 26
 #define K_I_FOOD 27
 #define K_I_QUIV 28
+/* the kernel's gPanelMode (src/kern/inv.inc i_mode: 0 the party blocks, 1 the inventory, 2 the character
+   information) and the members whose blocks k_member asks to be drawn again (bit n: member n; src/kern/n1.asm) */
+#ifdef RULES_HOST
+extern u8 k_imode, k_uimask;
+#define K_IMODE (&k_imode)
+#define K_UIMASK (&k_uimask)
+#else
+#define K_IMODE ((u8 *)0x19D0)
+#define K_UIMASK ((u8 *)0x10F1)
+#endif
 #ifdef RULES_HOST
 extern u8 k_party[196];
 extern u8 k_inv_t[192];

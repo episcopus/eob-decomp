@@ -86,3 +86,309 @@ s16 r_scan_list(s16 head, s16 target, s16 type, u8 count)
     }
     return 0;
 }
+
+/* ---- the hands (step N5b3): ClickHandSlot (0ACD:0415) and what it calls */
+
+/* GetArmourClassBase (0A72:019D): gDexArmourAdjust[dexterity] (ds:349E, g_dex_ac: 32 words kept, the table and
+   what follows it, as the PC indexes it with any dexterity) */
+static s16 ac_base(s8 dex)
+{
+    return g_dex_ac[(u8)dex & 31];
+}
+
+/* FindClassSlot (0A72:007B): the slot (0 to 2) of class `cls` whose base class is `id` (gClassSlotBaseClass,
+   ds:35D4, 4 a class), -1 none */
+static s8 find_class_slot(s8 id, s8 cls)
+{
+    u8 k;
+
+    for (k = 0; k < 3; k++) {
+        if (g_class_slots[(u8)cls * 4 + k] == id) {
+            return (s8)k;
+        }
+    }
+    return -1;
+}
+
+/* GetClassSlot24Value (0EF3:04F7) for a member: 9 while an item casts (gItemCastHand: none before N5f); its cleric
+   level, else its paladin's above 8 less 8, else 1 */
+static s16 cleric_level(u8 who)
+{
+    s8 slot;
+    struct CharRec *rec;
+
+    rec = &G->chars[who];
+    slot = find_class_slot(2, rec->classIndex);
+    if (slot > -1) {
+        return rec->levels[slot];
+    }
+    slot = find_class_slot(4, rec->classIndex);
+    if (slot > -1) {
+        if (rec->levels[slot] > 8) {
+            return rec->levels[slot] - 8;
+        }
+        return 1;
+    }
+    return 1;
+}
+
+/* ComputeArmourClass (0DE8:0D5E): 10 plus the dexterity's adjustment, less what the worn armour, the shield (the
+   second hand, when it may be used), the bracers and the rings give, held by the effects (mDF, effect flags 2 and
+   100h) */
+void r_armour_class(u8 who)
+{
+    struct CharRec *rec;
+    s16 base, item, value, bonus25, bonus26, limit;
+    s16 ac;
+    u8 i, type;
+    const u8 *t;
+
+    rec = &G->chars[who];
+    base = ac_base(rec->dexterity);
+    ac = (s8)(base + 10);
+    for (i = 0; i < 4; i++) {
+        item = rec->items[(u8)g_armour_slots[i]];
+        if (item == 0) {
+            continue;
+        }
+        if (i == 2 && !r_can_use_hand(who, 1)) {
+            continue;
+        }
+        type = (u8)G->items[item].type;
+        t = g_item_types[type];
+        value = t[5] & (u8)g_class_bits[(u8)rec->classIndex];
+        if ((t[14] & 0x7F) != 0 || value == 0) {
+            continue;
+        }
+        if (i >= 1 && i <= 2 && type != 0x1B) {
+            continue;
+        }
+        ac = (s8)(ac + (s8)t[4]);
+        ac = (s8)(ac - G->items[item].value);
+    }
+    item = rec->items[17];
+    if (G->items[item].value == 0) {
+        bonus25 = 0;
+        bonus26 = 0;
+        item = rec->items[25];
+        if (item != 0 && (g_item_types[(u8)G->items[item].type][14] & 0x7F) == 0) {
+            bonus25 = G->items[item].value;
+        }
+        item = rec->items[26];
+        if (item != 0 && (g_item_types[(u8)G->items[item].type][14] & 0x7F) == 0) {
+            bonus26 = G->items[item].value;
+        }
+        if (bonus26 > bonus25) {
+            bonus25 = bonus26;
+        }
+        ac = (s8)(ac - bonus25);
+    }
+    rec->armorClass = (s8)ac;
+    if (rec->mDF > 0) {
+        if (rec->armorClass > base + 6) {
+            rec->armorClass = (s8)(base + 6);
+        } else {
+            rec->mDF = 0;
+        }
+    }
+    if ((rec->effectFlags & 2) != 0 && rec->armorClass > 4) {
+        rec->armorClass = 4;
+    }
+    if ((rec->effectFlags & 0x100) != 0) {
+        limit = 5;
+        if (cleric_level(who) > 5) {
+            limit += (cleric_level(who) - 5) / 3;
+        }
+        if (rec->armorClass > limit) {
+            rec->armorClass = (s8)limit;
+        }
+    }
+    k_info(who);                                /* the character information shows it */
+}
+
+/* SwapSelectedItem (0BD2:0C8E): the place's item and the carried one exchanged when the place takes the carried
+   one's kind (its type's slot mask, byte 0, against gSlotItemMask: anything when nothing is carried); an item
+   whose flags have 20h stays; the armour class after, either way */
+void r_swap_item(u8 who, u8 row)
+{
+    s16 item, held;
+    u8 mask;
+
+    item = G->chars[who].items[row];
+    if (G->items[item].flags & 0x20) {
+        return;
+    }
+    held = r_get_item();
+    if (held != 0) {
+        mask = g_item_types[(u8)G->items[held].type][0];
+    } else {
+        mask = 0xFF;
+    }
+    if ((u8)g_slot_mask[row] & mask) {
+        r_set_mouse_item(item);
+        G->chars[who].items[row] = held;
+        k_member(who);
+        k_inv(who);
+    }
+    r_armour_class(who);
+}
+
+/* DrawText(rec->name): the member's name printed (its 11 bytes, to the first 0) */
+static void say_name(u8 who)
+{
+    char buf[12];
+    u8 n;
+
+    for (n = 0; n < 11 && G->chars[who].name[n] != 0; n++) {
+        buf[n] = G->chars[who].name[n];
+    }
+    buf[n] = 0;
+    k_msg(buf);
+}
+
+/* TakeItemFromSlot (0BD2:0106): the place's item (or with row -1 the carried one) used up: freed (key -1), the
+   place emptied and drawn again; its value returned */
+static s8 take_item(u8 who, s8 row)
+{
+    s16 item;
+
+    if (row == -1) {
+        item = r_get_item();
+    } else {
+        item = G->chars[who].items[(u8)row];
+    }
+    G->items[item].key = -1;
+    if (row == -1) {
+        r_set_mouse_item(0);
+    } else {
+        G->chars[who].items[(u8)row] = 0;
+        if (*K_IMODE == 1) {
+            k_inv(who);
+        } else if (*K_IMODE == 0) {
+            k_member(who);
+        }
+    }
+    return G->items[item].value;
+}
+
+static const char s_feels[] = " feels ";
+static const char s_bang[] = "!\r";
+
+/* the n-th of the 0-ended strings at p (SkipStrings) */
+static const u8 *nth(const u8 *p, s8 n)
+{
+    while (n > 0) {
+        while (*p != 0) {
+            p++;
+        }
+        p++;
+        n--;
+    }
+    return p;
+}
+
+/* ApplyItemEffect (0BD2:0D2D): a potion drunk from the place (its value the kind): 2 healing (2d4+2), 3 extra
+   healing (3d8+3), 5 food to 100, 6 nothing but the flash, 7 effect flag 4; then "<name> feels <the kind's word>!".
+   The PC flashes the member's block (FlashPartyMembers) and plays sound 0Ah: not drawn or played yet (N5e, N8).
+   Kinds 1 (giant strength), 4 (poison) and 8 (neutralize) arm or clear timed effects (N5c): until then such a
+   potion is not drunk. 1 for those (level D leaves them), else 0 */
+u8 r_apply_item(u8 who, u8 slot)
+{
+    struct CharRec *rec;
+    s8 kind;
+
+    rec = &G->chars[who];
+    kind = G->items[rec->items[slot]].value;
+    if (kind == 1 || kind == 4 || kind == 8) {
+        return 1;
+    }
+    kind = take_item(who, (s8)slot);
+    if (kind == 2) {
+        r_heal(who, r_roll(2, 4, 2));
+    } else if (kind == 3) {
+        r_heal(who, r_roll(3, 8, 3));
+    } else if (kind == 5) {
+        rec->food = 100;
+        if (*K_IMODE != 0) {
+            k_member(who);
+        }
+    } else if (kind == 7) {
+        rec->effectFlags |= 4;
+        k_member(who);
+    }
+    if (kind - 1 != 3 || (rec->status & 2) == 0) {
+        say_name(who);
+        k_msg(s_feels);
+        k_msg((const char *)nth(g_feelings, kind));
+        k_msg(s_bang);
+    }
+    return 0;
+}
+
+static const char s_cannot[] = " can not use this item.\r";
+static const char s_worn[] = "This item automatically used when worn.\r";
+static const char s_notway[] = "This item is not used in this way.\r";
+
+/* UseItemSlot (0BD2:1001): the item in a place used (a right click on a hand). Done here: the refusals and their
+   messages, the potions (ApplyItemEffect). Not yet: attacking with a weapon (UseItem, N5e), the spell books and
+   holy symbols, scrolls and wands (N5f), eating with the mouse off (N5b7), UseItemPanel's overlay (N7): for those it
+   returns 1 having done nothing (level D leaves them), else 0 */
+u8 r_use_slot(u8 who, u8 slot)
+{
+    struct CharRec *rec;
+    s16 item;
+    s8 hand;
+    u8 cls;
+
+    rec = &G->chars[who];
+    if (!r_member_is((s8)who, 0x0D)) {
+        return 0;
+    }
+    item = rec->items[slot];
+    hand = slot > 1 ? -1 : (s8)slot;
+    if (hand != -1) {
+        if (!r_can_use_hand(who, (u8)hand)) {
+            return 0;
+        }
+        if (*K_IMODE == 0 && ((u8)rec->m1E & (u8)(1 << slot))) {
+            return 0;
+        }
+    }
+    if (!r_class_allowed(who, item)) {
+        say_name(who);
+        k_msg(s_cannot);
+        return 0;
+    }
+    if (item == 0 && hand == -1) {
+        return 0;
+    }
+    cls = g_item_types[(u8)G->items[item].type][14] & 0x7F;
+    if (cls == 0 || cls == 16) {
+        k_msg(s_worn);
+    } else if (cls == 4 || cls == 8 || cls == 12 || cls == 13 || cls == 15) {
+        k_msg(s_notway);
+    } else if (cls == 14) {
+        return r_apply_item(who, slot);
+    } else if (cls != 7 && cls != 17 && cls < 19) {
+        return 1;
+    }
+    return 0;
+}
+
+/* ClickHandSlot (0ACD:0415): a press on a member's hands (list 1b's nodes): nothing for an empty slot; the hand by
+   the press's height (gHandSplitY: the second from it down); the left button (gLeftButtonMode 1) takes or swaps the
+   hand's item (SwapSelectedItem), the right uses it (UseItemSlot) */
+void r_click_hand(u8 slot, u8 y, u8 button)
+{
+    u8 hand;
+
+    if (!r_member_is((s8)slot, 1)) {
+        return;
+    }
+    hand = g_hand_split[slot] <= (s16)y ? 1 : 0;
+    if (button == 1) {
+        r_swap_item(slot, hand);
+    } else {
+        r_use_slot(slot, hand);
+    }
+}

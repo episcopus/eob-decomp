@@ -43,7 +43,8 @@ BANKS = (
     ("b2", 0x1D, 0x6000, ("names", "gnames"), ()),
 )
 # the kernel's entries (src/rules/rules.inc R_, src/kern/n1.asm rcall), in their order at $8000
-ENTRIES = ("r_srand", "r_rand", "r_roll", "r_selftest", "r_ptest", "r_sync", "r_enter", "r_set_mouse_item")
+ENTRIES = ("r_srand", "r_rand", "r_roll", "r_selftest", "r_ptest", "r_sync", "r_enter", "r_set_mouse_item",
+           "r_click_hand")
 # a C file written by the build from the game's files, not kept in src/rules/ (cmd_gdata)
 GENERATED = ("gdata", "gnames")
 # the kernel's addresses the rules' assembly uses (src/rules/rcom.asm)
@@ -351,11 +352,20 @@ def gdata() -> str:
         raise SystemExit("nrules: ITEMTYPE.DAT holds %d bytes for %d types" % (len(it), n))
     bits = nslots.sbytes(0x1231, 15)
     rows = ["    {%s}," % ", ".join("0x%02X" % b for b in it[2 + 16 * k:2 + 16 * (k + 1)]) for k in range(n)]
+    dg = nslots.dg()
+    feel_end = dg.index(b"\0\0", 0x3893) + 2
+    lst = lambda v: ", ".join(str(x) for x in v)      # noqa: E731
     return ("/* gdata.c: written by tools/nrules.py gdata from the game's files (do not edit, never commit) */\n"
             '#include "rules.h"\n\n'
             "const u8 g_item_types[%d][16] = {\n%s\n};\n" % (n, "\n".join(rows))
             + "const u8 g_ntypes = %d;\n" % n
-            + "const s8 g_class_bits[15] = {%s};\n" % ", ".join(str(b) for b in bits))
+            + "const s8 g_class_bits[15] = {%s};\n" % lst(bits)
+            + "const s16 g_dex_ac[32] = {%s};\n" % lst(nslots.swords(0x349E, 32))
+            + "const s8 g_class_slots[60] = {%s};\n" % lst(nslots.sbytes(0x35D4, 60))
+            + "const s8 g_armour_slots[5] = {%s};\n" % lst(nslots.sbytes(0x553E, 5))
+            + "const u16 g_slot_mask[35] = {%s};\n" % lst(w & 0xFFFF for w in nslots.swords(0x1C8D, 35))
+            + "const s16 g_hand_split[6] = {%s};\n" % lst(nslots.swords(0x36B0, 6))
+            + "const u8 g_feelings[%d] = {%s};\n" % (feel_end - 0x3893, lst(dg[0x3893:feel_end])))
 
 
 def gnames() -> str:

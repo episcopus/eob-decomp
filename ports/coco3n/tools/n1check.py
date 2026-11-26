@@ -78,6 +78,7 @@ def ui_screen(b, d, game=None) -> bytes:
 
 
 def main(argv) -> int:
+    global CARRY_ICON
     shots = Path(argv[1])
     play = nb.playfield_page()
     levels = {}
@@ -116,7 +117,6 @@ def main(argv) -> int:
         for e in row[4:]:
             if e.startswith("G="):            # a CARRY shot: the rules' SetMouseItem (step N5b2): the item's
                 import nui                    # name and " taken." printed, the pointer its icon
-                global CARRY_ICON
                 it = int(e[2:])
                 cg = nui.Game(b.lv, (nb.REPO / "eob" / "EOBDATA.SAV").read_bytes())
                 CARRY_ICON = nui.s8(cg.items[it][3]) if it else 0
@@ -199,6 +199,11 @@ def main(argv) -> int:
             if move in ("UP", "DOWN", "LEFT", "RIGHT"):
                 tw.draw(nui.WALK_STEP if want[1] != pc else nui.WALK_BLOCKED)
                 ver += 1
+            for said in clicker.msgs:           # what the rules printed (step N5b3: a hand's item taken)
+                tw.draw(said)
+                ver += 1
+            clicker.msgs.clear()
+            CARRY_ICON = nui.s8(clicker.items[clicker.mouse_item][3]) if clicker.mouse_item else 0
         elif prev is not None and not name.endswith(("POKE.png", "DOOR.png", "MONS.png", "PARTY.png", "TEXT.png", "CARRY.png",
                                                        "INV.png", "INVX.png")):
             key = name.split("-", 1)[1][:-4]
@@ -218,7 +223,7 @@ def main(argv) -> int:
         if closed:
             tails = nui.tailed(game)
         if game is None and (clicker.panel_mode or tails or clicker.camp is not None
-                             or clicker.bar_graphs_on != base_bars):
+                             or clicker.bar_graphs_on != base_bars or clicker.dirty):
             game = clicker                    # the clicks' state: the inventory, the tails, the camp, the bars
         if game is not None:
             game.tails = tails
@@ -410,6 +415,8 @@ def click_specs():
 
     for n in nui.map_nodes():
         click(n)
+        if n.callback == "hand":
+            click(n)                                    # a hand's item taken, then put back (step N5b3)
         if g.panel_mode:
             click(inv[30])                              # the portrait: closed
     click(nui.map_nodes()[12])                          # the first face: its inventory
