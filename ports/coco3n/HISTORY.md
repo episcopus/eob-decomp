@@ -370,3 +370,14 @@ The CoCo draws it from the inventory's page: the names come straight from the ga
 MAME all 306 screens match the model, among them 24 character sheets set up by the test and 128 clicks.
 
 ![The character information on the PC (left) and on the CoCo (right)](docs/img/n4e-info.png)
+
+## The guard lines' contrast rule (2026-11-25)
+
+The character page showed one flaw: the CHARISMA row sits on the four lines where the palette switches, where only
+the six shared colours are safe. White is not one of them, so the bottom of the charisma value turned into the
+panel's own light grey and disappeared. the host chose a contrast rule over a seventh shared colour, which would have
+cost the 3D view of levels 3 and 9 a colour: on those four lines, text that would land on its own background's
+colour takes the next nearest shared colour, here lilac on the grey panel. It touches 6 to 9 pixels of each character
+page and nothing else; the model and MAME agree on all 306 screens and 128 clicks again.
+
+![Before (left) and after (right): the charisma value's last rows, now lilac](docs/img/n4e-guard.png)

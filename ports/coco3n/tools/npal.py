@@ -204,6 +204,18 @@ def solid_slot(cols, top, bottom, y, idx, rule="band", _cache={}):
     return r
 
 
+def guard_alt(cols, top, idx, _cache={}):
+    """the contrast rule (the host, 2026-11-25): text on a guard line whose shared colour is its background's
+    (a slot the text and what it covers both fall to) takes the next nearest shared colour instead"""
+    key = (tuple(top[:NSHARED]), cols[idx])
+    r = _cache.get(key)
+    if r is None:
+        own = solid_slot(cols, top, top, GUARD[0], idx)
+        rest = [c for i, c in enumerate(top[:NSHARED]) if i != own]
+        r = _cache[key] = top[:NSHARED].index(nearest(cols[idx], rest))
+    return r
+
+
 def picture_slot(cols, top, bottom, vtab, x, y, idx):
     """a picture the program draws (a portrait, an item icon; step N4) at (x, y): dithered at its place on
     screen through the colours of its line: the level's sixteen above the split (the view's tables), the
@@ -218,25 +230,28 @@ def picture_slot(cols, top, bottom, vtab, x, y, idx):
 def convert_ui(page: bytes, kind, cols, top, bottom, vtab, lines=range(200)) -> bytes:
     """a screen the program has drawn on, in the GIME's form: each pixel by what drew it (kind: 0 the play
     screen's picture, convert_play's rule; 1 a solid interface colour, solid_slot's "band"; 2 a picture,
-    picture_slot; 3 the interface's panel art, solid_slot's "shared"); the view's pixels through the view's
-    tables. Only `lines` are converted (the others 0)"""
+    picture_slot; 3 the interface's panel art, solid_slot's "shared"; ("t", colour, kind) text on a guard
+    line, "band" unless that is the slot of what it covers, then guard_alt); the view's pixels through the
+    view's tables. Only `lines` are converted (the others 0)"""
+    def slot(v, k, xx, y):
+        if k == 1:
+            return solid_slot(cols, top, bottom, y, v, "band")
+        if k == 3:
+            return solid_slot(cols, top, bottom, y, v, "shared")
+        if k == 2:
+            return picture_slot(cols, top, bottom, vtab, xx, y, v)
+        if isinstance(k, tuple):        # text on a guard line (tools/nui.py glyph): the contrast rule
+            s = solid_slot(cols, top, bottom, y, v, "band")
+            return guard_alt(cols, top, v) if slot(k[1], k[2], xx, y) == s else s
+        if in_view(xx, y):
+            return vtab[(y & 1) * 2 + (xx & 1)][v]
+        return panel_slot(cols, top, bottom, xx, y, v)
+
     out = bytearray(32000)
     for y in lines:
         for x in range(0, 320, 2):
-            px = []
-            for xx in (x, x + 1):
-                v, k = page[y * 320 + xx], kind[y * 320 + xx]
-                if k == 1:
-                    px.append(solid_slot(cols, top, bottom, y, v, "band"))
-                elif k == 3:
-                    px.append(solid_slot(cols, top, bottom, y, v, "shared"))
-                elif k == 2:
-                    px.append(picture_slot(cols, top, bottom, vtab, xx, y, v))
-                elif in_view(xx, y):
-                    px.append(vtab[(y & 1) * 2 + (xx & 1)][v])
-                else:
-                    px.append(panel_slot(cols, top, bottom, xx, y, v))
-            out[y * 160 + x // 2] = (px[0] << 4) | px[1]
+            a, b = (slot(page[y * 320 + xx], kind[y * 320 + xx], xx, y) for xx in (x, x + 1))
+            out[y * 160 + x // 2] = (a << 4) | b
     return bytes(out)
 
 

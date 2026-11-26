@@ -100,6 +100,8 @@ b_val           EQU     $1065           word: DrawRatioBar's value, max, part
 b_max           EQU     $1067           word
 b_part          EQU     $1069           word
 b_st            EQU     $106B
+u_gl            EQU     $106C           utext: the line's band (uband's A: 2 a guard line)
+u_alt           EQU     $106D           utext: the text's slot by the contrast rule (U_SGRD's high nibble)
 u_buf           EQU     $1070           16: a number or the hit points' text (to $1082)
 u_comb          EQU     $1084
 u_from          EQU     $1088           ucopyp: the screen copied from (its first physical block)
@@ -177,6 +179,7 @@ solid   pshs    y
         clra
         leay    d,y
         lda     ,y
+        anda    #$0F                    U_SGRD keeps the contrast rule's slot in the high nibble
         puls    y,pc
 
 * ---- solid colours
@@ -334,13 +337,30 @@ utext   stx     u_str
         cmpb    u_ylim
         lbhi    @nxl
         lbsr    uband
+        sta     u_gl
         ldb     u_col
         lbsr    solid
         sta     u_s1
+        ldb     u_col                   the contrast rule's slot (tools/npal.py guard_alt): on a guard line,
+        clra                            text whose slot is what it covers takes it
+        leax    d,y
+        lda     ,x
+        lsra
+        lsra
+        lsra
+        lsra
+        sta     u_alt
         ldb     u_bg
         beq     @nb
         lbsr    solid
         sta     u_s2
+        cmpa    u_s1                    on its background's slot: the rule's
+        bne     @nb
+        lda     u_gl
+        cmpa    #2
+        bne     @nb
+        lda     u_alt
+        sta     u_s1
 @nb     ldx     u_g
         ldb     u_k
         lda     b,x
@@ -402,6 +422,22 @@ utext   stx     u_str
 @px     lsl     u_bits
         bcc     @clr
         lda     u_s1
+        tst     u_bg
+        bne     @put
+        ldb     u_gl                    no background, a guard line: on the pixel's own slot, the rule's
+        cmpb    #2
+        bne     @put
+        ldb     ,u
+        tst     u_par
+        bne     @lo
+        lsrb
+        lsrb
+        lsrb
+        lsrb
+@lo     andb    #$0F
+        cmpb    u_s1
+        bne     @put
+        lda     u_alt
         bra     @put
 @clr    tst     u_bg
         beq     @nx

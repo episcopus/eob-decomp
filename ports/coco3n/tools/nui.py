@@ -97,6 +97,9 @@ HAND_X, HAND_Y = (40, 112), (11, 27, 63, 79, 115, 131)
 BLOCK_COL, SCREEN_COL, BLOCK_Y = (1, 10), (23, 32), (2, 54, 106)
 
 KIND_PICTURE, KIND_SOLID, KIND_SHAPE, KIND_PANEL = 0, 1, 2, 3
+# a text pixel on the guard lines (tools/npal.py GUARD) is kind ("t", colour, kind): what it covers, the
+# background it is drawn on or the pixel under it, for the contrast rule (npal.convert_ui)
+GUARD = (120, 124)
 
 
 # ---- pages and the driver's primitives
@@ -192,7 +195,11 @@ def glyph(pg: Page, f: Font, ch, x, y, c, back):
         for i in range(f.w):
             on = row[i >> 3] & (0x80 >> (i & 7))
             if on and c:
-                pg.put(x + i, y + r, c, KIND_SOLID)
+                k = KIND_SOLID
+                if GUARD[0] <= y + r < GUARD[1]:
+                    at = (y + r) * W + x + i
+                    k = ("t", back, KIND_SOLID) if back else ("t", pg.pix[at], pg.kind[at])
+                pg.put(x + i, y + r, c, k)
             elif not on and back:
                 pg.put(x + i, y + r, back, KIND_SOLID)
 
@@ -1345,7 +1352,9 @@ def ui_bake(lv, save: bytes, top, bottom, view, play: bytes, screen: bytes):
 
     put("U_DGRD", dither(top[:npal.NSHARED]), 256)
     put("U_DBOT", dither(bottom), 256)
-    put("U_SGRD", bytes(npal.solid_slot(cols, top, bottom, npal.GUARD[0], v) for v in range(256)), 256)
+    # the guard lines' solid table: the slot, and in the high nibble the contrast rule's (npal.guard_alt)
+    put("U_SGRD", bytes(npal.solid_slot(cols, top, bottom, npal.GUARD[0], v) | npal.guard_alt(cols, top, v) << 4
+                        for v in range(256)), 256)
     put("U_SBOT", bytes(npal.solid_slot(cols, top, bottom, npal.GUARD[1], v) for v in range(256)), 256)
     f = font6()
     put("U_FONT6", b"".join(bytes(r[0] for r in f.rows(c)) for c in range(128)))

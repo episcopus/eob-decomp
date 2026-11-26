@@ -131,7 +131,7 @@ and to use the extra memory as a cache when the machine has it (detected at boot
   scripts (N6) need the level's bytecode (2 to 6 KB). `L_DEC` (6.9 KB, read only while the slots are drawn) can
   move into the window to make room. They go in the
   level's windows' pages, read while the rules run, or the tables move to three pages.
-- The program has 709 bytes left at $E000 (it ends at $FB3A since N4d). The compass's data moved to the
+- The program has 647 bytes left at $E000 (it ends at $FB78 since the guard lines' contrast rule, after N4e). The compass's data moved to the
   interface's pages in N4a, and since N4b the interface's code can be banked: `src/kern/text.asm` and
   `src/kern/ptr.asm` run from the last 2 KB of the interface's data page ($3800 to $3FFF while the interface draws;
   1,704 bytes used since N4e, 344 left); since N4d `src/kern/inv.asm` runs from a page of its own, physical $29

@@ -139,6 +139,14 @@ fill, the highlight, the shadow, the bars' empty part, the frames' sides) is in 
 so none of them changes at line 120; white text above the split is light grey on levels 3 and 9, whose views have no
 white.
 
+The guard lines' contrast rule (the host, 2026-11-25, after N4e). On lines 120 to 123 only the six shared colours are
+safe, and white falls to the panel's own light grey there, so the bottom of the character page's CHARISMA value
+vanished. Rather than share white (a view colour less on levels 3 and 9), text on a guard line whose colour falls to
+the slot of what it covers (its background, or the pixel under it when it has none) takes the next nearest shared
+colour instead (`npal.guard_alt`): lilac for white on the grey panel. The model records what each guard-line text
+pixel covers (`nui.glyph`); the CoCo keeps the rule's slot in the high nibble of the guard lines' solid table
+(`U_SGRD`) and compares in `utext`. It changes 6 to 9 pixels of each character page and nothing else the checks draw.
+
 - **Panels are solid.** Every interface pixel is the nearest of the colours its place may use: the shared ones above
   the split, the band's sixteen below. Frames, buttons, the compass, the text box, `CAMP` are never dithered.
 - **The marble is the one exception, and it is a texture, not a panel.** Its slate blue-greys (VGA 24 to 117) have no
