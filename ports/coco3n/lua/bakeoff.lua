@@ -26,11 +26,17 @@ for line in io.lines(img) do
     for i = 0, #hx / 2 - 1 do sp:write_u8(a + i, tonumber(hx:sub(2 * i + 1, 2 * i + 2), 16)); n = n + 1 end
   end
 end
+-- sixteen NOPs below the entry: setting PC while the CPU is mid-instruction can start it a few bytes early
+-- (seen at entry-4 under the debugger); whatever RAM held there then decoded as instructions that swallowed
+-- the entry's own bytes. The NOPs slide any early start onto the entry.
+for a = entry - 16, entry - 1 do sp:write_u8(a, 0x12) end
 sp:write_u8(0x0DF1, 0)
 marks = {}
 cpu.state["CC"].value = cpu.state["CC"].value | 0x50
 cpu.state["S"].value = 0x7F00
 cpu.state["PC"].value = entry
+local tracef = os.getenv("BAKE_TRACEFILE")  -- MAME's instruction trace of the run (needs -debug), for a crash
+if tracef and tracef ~= "" then m.debugger:command("trace " .. tracef .. ",maincpu,noloop") end
 local clock = cpu.clock or 894886
 print(string.format("bakeoff: %d bytes loaded, entry %04X, clock %d Hz", n, entry, clock))
 local t0 = m.time:as_double()
@@ -55,5 +61,6 @@ if dump and dump ~= "" then
   for i = 0, n - 1 do b[#b + 1] = string.format("%02x", sp:read_u8(a + i)) end
   print("D " .. table.concat(b))
 end
+if tracef and tracef ~= "" then m.debugger:command("trace off,maincpu") end
 print("DONE")
 m:exit()

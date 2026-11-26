@@ -406,3 +406,25 @@ inventory tour; it now waits only when the camp is involved.
 
 ![Preferences on the PC (left) and on the CoCo (right), the bar graphs just turned on](docs/img/n4f-camp.png)
 
+
+## N5.0: the compiler bake-off (2026-11-26)
+
+Before writing the rules in C, we measured which 6809 C compiler to write them for, on a dozen routines taken from
+the game's own rules: dice, to-hit and damage, item lists, sorting spell slots, experience, a maze step, the timers,
+a script loop and a monster's step. A Mac build gives the right answers; each compiler's build runs in MAME's CoCo 3,
+which times every routine and checks every answer.
+
+Four compilers were tried. vbcc's new 6809 release gets most answers wrong at every setting: it loses track of a
+register inside an ordinary loop and calls a function with the wrong arguments. GCC with the patch shipped in
+lwtools produces the smallest code, but its runtime library lacks the 32-bit multiply and divide, so nothing links.
+JKBert's new GCC port gets everything right once we filled two gaps in its library (one missing helper, and a
+6309 multiply that treats a signed instruction as unsigned), and it is the fastest, but its code is almost half again
+as large as CMOC's and it uses a different assembler and linker from ours. CMOC, which the port already uses, makes
+the smallest code that runs right, about 3 KB for the twelve routines.
+
+CMOC has two traps, both now standing tests: one real code generation bug in 32-bit shifts, and a byte shifted left
+without being widened first. Two writing rules avoid them. The biggest cost on every compiler is 32-bit division
+(about 30,000 cycles a die roll under CMOC), so the rules will roll dice without it.
+
+The recommendation is CMOC. One question is open: CMOC's runtime library is under the GPL, so the game's binary
+would be too, unless we write our own small set of helpers.

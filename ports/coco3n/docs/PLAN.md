@@ -543,7 +543,7 @@ routines are not ours, so the bake-off measures the candidates on code shaped li
 |---|---|
 | B1 | the corpus (`bakeoff/`): a dozen routines written from the decomp's rules in the style N5 will use (8 and 16-bit types, the native structures, no `int` whose width matters): Borland's `rand` (a 32-bit multiply), `RollDice` (082C:0458), `RollToHit` and `RollAttackDamage` (0DE8:0007, 011A), `ScanListItem` (0BD2:0385, an item list), `FindCarriedSlot` (0D1C:00F1), `SortSpellSlots` (0EF3:000E), `AddExperience` (0DE8:0B45, 32-bit), `StepIfOpen` (0D1C:0080, the maze), the timed effects' tick (a table and a switch), a script interpreter's loop (a bytecode and a switch), a monster's step toward the party; a driver runs each on fixed inputs and folds the results into a checksum |
 | B2 | the host build (clang on the Mac): the checksums every compiler must reproduce; a wrong one disqualifies that compiler's build until explained |
-| B3 | each compiler at its documented size and speed settings: CMOC 0.1.100 (in the container; with and without `-fomit-frame-pointer`), vbcc's current 6809 build, gcc6809 (GCC 4.3.6 with the 6809 patches); each in the build container, its version and flags recorded |
+| B3 | each compiler at its documented size and speed settings, in the build container, its version and flags recorded: CMOC 0.1.100 (with and without `-fomit-frame-pointer`); vbcc's 6809 release 1 preview (20260125; `-O`, `-O=-1 -size`, `-O=-1 -speed`, with and without its configuration's `-short-push`); GCC 16.1.0 with lwtools 4.25's gcc6809lw patch (`-Os`, `-O2`, `-m6309`); JKBert's GCC 16.2.0 port with its binutils (20261124; `-Os`, `-O2`, each also `-m6309`, run on MAME's `coco3h`) |
 | B4 | the measures: code bytes of the routines; bytes of everything linked (the runtime helpers each pulls in); cycles of each routine in MAME's CoCo 3 (a raw image written into memory by Lua, interrupts off, timed between two marker writes); whether the checksums match |
 | B5 | what the numbers do not show: placing code in sections at fixed addresses (the 8 KB banks), calling and being called by our assembly (registers, what is saved), lwtools' formats or a converter, a 6309 mode, the licence of the compiler and of the runtime linked into the game (the game's source is published) |
 
@@ -562,10 +562,57 @@ harness loads only the image, so the driver clears its variables itself, as the 
 (MAME, 0.89 MHz): `RollDice` costs about 30,000 a call through its 32-bit division, the largest single cost; N5's
 rules should scale dice without one.
 
-The other candidates (sources found 2026-11-25, nothing downloaded): vbcc's current 6809 build
-(`vbcc6809_20260125.zip` from compilers.de, its author's link; free for non-commercial use, to be read in its
-licence); gcc6809 through lwtools 4.25 (its `extras/` patch for GCC, with lwasm and lwlink: our tools); and JKBert's
-gcc6809 on GitHub (a new GCC port with GNU binutils, for the 6809 and the 6309). Each is built in the container.
+Measured 2026-11-26 (`tools/bakeoff.py all`, the table in `build/bakeoff/TABLE.md`). Code is the routines'
+code with their constant tables; linked is the whole image (driver, startup, runtime helpers); cycles are the
+twelve routines' sum net of the loop, in MAME's CoCo 3 at 0.89 MHz.
+
+| Compiler, setting | Code | Linked | Cycles | Checksums | Probes |
+|---|---:|---:|---:|---|---|
+| CMOC 0.1.100 `-O2 -fomit-frame-pointer` | 3,011 | 7,309 | 12,196,105 | right | both fail (worked around in the corpus) |
+| CMOC 0.1.100 `-O2` | 3,079 | 7,411 | 12,228,714 | right | both fail |
+| JKBert GCC 16.2.0 `-Os` | 4,389 | 9,493 | 9,174,804 | right | pass |
+| JKBert GCC 16.2.0 `-O2` | 6,197 | 11,434 | 8,896,582 | right | pass |
+| JKBert GCC 16.2.0 `-Os -m6309` (6309 only) | 3,469 | 7,255 | 6,688,881 | right with our `__mulsi3` | pass |
+| vbcc 6809 preview `-O=-1 -size` | 3,028 | 5,840 | (wrong) | wrong on 10 of 12 | pass |
+| GCC 16.1.0 + lwtools patch `-Os` | 2,971 | does not link | | | |
+
+What decided it, compiler by compiler:
+
+- vbcc miscompiles ordinary code at every setting: in the driver's `RollDice` loop it spills D after changing B,
+  so `i & 7` is computed from `i & 1`, then pops its own pushed arguments back into D before the call (`puls a,b`).
+  Without `-short-push` the same clobber remains. Built natively from the source in its archive, it gives byte for
+  byte the same assembly as the release's x86 binary, so it is the compiler, not the emulation. Its manual lists
+  "some code generation bugs to be fixed" and "no support for 6309 extensions yet" (`-cpu=6309` is the 6809's code);
+  its licence is non-commercial use only. Disqualified until a release passes the corpus.
+- GCC 16.1.0 with lwtools' patch compiles the corpus to the smallest code (2,971 bytes at `-Os`; `-m6309` changes
+  nothing) but cannot link it: its libgcc has no 16-bit division nor 32-bit multiply or divide (`___mulsi3`,
+  `___divsi3`, `_udivhi3`, `_umodhi3`, `_modhi3`, `_ashlhi3`), its `t-m6809` for libgcc leaves out the assembly
+  helpers of `gcc/config/m6809/libgcc1.s`, and those take their first argument in X (the old register ABI) while
+  this compiler passes every argument on the stack. Making it link is writing its runtime, not measuring it.
+- JKBert's port gets every checksum right and fails neither probe, once two gaps were filled, both ours to carry
+  in `bakeoff/gccjk/`: it calls `__umodqi3` (a byte `%`) that its libgcc lacks (`start.s` supplies one through
+  `__umodhi3`), and its 6309 `__mulsi3` uses MULD, which is signed, as if unsigned, so the product's high word is
+  wrong whenever a low half is $8000 or more (150,099 of 200,000 random pairs; `mulsi3-6309.s` adds the two
+  corrections and is right on all of them). It keeps a frame pointer in U in every function (`-fomit-frame-pointer`
+  changes nothing) and moves bytes through the stack (`lda 5,u / sta ,s / lda 4,u / adda ,s` for `a + b`), so its
+  code is 46 % larger than CMOC's on the 6809; it is 25 % faster, and its `-m6309` code is 45 % faster and 15 %
+  larger than CMOC's. It is GNU as, ld and ELF: our kernel is lwasm and lwlink, so it would mean a second toolchain
+  or the kernel converted. Its libgcc carries GCC's runtime exception; its 6809 assembly files state no licence.
+- CMOC is the smallest code that runs right. Its two traps are a code generation bug (a compound 32-bit shift as an
+  unbraced loop body shifts the high word only) and a known departure from C (a byte shifted left is not promoted);
+  both are probes, both are avoided by two writing rules (every loop and `if` body braced; a byte cast to `u16`
+  before a shift). It uses lwasm and lwlink, our formats; it has no section pragma (`#pragma section` and `codeseg`
+  are rejected), but it writes assembly, so a rules file goes to a bank by its `code` section being renamed before
+  lwasm, as `tools/bank.py` already places our assembly. Its cost is the 32-bit arithmetic: `RollDice` (3.0 of the
+  12.2 million cycles) and the script loop (3.2) are its division and modulo; the rules should scale dice and
+  pick at random without a 32-bit division, which every compiler pays for. CMOC, runtime library included, is
+  GPLv3 with no runtime exception, so the helpers it links would put the game's binary under the GPL; the
+  alternative is our own helpers (a multiply, a divide, the shifts), linked instead of its library.
+
+Recommendation (to the host): CMOC 0.1.100 with `-O2 -fomit-frame-pointer`, the two writing rules, the probes kept as a
+check on every new CMOC, and the bake-off run again when vbcc or JKBert's port moves (`tools/bakeoff.py all`). Open:
+CMOC's runtime under the GPL, or ours. Not done without the host's word: reporting the four faults upstream (CMOC's
+shift; vbcc's register clobber; JKBert's missing `__umodqi3` and its signed MULD).
 
 **N5a to N5f** (proposed). N5a: the chosen compiler set up (banks of 8 KB called by plain MMU stores, the state's
 layout, the rules' CPU map of `docs/MEMORY.md` section 4) and level D's tool: the native rules' host build run
@@ -596,7 +643,7 @@ The project's rule holds here: evidence or it did not happen, and tools write th
 | N3 | monsters in the view: pictures pre-scaled and pre-mirrored, masked blits; their records and movement | views with monsters against the host's. Done (section 4.3) but the movement, which is the rules' (N5) |
 | M2 | the memory plan's view changes (`docs/MEMORY.md`): decorations as sprites, monsters mirrored while drawn, one window | done: every level at most 34 pages, the same proofs |
 | N4 | the interface: portraits, panels, text and fonts, the pointer (save-under on two screens), the mouse and joystick, the inventory and character screens | the playtests' menus and screens on the CoCo against the host's. Done so far: N4a, the party blocks; N4b, the message window; N4c, the pointer and the mouse; N4d, the inventory; N4e, the character information; N4f, the camp menu's frames and buttons (section 4.4) |
-| N5 | the rules: characters, items, combat, spells, monsters' turns, in native C, with the host build beside the decomp's port | level D passes on the goldens and playtests. First N5.0, the compiler bake-off (section 4.5) |
+| N5 | the rules: characters, items, combat, spells, monsters' turns, in native C, with the host build beside the decomp's port | level D passes on the goldens and playtests. First N5.0, the compiler bake-off (section 4.5): measured; CMOC recommended, its runtime licence open |
 | N6 | the level scripts (Westwood's bytecode, 26 opcodes), timers, level state | the scripts' effects equal the decomp's on every level |
 | N7 | camp, rest, saves (native; a host tool imports a PC `EOBDATA.SAV`), character generation | a save from the PC loads and plays the same |
 | N8 | sound (the speaker effects on the DAC, `../coco3/docs/SOUND-STUDY.md`), the intro and the ending (cold, packed) | listened to by the host |
