@@ -171,6 +171,14 @@ things remain:
    TLINK's segment table (`build/re/eob.json`). Not a source change (open questions).
 4. Overlay 5's `gScrollHook` fixups (SPEC O2's accepted difference) are a property of the rebuild's
    link, not of the C; the port registers `MessagePanel` at the address the original stores.
+5. In a resident unit a far address of Westwood's far data (segments 1F1Dh to 20B5h, `src/far/FARDATA.ASM`) must
+   be the symbol, not a literal: the original's segment word is in EOB.EXE's relocation table (the load segment is
+   added at start-up), and tc2c can relocate only a name. `DrawItemName` (0BD2:05B5) had
+   `(char far *)0x1F280000L`, which matched (`make match` compares the bytes, and the rebuild's relocation table
+   was the original's either way) but which the port read unrelocated, at 1F28:0000, so it printed "taken." with
+   no name; it names `gItemNames` now (found by the native CoCo port's level D, 2026-11-26;
+   `tests/playtest/take-item.play`). The only other literal far addresses in `src/` are right: `EOV3.C`'s
+   `MK_FP(0x1d8, 0)` (note 3) and `S_TEXT.C`'s F000:C000, the BIOS ROM.
 
 ## Platform separation
 
