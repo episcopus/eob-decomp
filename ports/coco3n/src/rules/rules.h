@@ -45,6 +45,14 @@ void r_swap_item(u8 who, u8 row);
 u8 r_use_slot(u8 who, u8 slot);
 u8 r_apply_item(u8 who, u8 slot);
 void r_click_hand(u8 slot, u8 y, u8 button);
+u16 r_type_mask(s16 item);
+u16 r_slot_mask(u8 row);
+
+/* inv.c (bank 2): the inventory's places, the item lists, the eat box */
+void r_insert_list(s16 *head, s16 key, s16 item, s8 tag);
+s16 r_remove_list(s16 *head, s8 key, s16 target);
+void r_click_slot(u8 slot);
+void r_eat(void);
 
 /* the game's data the rules read (tools/nrules.py gdata writes gdata.c from the game's files, bank 1): the item
    types (ITEMTYPE.DAT), gClassBaseBits (ds:1231) */
@@ -91,6 +99,8 @@ void r_sync(void);
 /* kern.c and rcom.asm (the common bank): the kernel's services. k_msg prints a message (0-ended, at most 63
    bytes) in the message window on both screens (src/kern/ui.asm umsg, through src/kern/n1.asm kserv); k_pointer makes
    the pointer an item's icon (gItemIcons[icon], hot spot (8, 8)), or the arrow for 0 (src/kern/n1.asm kptr) */
+void r_press(u8 kind, u8 slot, u8 y, u8 button);
+u16 r_test(u8 code, u16 *buf);
 void k_msg(const char *s);
 void k_pointer(u8 icon);
 u8 k_num(char *d, s16 v);
@@ -114,13 +124,16 @@ u8 k_num(char *d, s16 v);
 #define K_I_QUIV 28
 /* the kernel's gPanelMode (src/kern/inv.inc i_mode: 0 the party blocks, 1 the inventory, 2 the character
    information) and the members whose blocks k_member asks to be drawn again (bit n: member n; src/kern/n1.asm) */
+/* (bit 7 of K_UIMASK: the inventory's table changed, k_inv), and the kernel's gInventoryMember (ptr.asm p_sel) */
 #ifdef RULES_HOST
-extern u8 k_imode, k_uimask;
+extern u8 k_imode, k_uimask, k_sel;
 #define K_IMODE (&k_imode)
 #define K_UIMASK (&k_uimask)
+#define K_SEL (&k_sel)
 #else
 #define K_IMODE ((u8 *)0x19D0)
 #define K_UIMASK ((u8 *)0x10F1)
+#define K_SEL ((u8 *)0x1B08)
 #endif
 #ifdef RULES_HOST
 extern u8 k_party[196];

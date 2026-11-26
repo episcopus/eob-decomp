@@ -25,7 +25,7 @@ u8 k_party[196];
 u8 k_inv_t[192];
 u8 k_info_t[156];
 u8 k_uidirty;
-u8 k_imode, k_uimask;
+u8 k_imode, k_uimask, k_sel;
 static char k_msgbuf[600];
 /* the two bytes MemberIs reads of a member outside the party (src/rules/party.c r_stray): the port's, from the
    record level D is making again */
@@ -357,6 +357,12 @@ static void lv_line(const char *file, long line, char *s)
                 lv_skipped++;           /* a potion of the timed effects: N5c */
                 return;
             }
+        } else if (f == 'I') {
+            k_sel = (u8)who;
+            r_click_slot((u8)arg);
+        } else if (f == 'F') {
+            k_sel = (u8)who;
+            r_eat();
         } else if (f == 'U') {
             if (r_use_slot((u8)who, (u8)arg)) {
                 lv_skipped++;           /* an attack, a spell, a cast, a wand, a panel: later steps */

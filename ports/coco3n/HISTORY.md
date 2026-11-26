@@ -512,3 +512,11 @@ click uses the item: a potion is drunk and heals, armour says it is used when wo
 way. The kernel hands the click to the rules in C, and only the changed member's block is drawn again. The model
 follows every click of the MAME check, and level D finds every rule that changes the state the same as the decomp's
 port, once its records carried the dice's state too.
+
+## N5b4 and N5b5: the inventory and eating (2026-11-26)
+
+The inventory works now: a click on a place takes its item or puts the carried one there, when the place takes that
+kind of item; the quiver keeps its arrows in a list, one taken or added at a time. The eat box feeds the member the
+rations on the pointer. The rules for these live in the second bank beside the item names. On the way the program
+in high memory had quietly grown past its end into the page that holds the interrupt vectors' jumps; the build now
+refuses that, and the kernel's two dispatchers moved into C to make room.

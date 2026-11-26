@@ -84,6 +84,7 @@ void k_inv(u8 who)
         p[K_I_FOOD] = rec->food;
         p[K_I_QUIV] = (u8)r_scan_list(rec->items[16], -1, -1, 1);
     }
+    *K_UIMASK |= 0x80;
 }
 
 /* a member's character information (INFO): the six stats, the strength's percentile, the armour class, the race,

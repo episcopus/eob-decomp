@@ -40,11 +40,11 @@ PAGE = 0x2000
 BANKS = (
     ("com", 0x1F, 0x8000, ("dice", "kern"), ("rcom",)),
     ("b1", 0x1E, 0x6000, ("party", "items", "sync", "gdata"), ()),
-    ("b2", 0x1D, 0x6000, ("names", "gnames"), ()),
+    ("b2", 0x1D, 0x6000, ("names", "gnames", "inv"), ()),
 )
 # the kernel's entries (src/rules/rules.inc R_, src/kern/n1.asm rcall), in their order at $8000
 ENTRIES = ("r_srand", "r_rand", "r_roll", "r_selftest", "r_ptest", "r_sync", "r_enter", "r_set_mouse_item",
-           "r_click_hand")
+           "r_click_hand", "r_click_slot", "r_eat", "r_press", "r_test")
 # a C file written by the build from the game's files, not kept in src/rules/ (cmd_gdata)
 GENERATED = ("gdata", "gnames")
 # the kernel's addresses the rules' assembly uses (src/rules/rcom.asm)

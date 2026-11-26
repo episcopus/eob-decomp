@@ -787,6 +787,32 @@ second click puts it back; the item can be put in another member's hand where it
 SAVE=build/levd/saves/heal.SAV` (the party wounded, potions in their hands: `tools/nlevd.py run` writes it) and a
 right click on a hand drinks one.
 
+**N5b4 and N5b5, done (2026-11-26).** The inventory's places and the eat box (list 2b's nodes, kinds 11 and 12,
+handed to the rules as the hands are). `ClickInventorySlot` (0ACD:01C0) runs `UseSelectedItem` (0BD2:0BA0) for
+`gInventoryMember` (the kernel's `p_sel`): `CanPlaceItemInSlot` (0BD2:0AF2: the armour's place only for armour the
+class may wear, never over an item whose flags have 20h, only where the place takes the item's kind: the type's
+whole slot mask word here, where `SwapSelectedItem` takes its byte), then the exchange and the armour class; the
+quiver (place 16) through the item lists, `InsertListItem` (0BD2:01D0) and `RemoveListItem` (0BD2:02B9), which N5b6's
+floor will use too. `FeedInventoryMember` (0ACD:08D1) runs `EatFood` (0ACD:07E0): rations (types 1Fh and 31h) eaten,
+the food at most 100, the item freed; the refusals' messages. These rules are bank 2's (`src/rules/inv.c`, beside the
+names); the item types are bank 1's data, so bank 1 gives their masks through two small functions. When the rules
+change the inventory's table (`k_inv`: bit 7 of `uimask`) while it is up, the kernel draws the inventory again
+(`panel`, 0.55 to 0.8 s; drawing only the place changed is left for later). The kernel's two dispatchers moved into C
+(`r_press`, `r_test` in `src/rules/kern.c`), because the resident program had grown past $FE00 into the constant
+page without a word from the build; `tools/bank.py` now refuses that, and prints the room left: 37 bytes, so new
+kernel code goes to a bank from here.
+
+Proofs. The MAME check presses each of list 2b's places twice (taken, put back) and the eat box, the model following
+(`nui.py click_slot`, `eat`, `can_place`): 377 screens, 189 clicks, all the model's. Level D probes `UseSelectedItem`
+and `EatFood` with the whole state, on two new scenes: "inv" (hostshots' save with every place of member 0 full and
+quivers of 12 and 2: each place's item moved to the next, 31 refusals among them, the quivers emptied and filled
+again) and "eat" (rations carried and eaten; a sword offered: "You may only eat food!"): 235,493 checkpoints, all the
+same. Not reached yet: "can't wear that type of armor" (no scene puts a forbidden armour in place 17).
+
+To try it: `make n1-play`, a click on a face opens the inventory; a click on a place takes its item, another puts it
+where it fits. `make n1-play SAVE=build/levd/saves/eat.SAV` starts with rations on the pointer and member 0 hungry:
+open the inventory and click the eat box (the mouth).
+
 ## 5. How each piece is proven
 
 The project's rule holds here: evidence or it did not happen, and tools write the verdicts.
@@ -796,7 +822,7 @@ The project's rule holds here: evidence or it did not happen, and tools write th
 | A | the baker's model of a screen equals the host port's screenshot | `tools/viewref.py` (walls: three of the walk playtest's shots the same pixel for pixel, six more differ only by the 93 to 98 pixels of the pointer) |
 | B | the baked tables draw the model, everywhere | `tools/nbake.py check` (level 1: all 4,096 views, every cell and facing, the same) |
 | C | the CoCo draws the baked screen | `scripts/n1.sh check`: booted from Disk BASIC in headless MAME; every snapshot compared with the baker's screen pixel for pixel (67 of 67 the same: a walk of 26 keys and 40 places over the level) and every move with the decomp's rule (`StepIfOpen`) |
-| D | the rules: the native rules' host build beside the decomp's port, on the playtests and goldens, state compared at checkpoints (party, maze, monsters, items) | `tools/nlevd.py all`: every call of a native rule's function in the probed port (7 goldens, 19 playtests, 8 monkey runs, level D's scenes) made again on the host build, the answer and the state after compared (N5b3: 229,265 checkpoints of `RollDice`, `MemberIs`, `HealCharacter`, `ItemClassAllowed`, `CanUseHand`, `ScanListItem`, `SetMouseItem`, `SwapSelectedItem`, `ComputeArmourClass`, `ApplyItemEffect`, `UseItemSlot`, none different); `tools/nrules.py`: the host build against the decomp's `RollDice`, the CoCo's dice and party check against the host build |
+| D | the rules: the native rules' host build beside the decomp's port, on the playtests and goldens, state compared at checkpoints (party, maze, monsters, items) | `tools/nlevd.py all`: every call of a native rule's function in the probed port (7 goldens, 19 playtests, 8 monkey runs, level D's scenes) made again on the host build, the answer and the state after compared (N5b5: 235,493 checkpoints of `RollDice`, `MemberIs`, `HealCharacter`, `ItemClassAllowed`, `CanUseHand`, `ScanListItem`, `SetMouseItem`, `SwapSelectedItem`, `ComputeArmourClass`, `ApplyItemEffect`, `UseItemSlot`, `UseSelectedItem`, `EatFood`, none different); `tools/nrules.py`: the host build against the decomp's `RollDice`, the CoCo's dice and party check against the host build |
 | E | play: the host playtests' scripts played on the CoCo build (as `ports/coco3`'s `playtl.py` does), screens against the baker's model | to build (N4 on) |
 
 ## 6. Milestones
@@ -808,7 +834,7 @@ The project's rule holds here: evidence or it did not happen, and tools write th
 | N3 | monsters in the view: pictures pre-scaled and pre-mirrored, masked blits; their records and movement | views with monsters against the host's. Done (section 4.3) but the movement, which is the rules' (N5) |
 | M2 | the memory plan's view changes (`docs/MEMORY.md`): decorations as sprites, monsters mirrored while drawn, one window | done: every level at most 34 pages, the same proofs |
 | N4 | the interface: portraits, panels, text and fonts, the pointer (save-under on two screens), the mouse and joystick, the inventory and character screens | the playtests' menus and screens on the CoCo against the host's. Done so far: N4a, the party blocks; N4b, the message window; N4c, the pointer and the mouse; N4d, the inventory; N4e, the character information; N4f, the camp menu's frames and buttons (section 4.4) |
-| N5 | the rules: characters, items, combat, spells, monsters' turns, in native C, with the host build beside the decomp's port | level D passes on the goldens and playtests. First N5.0, the compiler bake-off (section 4.5): CMOC chosen, with its GPLv3 runtime. N5a: the banks (common and switched, farcall), the game state's pages, the kernel's services from C, the page budget; the dice and the first party rules; level D's tool (`tools/nlevd.py`), every checkpoint the same. N5a is done. N5b (section 4.5's table): N5b1 done, the saved game as the state and the kernel's tables from it; N5b2 done, the carried item; N5b3 done, the hands |
+| N5 | the rules: characters, items, combat, spells, monsters' turns, in native C, with the host build beside the decomp's port | level D passes on the goldens and playtests. First N5.0, the compiler bake-off (section 4.5): CMOC chosen, with its GPLv3 runtime. N5a: the banks (common and switched, farcall), the game state's pages, the kernel's services from C, the page budget; the dice and the first party rules; level D's tool (`tools/nlevd.py`), every checkpoint the same. N5a is done. N5b (section 4.5's table): N5b1 done, the saved game as the state and the kernel's tables from it; N5b2 done, the carried item; N5b3 done, the hands; N5b4 and N5b5 done, the inventory's places and the eat box |
 | N6 | the level scripts (Westwood's bytecode, 26 opcodes), timers, level state | the scripts' effects equal the decomp's on every level |
 | N7 | camp, rest, saves (native; a host tool imports a PC `EOBDATA.SAV`), character generation | a save from the PC loads and plays the same |
 | N8 | sound (the speaker effects on the DAC, `../coco3/docs/SOUND-STUDY.md`), the intro and the ending (cold, packed) | listened to by the host |

@@ -24,7 +24,9 @@
      X f who arg panel region off seed seed' STATE STATE' TEXT  a rule that changes the state (step N5b3): f is S
                                                  SwapSelectedItem
                                                  (0BD2:0C8E), A ComputeArmourClass (0DE8:0D5E), E ApplyItemEffect
-                                                 (0BD2:0D2D) or U UseItemSlot (0BD2:1001); arg the row or slot (0
+                                                 (0BD2:0D2D), U UseItemSlot (0BD2:1001), I UseSelectedItem
+                                                 (0BD2:0BA0, who gInventoryMember) or F EatFood (0ACD:07E0); arg
+                                                 the row or slot (0
                                                  for A); gPanelMode (ds:FB44), gTextRegion, gMouseDisabled; rand's
                                                  state before and after; the whole game state before and after; what
                                                  DrawText printed (- none)
@@ -52,6 +54,8 @@ void REAL_SwapSelectedItem(s16 who, s16 row);
 void REAL_ComputeArmourClass(s16 who);
 void REAL_ApplyItemEffect(s16 who, s16 slot);
 void REAL_UseItemSlot(s16 who, s16 slot);
+void REAL_UseSelectedItem(s16 slot);
+void REAL_EatFood(s16 index);
 
 #define RAND_SEED 0x8784u           /* port/runtime/tcdos.c, Borland's rand state */
 #define STATE_SIZE 0x21AD
@@ -433,3 +437,6 @@ void SwapSelectedItem(s16 who, s16 row) { X_PROBE('S', REAL_SwapSelectedItem(who
 void ComputeArmourClass(s16 who) { X_PROBE('A', REAL_ComputeArmourClass(who), who, 0); }
 void ApplyItemEffect(s16 who, s16 slot) { X_PROBE('E', REAL_ApplyItemEffect(who, slot), who, slot); }
 void UseItemSlot(s16 who, s16 slot) { X_PROBE('U', REAL_UseItemSlot(who, slot), who, slot); }
+/* (step N5b4) UseSelectedItem's member is gInventoryMember (ds:A99A), recorded as `who`; EatFood's its argument */
+void UseSelectedItem(s16 slot) { X_PROBE('I', REAL_UseSelectedItem(slot), (s8)peek(TC_MKFP(tc_ds, 0xA99A)), slot); }
+void EatFood(s16 index) { X_PROBE('F', REAL_EatFood(index), index, 0); }

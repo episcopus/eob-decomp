@@ -426,6 +426,8 @@ def click_specs():
     for i, n in enumerate(inv):
         if i not in (30, 31, 32) and n.callback != "camp":
             click(n)
+            if n.callback == "slot":
+                click(n)                                # a place's item taken, then put back (step N5b4)
     click(inv[30])
     info = nui.info_nodes()                             # the character information (step N4e)
     click(nui.map_nodes()[12])

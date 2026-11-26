@@ -50,6 +50,8 @@ PROBES = (
     ("ApplyItemEffect", "E0BD2", "void ApplyItemEffect(s16 who, s16 slot)"),
     ("UseItemSlot", "E0BD2", "void UseItemSlot(s16 who, s16 slot)"),
     ("ComputeArmourClass", "E0DE8", "void ComputeArmourClass(s16 who)"),
+    ("UseSelectedItem", "E0BD2", "void UseSelectedItem(s16 slot)"),
+    ("EatFood", "E0ACD", "void EatFood(s16 index)"),
 )
 # faults of the decomp's port that level D's copy corrects, until the decomp's own fix: (unit, the generated text,
 # what replaces it, why); a patch that finds nothing stops the build (fixed in the decomp: drop it). None now. The
@@ -177,6 +179,45 @@ def use_save(base: bytes) -> bytes:
     return bytes(s)
 
 
+def eat_save(base: bytes) -> bytes:
+    """the fixture save, member 0's food at 50, a copy of item 10 (iron rations) carried on the pointer"""
+    import struct
+
+    s = bytearray(base)
+    free = [i for i in range(1, 500) if struct.unpack_from("<h", s, ITEMS + ITEM * i + 6)[0] == -1]
+    i = free[0]
+    r = bytearray(s[ITEMS + ITEM * 10:ITEMS + ITEM * 11])
+    struct.pack_into("<hhh", r, 6, 0, 0, 0)
+    s[ITEMS + ITEM * i:ITEMS + ITEM * (i + 1)] = r
+    struct.pack_into("<h", s, 0x5B2 + 6, i)
+    s[0x23] = 50
+    return bytes(s)
+
+
+def inventory_clicks() -> tuple[str, str]:
+    """the inventory scenes' clicks: "inv" (on hostshots.inventory_save, member 0 with all 27 places full, member 2
+    a quiver of 2): member 0's inventory opened, each place's item taken and put in the next place (a chain of
+    swaps, the refusals among them), the quiver's arrows taken and put back, closed; then member 2's quiver emptied
+    one arrow at a time and filled again. "eat": the inventory opened, the rations eaten (the eat box), a place's
+    item taken and offered to the eat box ("You may only eat food!"), put back"""
+    sys.path.insert(0, str(ROOT / "tools"))
+    import nui
+
+    def at(n):
+        return "click %d %d\nwait 1200\n" % (n.x + n.w // 2, n.y + n.h // 2)
+
+    nodes = nui.inventory_nodes()
+    places = {n.slot: n for n in nodes if n.callback == "slot"}
+    eat = next(n for n in nodes if n.callback == "eat")
+    face0, face2 = "click 195 30\nwait 1500\n", "click 195 86\nwait 1500\n"
+    close = "click 190 15\nwait 1500\n"
+    chain = "".join(at(places[k]) + at(places[(k + 1) % 27]) for k in range(27)) + "shot chain changed\n"
+    quiver = at(places[16]) * 6 + "shot quiver-%d\n"
+    inv = face0 + chain + quiver % 0 + close + face2 + quiver % 2 + close
+    eat_s = face0 + at(eat) + "shot eaten changed\n" + at(places[0]) + at(eat) + at(places[0]) + close
+    return inv, eat_s
+
+
 def identified_save(base: bytes) -> bytes:
     """every item identified (flags bit 6) and given a value, as tools/nrules.py names tests the names: -3 to 9 for
     weapons and armour (cursed, plain, "+n"), 0 to 12 for the rest"""
@@ -210,8 +251,12 @@ def scenes(replay) -> tuple[list, dict]:
     take = "".join("click %d %d\nwait 1000\nshot m%dh%dt changed\nclick %d %d\nwait 1000\n" % (x, y, who, hand, x, y)
                    for who in sorted(HANDS) for hand, (x, y) in enumerate(HANDS[who]))
     jobs, dirs = [], {}
+    import hostshots
+
+    inv, eat = inventory_clicks()
     for name, save, clicks in (("heal", heal_save(base), heal), ("take", base, take),
-                               ("take-ided", identified_save(base), take), ("use", use_save(base), heal)):
+                               ("take-ided", identified_save(base), take), ("use", use_save(base), heal),
+                               ("inv", hostshots.inventory_save(base, 0), inv), ("eat", eat_save(base), eat)):
         sp = saves / (name + ".SAV")
         sp.write_bytes(save)
         dirs[name] = replay.game_dir(OUT / ("scene-%s-game" % name), sp)

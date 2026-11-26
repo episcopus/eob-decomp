@@ -781,38 +781,15 @@ rmap    pshs    a
 * H_TBUF (big-endian), then for H_RUL 1 to 127, H_RUL rolls of r_selftest's dice into H_TBUF as words; for 128,
 * r_ptest's party (the six members' hit points into H_TBUF as words; src/rules/party.c). The state's high word
 * after them at H_TBUF+$FE
-rtest   ldd     H_TBUF+2
+rtest   ldd     #H_TBUF
         pshs    d
-        ldd     H_TBUF
-        pshs    d
-        ldx     #R_SRAND
-        lbsr    rcall
-        leas    4,s
-        ldb     H_RUL
-        bmi     @p
         clra
+        ldb     H_RUL
         pshs    d
-        ldd     #H_TBUF
-        pshs    d
-        ldx     #R_SELFTEST
+        ldx     #R_TEST                 (src/rules/kern.c r_test)
         lbsr    rcall
         leas    4,s
-        bra     @e
-@p      cmpb    #129
-        bne     @pt
-        ldd     H_TBUF                  129: the carried item (step N5b2), SetMouseItem(the word at H_TBUF)
-        pshs    d
-        ldx     #R_SET_MOUSE_ITEM
-        lbsr    rcall
-        leas    2,s
-        clr     H_RUL
-        rts
-@pt     ldd     #H_TBUF
-        pshs    d
-        ldx     #R_PTEST
-        lbsr    rcall
-        leas    2,s
-@e      std     H_TBUF+$FE
+        std     H_TBUF+$FE
         clr     H_RUL
         rts
 
@@ -921,25 +898,37 @@ draw    inc     <H_STARTED
 * on page 2 and copies it)
 hand    lda     #1                      (for the harness: busy, as panel is)
         sta     H_PNL
-        clr     h_req
         clr     uimask
-        clra
+        clra                            src/rules/kern.c r_press(the kind, the slot, the line, the button)
         ldb     h_btn
         pshs    d
         ldb     h_y
         pshs    d
         ldb     h_slot
         pshs    d
-        ldx     #R_CLICK_HAND
+        ldb     h_req
+        pshs    d
+        clr     h_req
+        ldx     #R_PRESS
         lbsr    rcall
-        leas    6,s
-        ldd     #$3D3E
+        leas    8,s
+@dn     ldd     #$3D3E
         sta     $FFA5
         stb     $FFA6
         lda     #$FF
         sta     <curpg
-        tst     uimask
-        beq     @x
+        tst     i_mode                  the inventory up: drawn again when its table changed (panel)
+        beq     @bl
+        lda     uimask
+        bpl     @z
+        lda     #1
+        sta     i_req
+@z      clr     uimask
+        clr     uidirty
+        bra     @x
+@bl     lda     uimask
+        anda    #$3F
+        beq     @z
         ldx     #pshoff
         lbsr    bank
         lbsr    hidscr

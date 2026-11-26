@@ -286,7 +286,7 @@ pdisp   stb     p_c
         lda     8,x                     2, a move or a turn: its key bits
         lbra    @end
 @k3     deca                            3: the walk ends (the others: later steps)
-        beq     @st
+        lbeq     @st
         deca
         bne     @k5
         lda     8,x                     4, OpenInventory: the slot's inventory, when it holds a character
@@ -299,7 +299,7 @@ pdisp   stb     p_c
         bra     @rq
 @k5     deca                            5, 6: SelectNextMember, SelectPrevMember: the next character, wrapping
         cmpa    #5
-        beq     @hd
+        bhs     @hd
         cmpa    #4
         beq     @cp
         cmpa    #3
@@ -337,13 +337,14 @@ pdisp   stb     p_c
 @rq     lda     #1
         sta     i_req
         bra     @st
-@hd     lda     8,x                     10, ClickHandSlot (step N5b3): n1.asm's loop has the rules run it
+@hd     adda    #5                      10 ClickHandSlot (step N5b3), 11 ClickInventorySlot, 12 the eat box
+        sta     h_req                   (N5b4, N5b5): n1.asm's loop has the rules run it
+        lda     8,x
         sta     h_slot
         lda     p_y
         sta     h_y
         lda     p_c
         sta     h_btn
-        sta     h_req
 @st     clra                            the walk ends
         bra     @end
 @nx     leax    9,x

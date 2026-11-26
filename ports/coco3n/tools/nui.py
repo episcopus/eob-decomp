@@ -549,6 +549,54 @@ def click_hand(g: Game, slot: int, y: int, button: int):
     swap_item(g, slot, hand)
 
 
+def can_place(g: Game, item: int, who: int, row: int) -> bool:
+    """CanPlaceItemInSlot (0BD2:0AF2)"""
+    m = g.members[who]
+    if row == 17 and item and not item_class_allowed(g, who, item):
+        g.msgs.append(m.name[:11] + b" can't wear that type of armor.\r")
+        return False
+    if g.items[m.items[row]][2] & 0x20:
+        return False
+    mask = struct.unpack_from("<H", g.types[g.items[item][4]], 0)[0] if item else 0xFFFF
+    if not SLOT_MASK[row] & 0xFFFF & mask:
+        g.msgs.append(b"You cant put that item there.\r")
+        return False
+    return True
+
+
+def click_slot(g: Game, slot: int):
+    """ClickInventorySlot (0ACD:01C0): UseSelectedItem (0BD2:0BA0) for gInventoryMember (the quiver only empty
+    with nothing carried here, as the MAME check's fixture has it)"""
+    who = g.inventory_member
+    m = g.members[who]
+    saved, item = m.items[slot], g.mouse_item
+    if not can_place(g, item, who, slot):
+        return
+    if slot != 16:
+        set_mouse_item(g, saved)
+        m.items[slot] = item
+        g.dirty = True
+        armour_class(g, who)
+    elif item or saved:
+        raise NotImplementedError("nui: the quiver's list (InsertListItem, RemoveListItem) in the model")
+
+
+def eat(g: Game):
+    """EatFood (0ACD:07E0) for gInventoryMember"""
+    who = g.inventory_member
+    m = g.members[who]
+    if not member_is(g, who, 5):
+        g.msgs.append(m.name[:11] + b" isn't capable of eating food!\r")
+        return
+    item = g.mouse_item
+    if g.items[item][4] in (0x1F, 0x31):
+        m.food = min(100, m.food + s8(g.items[item][13]))
+        g.mouse_item = 0
+        g.dirty = True
+    elif item:
+        g.msgs.append(b"You may only eat food!\r")
+
+
 def member_is(g: Game, who: int, mask: int) -> int:
     """MemberIs (0D1C:0670)"""
     m = g.members[who]
@@ -1326,6 +1374,12 @@ def dispatch_click(nodes, g: Game, x: int, y: int, button: int, handler: int = 0
         elif cb == "camp":
             r = 1                           # RunCampMenu (ovl1:1ACD), a callback30: 1, the walk stops
             camp_open(g)
+        elif cb == "slot":
+            r = n.key                       # ClickInventorySlot (0ACD:01C0), step N5b4
+            click_slot(g, n.slot)
+        elif cb == "eat":
+            r = n.key                       # FeedInventoryMember (0ACD:08D1), step N5b5
+            eat(g)
         else:
             r = n.key
             if cb in MOVE_BITS:
@@ -1549,12 +1603,13 @@ def node_table(nodes) -> bytes:
     argument (the slot, or the move's key bits); and from step N4d 4 the inventory opened (OpenInventory, the
     slot), 5 and 6 the next and the previous member's, 7 closed (RestorePortraitPanel); from step N4e 8 the
     character information toggled (ToggleCharacterInfo); from step N4f 9 the camp menu (RunCampMenu); from step N5b3
-    10 a hand (ClickHandSlot, the slot: the rules take it)"""
+    10 a hand (ClickHandSlot, the slot: the rules take it); from N5b4 11 a place of the inventory (ClickInventorySlot)
+    and 12 the eat box (FeedInventoryMember)"""
     out = b""
     for n in nodes:
         mask = 0 if n.flags & NODE_INACTIVE else (1 if n.flags & NODE_LEFT_PRESS else 0) | (2 if n.flags & NODE_RIGHT_PRESS else 0)
         kind, arg = {"view": (0, 0), "select": (1, n.slot), "inventory": (4, n.slot), "next": (5, 0), "prev": (6, 0),
-                     "close": (7, 0), "info": (8, 0), "camp": (9, 0), "hand": (10, n.slot)}.get(n.callback, (3, 0))
+                     "close": (7, 0), "info": (8, 0), "camp": (9, 0), "hand": (10, n.slot), "slot": (11, n.slot), "eat": (12, 0)}.get(n.callback, (3, 0))
         if n.callback in MOVE_BITS:
             kind, arg = 2, MOVE_BITS[n.callback]
         out += struct.pack(">HHBBBBB", n.x, n.x + n.w, n.y, n.y + n.h, mask, kind, arg)

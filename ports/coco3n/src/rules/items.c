@@ -392,3 +392,18 @@ void r_click_hand(u8 slot, u8 y, u8 button)
         r_use_slot(slot, hand);
     }
 }
+
+/* for bank 2 (inv.c), which may not name this bank's tables: an item's type's slot mask (its first word, the PC's
+   order), a place's gSlotItemMask */
+u16 r_type_mask(s16 item)
+{
+    const u8 *t;
+
+    t = g_item_types[(u8)G->items[item].type];
+    return (u16)t[0] | ((u16)t[1] << 8);
+}
+
+u16 r_slot_mask(u8 row)
+{
+    return g_slot_mask[row];
+}

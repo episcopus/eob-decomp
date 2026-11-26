@@ -23,6 +23,10 @@ R_SYNC          EQU     $800F           r_sync(): the kernel's party, inventory 
 R_ENTER         EQU     $8012           r_enter(): the map screen entered after a saved game is read (EnterMapScreen)
 R_SET_MOUSE_ITEM EQU    $8015           r_set_mouse_item(item): SetMouseItem (07A9:010C)
 R_CLICK_HAND    EQU     $8018           r_click_hand(slot, y, button): ClickHandSlot (0ACD:0415)
+R_CLICK_SLOT    EQU     $801B           r_click_slot(slot): ClickInventorySlot (0ACD:01C0)
+R_EAT           EQU     $801E           r_eat(): FeedInventoryMember (0ACD:08D1)
+R_PRESS         EQU     $8021           r_press(kind, slot, y, button): a press n1.asm's loop hands the rules
+R_TEST          EQU     $8024           r_test(code, buffer): the harness's checks (H_RUL)
 * the game state's blocks (src/rules/state.h struct GameState), then the rules' own
 ST_BASE         EQU     $A000           the characters, the header, the items, the options, the spell items
 R_BSS           EQU     $C200           the C's variables (src/rules/*.c), to R_BSS_END
