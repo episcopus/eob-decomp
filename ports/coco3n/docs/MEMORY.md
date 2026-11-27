@@ -209,7 +209,8 @@ they are given out (`tools/nbake.py RESERVED`, which no level may take; `LEVELS.
 | $30 to $37 | the two screens | START.IMG |
 | $38, $3F | the CPU's fixed pages | GAME.BIN |
 | $39, $3A | the game state, at $A000 | cleared at boot |
-| $3B, $3C | the overlay area: the rules' cold code (M3) | from the card when it runs |
+| $3B | the rules' bank 6, the party's blows and things in flight (step N5e; was the overlay area's first page) | from the card after the boot (menu.asm mlsave: RULES3B.BIN) |
+| $3C | the overlay area: the rules' cold code (M3) | from the card when it runs |
 | $3D | sound (N8) | |
 | $3E | the floor pictures' cache: the pictures a level's pack lacks (N5b6, the host's decision 2026-11-26) | from the card when one is on the floor |
 

@@ -425,6 +425,10 @@ u8 r_use_slot(u8 who, u8 slot)
         k_msg(s_notway);
     } else if (cls == 14) {
         return r_apply_item(who, slot);
+    } else if (cls >= 1 && cls <= 3) {
+        if (*K_IMODE == 0) {
+            r_use_item(who, slot, item);        /* UseItem (0DE8:0763): a blow, a throw, a shot (step N5e) */
+        }
     } else if (cls != 7 && cls != 17 && cls < 19) {
         return 1;
     }

@@ -69,6 +69,10 @@ PROBES = (
      "void InitMonster(s16 index, s16 kind, s16 id, s16 frame, s16 orient, s16 b0, s16 m07, s16 type, s16 timer, "
      "s16 m12, s16 m14)"),
     ("RandomiseMonsterOffsets", "E1414", "void RandomiseMonsterOffsets(void)"),
+    # the party's blows and the flights (step N5e)
+    ("UseItem", "E0DE8", "void UseItem(s16 who, s16 slot, s16 field)"),
+    ("MoveDDEffects", "E1414", "void MoveDDEffects(s16 unused)"),
+    ("UpdateDDEffects", "E1414", "void UpdateDDEffects(void)"),
 )
 # faults of the decomp's port that level D's copy corrects, until the decomp's own fix: (unit, the generated text,
 # what replaces it, why); a patch that finds nothing stops the build (fixed in the decomp: drop it). None now. The
@@ -256,6 +260,70 @@ def monsters_save(base: bytes) -> bytes:
     return bytes(s)
 
 
+# "melee" (step N5e): the party at cell 490 facing east, its four first members at 100 hit points, kobolds and a leech
+# in the cells ahead (a few hit points, one carrying a dagger to drop); member 0 a point of experience short of his
+# next level and a bow (its arrows in the quiver), member 2 daggers on the belt and a sling with rocks; each
+# hand right-clicked in turn, rounds apart: blows, misses, throws, shots, kills, drops, experience, a level
+def melee_save(base: bytes) -> bytes:
+    import struct
+
+    sys.path.insert(0, str(ROOT / "tools"))
+    import nslots
+    dg = nslots.dg()
+    s = bytearray(base)
+    struct.pack_into("<hhh", s, 0x5B2, 1, 490, 1)
+    free = [i for i in range(1, 500) if struct.unpack_from("<h", s, ITEMS + ITEM * i + 6)[0] == -1]
+
+    def copy(t, key=0):
+        i = free.pop(0)
+        r = bytearray(s[ITEMS + ITEM * t:ITEMS + ITEM * (t + 1)])
+        struct.pack_into("<hhh", r, 6, key, i, i)
+        r[12] = 0xFF
+        s[ITEMS + ITEM * i:ITEMS + ITEM * (i + 1)] = r
+        return i
+
+    def put(who, slot, i):
+        struct.pack_into("<h", s, CHAR * who + 0x77 + 2 * slot, i)
+
+    for who in range(4):
+        s[CHAR * who + 0x1B] = s[CHAR * who + 0x1C] = 100
+    cls = s[0x20]                                       # member 0: a point short of his first class's next level
+    base_cls = struct.unpack_from("<b", dg, 0x35D4 + cls * 4)[0]
+    off = struct.unpack_from("<H", dg, 0x35BC + 4 * base_cls)[0]
+    need = struct.unpack_from("<l", dg, off + 4 * s[0x24])[0]
+    struct.pack_into("<L", s, 0x27, need - 1)
+    put(0, 1, struct.unpack_from("<h", s, 0x77)[0])     # the sword to the second hand, a bow in the first (a
+    put(0, 0, copy(85))                                 # launcher is used from the first hand only: CanUseHand)
+    arrows = [copy(73) for _ in range(3)]               # its arrows: a list of three in the quiver
+    for k, a in enumerate(arrows):
+        struct.pack_into("<hh", s, ITEMS + ITEM * a + 8, arrows[k - 1], arrows[(k + 1) % 3])
+    put(0, 16, arrows[0])
+    put(2, 1, copy(4))                                  # daggers, two more on the belt
+    put(2, 22, copy(4))
+    put(2, 23, copy(4))
+    put(2, 0, copy(92))                                 # a sling and two rocks
+    put(2, 5, copy(53))
+    put(2, 6, copy(53))
+    o = 0x214A + 1200
+    mons = ((0, 491, 0, 3, 0, 6, 0), (0, 491, 2, 3, 0, 6, 4), (0, 492, 4, 3, 4, 6, 0), (1, 493, 4, 3, 4, 12, 0))
+    for i in range(1, 30):
+        s[o + 28 * i:o + 28 * (i + 1)] = bytes(28)
+    for i, (t, cell, pos, orient, mode, hp, drop) in enumerate(mons, start=1):
+        r = bytearray(28)
+        r[0], r[1] = t, i & 1
+        struct.pack_into("<h", r, 2, cell)
+        r[4], r[5], r[7], r[8] = pos, orient, t, mode
+        struct.pack_into("<hhhhh", r, 12, hp, hp, 490, 0, drop)
+        s[o + 28 * i:o + 28 * (i + 1)] = r
+    return bytes(s)
+
+
+def melee_clicks() -> str:
+    rc = lambda who, hand: "rclick %d %d\nwait 400\n" % HANDS[who][hand]      # noqa: E731
+    one = rc(0, 0) + rc(0, 1) + rc(1, 0) + rc(2, 0) + rc(2, 1) + rc(3, 0) + "wait 3500\n"
+    return one * 6 + "shot after changed\n" + "wait 8000\nshot later\n"
+
+
 def fresh_save(base: bytes) -> bytes:
     """(step N5d) the fixture save with no level saved (gSavedLevels 0): LoadLevel makes level 1's monsters from its
     file (InitMonster), as a new game's"""
@@ -370,7 +438,8 @@ def scenes(replay) -> tuple[list, dict]:
                                ("timed", heal_save(base, TIMED), timed_clicks()),
                                ("monsters", monsters_save(base), "wait 30000\nshot half changed\nwait 30000\n"
                                                                  "shot after changed\n"),
-                               ("fresh", fresh_save(base), "wait 20000\nshot after changed\n")):
+                               ("fresh", fresh_save(base), "wait 20000\nshot after\n"),
+                               ("melee", melee_save(base), melee_clicks())):
         sp = saves / (name + ".SAV")
         sp.write_bytes(save)
         dirs[name] = replay.game_dir(OUT / ("scene-%s-game" % name), sp)

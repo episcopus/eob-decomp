@@ -790,7 +790,7 @@ mfail   lda     #$24                    the card failed: a red border, stopped
 
 * mlsave: the saved game (SAVE.DAT, the card directory's fourth entry: tools/nsave.py, the PC's EOBDATA.SAV as the
 * native state, then its level's monsters at ST_MONS) into the state's pages, mapped in slots 5 and 6: its 19 sectors
-* from ST_BASE, which end at R_BSS
+* from ST_BASE, which end at R_BSS; then the rules' bank 6 (step N5e)
 mlsave  clr     <ide_lba
         clr     <ide_lba+1
         lda     #1
@@ -806,5 +806,19 @@ mlsave  clr     <ide_lba
         ldx     #ST_BASE
         ldb     #(R_BSS-ST_BASE)/512
         lbsr    ide_read
+        bcs     mfail
+        lda     CBUF+128+13             (step N5e) then the rules' bank in a page boot1 ran in (PHYS_RB6: RULES3B.BIN,
+        sta     <ide_lba                the card's fifth file, 8 KB) through slot 3
+        ldd     CBUF+128+14
+        std     <ide_lba+1
+        lda     $FFA3
+        pshs    a
+        lda     #PHYS_RB6
+        sta     $FFA3
+        ldx     #$6000
+        ldb     #16
+        lbsr    ide_read
+        puls    a
+        sta     $FFA3
         bcs     mfail
         rts

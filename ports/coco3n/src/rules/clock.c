@@ -72,6 +72,8 @@ static void run(u8 i, s16 arg)
         r_update_monsters((s8)arg);             /* UpdateMonsterGroup (1414:05DF), step N5d */
     } else if (i == 15) {
         r_monster_offsets();
+    } else if (i == 1) {
+        r_move_flights();                       /* MoveDDEffects (step N5e) */
     }
 }
 

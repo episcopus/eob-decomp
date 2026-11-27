@@ -172,6 +172,16 @@ void r_set_mouse_item(s16 item)
    table as the PC's data has it, the members' timers from the save's ticks left (AdvanceCharTimers) */
 void r_enter(void)
 {
+#ifndef RULES_HOST
+    u16 b;
+    u8 v;
+
+    r_zero((u8 *)R_BSS_C, R_BSS_SIZE);         /* the rules' variables (step N5e: the kernel's boot no longer) */
+    for (b = 0; b < 256; b++) {                 /* and spr's nibble-swap table: SWAP+128+b, b's pixels swapped */
+        v = (u8)(b ^ 0x80);
+        K_SWAP[b] = (u8)(((u16)v << 4) | (v >> 4));
+    }
+#endif
     *K_TICKS = 1;
     *K_CLK = 2;                                 /* (the kernel's RAM there is not cleared at boot) */
     *K_STEP = 0;

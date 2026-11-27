@@ -731,13 +731,16 @@ _RI = _rules_inc()
 PHYS_RULES = _RI["PHYS_RCOM"]  # the rules' common bank (step N5a, src/rules/rules.inc), at $8000 while they run
 # the rules' banks in use (the common one, then PHYS_RB1, ...): START.IMG carries them, tools/bank.py fills them
 RULES_PAGES = [PHYS_RULES] + [_RI["PHYS_RB%d" % k] for k in range(1, 10) if "PHYS_RB%d" % k in _RI]
+# (step N5e) those in the pages boot1 runs in ($39 to $3E) are read from the card after the boot (tools/nrules.py
+# CARD_BANKS), not carried by START.IMG
+START_RULES = [p for p in RULES_PAGES if not 0x39 <= p <= 0x3E]
 # the page budget (docs/MEMORY.md section 4, settled in N5a against the worst level, 3 and 6: 27 pages of blocks and
 # sprites, a window of 5): what no level may take
 RESERVED = {
     0x1B: "rules' code", 0x1C: "rules' code", 0x1D: "rules' code", 0x1E: "rules' code", 0x1F: "rules' common bank",
     0x27: "rules' code",
     _RI["PHYS_STATE"]: "game state", _RI["PHYS_STATE"] + 1: "game state",
-    0x3B: "overlay area (cold code, M3)", 0x3C: "overlay area (cold code, M3)", 0x3D: "sound (N8)", 0x3E: "the floor pictures' cache (N5b6)",
+    0x3B: "rules' code (N5e; was the overlay area's, M3)", 0x3C: "overlay area (cold code, M3)", 0x3D: "sound (N8)", 0x3E: "the floor pictures' cache (N5b6)",
 }
 # the physical blocks a level's native blocks and sprites may take, in order: below the tables (but the rules'), then
 # the window's that it leaves, from the last down
@@ -1194,7 +1197,7 @@ def cmd_level(a) -> int:
     for k, pg in ui:
         blocks.append(pg)
         phys.append(k)
-    for k in RULES_PAGES:           # the rules' banks, empty: tools/bank.py writes them (tools/nrules.py map)
+    for k in START_RULES:           # the rules' banks, empty: tools/bank.py writes them (tools/nrules.py map)
         blocks.append(bytes(PAGE))
         phys.append(k)
     (out / "START.IMG").write_bytes(image(blocks, phys))

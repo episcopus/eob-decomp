@@ -68,6 +68,13 @@ void k_flash(s8 who)
 {
     (void)who;
 }
+
+/* (step N5e) the clock brought up to now inside a rule that drew (a blow's flash and the member's block): the PC's
+   runs meanwhile, so a hand's rest starts from the end of the blow */
+void r_now(void)
+{
+    r_clock();
+}
 #endif
 
 /* (step N5d) bytes copied and cleared */

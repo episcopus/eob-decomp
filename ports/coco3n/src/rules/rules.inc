@@ -13,6 +13,7 @@ PHYS_RB2        EQU     $1D             the second's (the names, step N5b2)
 PHYS_RB3        EQU     $1C             the third's (the floor, step N5b6)
 PHYS_RB4        EQU     $1B             the fourth's (the monsters, step N5d)
 PHYS_RB5        EQU     $27             the fifth's (the level files' monsters, step N5d)
+PHYS_RB6        EQU     $3B             the sixth's (the party's blows, step N5e: the overlay area's first block)
 PHYS_STATE      EQU     $39             the game state's first block (and $3A)
 RCOM_BASE       EQU     $8000
 RB_BASE         EQU     $6000
@@ -31,6 +32,7 @@ R_EAT           EQU     $801E           r_eat(): FeedInventoryMember (0ACD:08D1)
 R_PRESS         EQU     $8021           r_press(kind, slot, y, button): a press n1.asm's loop hands the rules
 R_TEST          EQU     $8024           r_test(code, buffer): the harness's checks (H_RUL)
 R_LEVEL         EQU     $8027           r_level(n): a level entered: its cells' lists, the view's (src/rules/floor.c)
+R_BOOT          EQU     $802A           r_boot(): the last of the kernel's boot (src/rules/rcom.asm, step N5e)
 * the game state's blocks (src/rules/state.h struct GameState), then the rules' own
 ST_BASE         EQU     $A000           the characters, the header, the items, the options, the spell items
 ST_MONS         EQU     $C1B0           the saved game's monsters of its level (step N5d: 840 bytes, state.h)
@@ -40,6 +42,8 @@ R_BSTK          EQU     $DF00           farcall's stack: three bytes a call (the
 R_CUR           EQU     $DFF0           the switched bank in slot 3
 R_BSP           EQU     $DFF2           farcall's stack pointer (word)
 * in the kernel's RAM, always mapped
+K_PALT          EQU     $00C4           the kernel's palettes' copies (src/kern/n1.asm palt, palb: the direct page)
+K_PALB          EQU     $00D4
 K_MBUF          EQU     $1FC0           a message from the rules (k_msg), 0-ended, to $1FFF
 K_TICKS         EQU     $1EF6           the game clock (step N5c): gGameTicks, 4 bytes (src/rules/kern.c r_clock)
 K_CLK           EQU     $1EFA           bit 0 the clock stopped (the harness's), bit 1 the frames since the last pass not counted

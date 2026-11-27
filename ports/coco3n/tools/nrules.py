@@ -44,14 +44,18 @@ BANKS = (
     ("b3", 0x1C, 0x6000, ("floor", "gfloor", "clock"), ()),
     ("b4", 0x1B, 0x6000, ("monst", "gmons"), ()),
     ("b5", 0x27, 0x6000, ("mlevel", "glevels"), ()),
+    ("b6", 0x3B, 0x6000, ("combat", "flight", "gcombat"), ()),
 )
+# (step N5e) the banks in pages boot1 runs in ($39 to $3E: docs/MEMORY.md section 9), which START.IMG cannot carry: read
+# from the card after the boot (src/kern/menu.asm mlsave, the card's fifth file, RULES3B.BIN: the page flat)
+CARD_BANKS = (0x3B,)
 # the kernel's entries (src/rules/rules.inc R_, src/kern/n1.asm rcall), in their order at $8000
 ENTRIES = ("r_srand", "r_rand", "r_roll", "r_selftest", "r_ptest", "r_sync", "r_enter", "r_set_mouse_item",
-           "r_click_hand", "r_click_slot", "r_eat", "r_press", "r_test", "r_level")
+           "r_click_hand", "r_click_slot", "r_eat", "r_press", "r_test", "r_level", "r_boot")
 # a C file written by the build from the game's files, not kept in src/rules/ (cmd_gdata)
-GENERATED = ("gdata", "gnames", "gfloor", "gmons", "glevels")
+GENERATED = ("gdata", "gnames", "gfloor", "gmons", "glevels", "gcombat")
 # the kernel's addresses the rules' assembly uses (src/rules/rcom.asm)
-KERNEL = ("kserv", "umsg", "kptr", "kitems", "draw")
+KERNEL = ("kserv", "umsg", "kptr", "kitems", "draw", "irq", "firq")
 SECTIONS = ("code", "rodata", "rwdata", "initgl")
 CALLS = ("LBSR", "JSR")
 SPECS = ((0x00000001, 64), (0x12345678, 100), (0xDEADBEEF, 127), (0x00000000, 1), (0x7FFFFFFF, 40),
@@ -331,6 +335,11 @@ def cmd_map(o: str) -> int:
     for bank, phys, base, cs, asms in BANKS:
         b = b"".join(bytes([0]) + len(d).to_bytes(2, "big") + a.to_bytes(2, "big") + d for a, d in out[bank])
         (o / ("RULES-%02X.BIN" % phys)).write_bytes(b + bytes([0xFF, 0, 0, 0, 0]))
+        if phys in CARD_BANKS:                  # the page flat, for the card
+            flat = bytearray(PAGE)
+            for a, d in out[bank]:
+                flat[a - base:a - base + len(d)] = d
+            (o / ("RULES%02X.IMG" % phys)).write_bytes(bytes(flat))
         d = info[bank]
         print("nrules: bank %s (block %02X) $%04X to $%04X: %d bytes, %d free: %d of code, %d of CMOC's runtime, "
               "%d of tables" % (bank, phys, base, d["end"] - 1, d["end"] - base, base + PAGE - d["end"], d["c"],
@@ -482,6 +491,59 @@ def glevels() -> str:
             + "const u8 g_minit[12][420] = {\n%s\n};\n" % "\n".join(mi))
 
 
+def gcombat() -> str:
+    """(step N5e) gcombat.c (bank 6): what the party's blows read (rules.h): copies of ITEMTYPE.DAT's records and of
+    gMonsterTypes, and the character tables of src/E0A72.C and its neighbours, each as long as the PC reads it"""
+    import struct
+    sys.path.insert(0, str(ROOT / "tools"))
+    import nslots
+
+    class L1:
+        n = 1
+
+    it = nslots.find("ITEMTYPE.DAT", L1)
+    n = struct.unpack_from("<H", it, 0)[0]
+    dg = nslots.dg()
+    if nslots.sbytes(0x3430, 5) != nslots.sbytes(0x3453, 5):
+        raise SystemExit("nrules: the strength's two percentile steps differ")
+    at = []
+    for k in range(6):
+        off = struct.unpack_from("<H", dg, 0x35BC + 4 * k)[0]
+        if not 0x34D0 <= off < 0x35BC or (off - 0x34D0) % 4:
+            raise SystemExit("nrules: gExpTables[%d] points outside ds:34D0 to ds:35BC" % k)
+        at.append((off - 0x34D0) // 4)
+    lst = lambda v: ", ".join(str(x) for x in v)      # noqa: E731
+    rows = lambda b, w, k: "\n".join("    {%s}," % lst(b[w * i:w * (i + 1)]) for i in range(k))   # noqa: E731
+    return ("/* gcombat.c: written by tools/nrules.py gdata from the game's files (do not edit, never commit) */\n"
+            '#include "rules.h"\n\n'
+            + "const u8 g_ctypes[%d][16] = {\n%s\n};\n" % (n, rows(it[2:], 16, n))
+            + "const u8 g_cmtypes[22][27] = {\n%s\n};\n" % rows(dg[0x1A3B:], 27, 22)
+            + "const s8 g_target_pos[32] = {%s};\n" % lst(nslots.sbytes(0x329B, 32))
+            + "const s8 g_str_steps[5] = {%s};\n" % lst(nslots.sbytes(0x3430, 5))
+            + "const s8 g_str_hit_pct[5] = {%s};\n" % lst(nslots.sbytes(0x3435, 5))
+            + "const s8 g_str_hit[26] = {%s};\n" % lst(nslots.sbytes(0x3439, 26))
+            + "const s8 g_str_dmg_pct[5] = {%s};\n" % lst(nslots.sbytes(0x3458, 5))
+            + "const s8 g_str_dmg[26] = {%s};\n" % lst(nslots.sbytes(0x345C, 26))
+            + "const s16 g_dex_missile[26] = {%s};\n" % lst(nslots.swords(0x3474, 26))
+            + "const s8 g_combat_group[16] = {%s};\n" % lst(nslots.sbytes(0x116E, 16))
+            + "const s8 g_gain_per_step[4] = {%s};\n" % lst(nslots.sbytes(0x3610, 4))
+            + "const s8 g_levels_per_step[4] = {%s};\n" % lst(nslots.sbytes(0x3614, 4))
+            + "const s8 g_hit_die[3][16] = {{%s}, {%s}, {%s}};\n" % (lst(nslots.sbytes(0x174B, 16)),
+                                                                   lst(nslots.sbytes(0x175A, 16)),
+                                                                   lst(nslots.sbytes(0x1769, 16)))
+            + "const s8 g_con_hp[25] = {%s};\n" % lst(nslots.sbytes(0x1778, 25))
+            + "const s8 g_class_count[16] = {%s};\n" % lst(nslots.sbytes(0x115F, 16))
+            + "const s8 g_cclass_slots[60] = {%s};\n" % lst(nslots.sbytes(0x35D4, 60))
+            + "const s32 g_exp[59] = {%s};\n" % lst(struct.unpack_from("<59l", dg, 0x34D0))
+            + "const u8 g_exp_at[6] = {%s};\n" % lst(at)
+            + "const u8 g_wall_handler[256] = {%s};\n" % lst(dg[0x1905:0x1905 + 256])
+            + "const s8 g_view_rel[16] = {%s};\n" % lst(nslots.sbytes(0x1A2B, 16))
+            + "const s8 g_view_to_cell[16] = {%s};\n" % lst(nslots.sbytes(0x1A1B, 16))
+            + "const u8 g_next_pos[16] = {%s};\n" % lst(dg[0x5CAB:0x5CAB + 16])
+            + "const s8 g_cicon_pic[100] = {%s};\n" % lst(nslots.sbytes(0x181F, 100))
+            + "const s8 g_ammo[8] = {%s};\n" % lst(nslots.sbytes(0x5536, 8)))
+
+
 def glevel(o: Path) -> str:
     """glevel.h (the CoCo build): the level's addresses the rules read, from the baker's O/level.inc (every level
     has its tables at level 1's places)"""
@@ -501,7 +563,7 @@ def cmd_gdata(o: str) -> int:
     rd = Path(o) / "rules"
     rd.mkdir(parents=True, exist_ok=True)
     gen = [("gdata.c", gdata()), ("gnames.c", gnames()), ("gfloor.c", gfloor()), ("gmons.c", gmons()),
-           ("glevels.c", glevels())]
+           ("glevels.c", glevels()), ("gcombat.c", gcombat())]
     if (Path(o) / "level.inc").exists():
         gen.append(("glevel.h", glevel(Path(o))))
     for name, text in gen:
@@ -644,7 +706,7 @@ def cmd_mtest(path: str, fixture: Path) -> int:
     against the host build's on the CoCo's maze and wall flags, from the same random state, the view's cells the
     CoCo's (its first 15 words)"""
     row = Path(path).read_text().split()
-    if len(row) != 4 + 110:
+    if len(row) != 4 + 116:
         print("nrules: %s is not the monsters' check" % path)
         return 1
     st, dc, mz, fl, got = row[0], int(row[1]), bytes.fromhex(row[2]), bytes.fromhex(row[3]), row[4:]
@@ -652,13 +714,13 @@ def cmd_mtest(path: str, fixture: Path) -> int:
     lvf.write_bytes(mz + fl)
     want = host("mtest", st, fixture, lvf, str(dc), " ".join(got[:15])).split()
     bad = 0
-    if got[15:110] != want[15:110]:
+    if got[15:116] != want[15:116]:
         k = next(i for i, (a, b) in enumerate(zip(got, want)) if a != b and i >= 15)
         print("nrules: the monsters' check: the CoCo's word %d is %s, the host's %s" % (k, got[k], want[k]))
         bad += 1
     moved = sum(1 for i in range(30) if got[15 + 3 * i] != "0000")
-    print("nrules: the CoCo's monsters (%d of them, 48 updates) %s the host build's; %s views drawn from the rules"
-          % (moved, "differ from" if bad else "the same as", want[-2] if len(want) > 111 else "?"))
+    print("nrules: the CoCo's monsters (%d of them, 48 updates) and the party's blows %s the host build's; %s views "
+          "drawn from the rules" % (moved, "differ from" if bad else "the same as", want[-2] if len(want) > 117 else "?"))
     return 1 if bad else 0
 
 
@@ -709,7 +771,8 @@ def main(argv) -> int:
     if what == "map" and len(argv) == 3:
         return cmd_map(argv[2])
     if what == "banks" and len(argv) == 3:
-        print(" ".join("%02X:%04X=%s/RULES-%02X.BIN" % (b[1], b[2], argv[2], b[1]) for b in BANKS))
+        print(" ".join("%02X:%04X=%s/RULES-%02X.BIN" % (b[1], b[2], argv[2], b[1]) for b in BANKS
+                       if b[1] not in CARD_BANKS))
         return 0
     if what == "gdata" and len(argv) == 3:
         return cmd_gdata(argv[2])

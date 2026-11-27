@@ -554,3 +554,14 @@ level as the PC's save keeps them. The comparison with the decomp passed on its 
 turns, a scene of a dozen monster types round the party included, every one the same as the PC's. Not yet: the
 monsters' spells and thrown missiles (their turn is spent), the party's blows (N5e), and a level left and entered
 again gets its file's monsters back until the levels' state is kept (N6).
+
+## N5e: the party's blows (2026-11-26)
+
+The party fights back. A right click on a hand swings a sword or an axe at the monster ahead, throws a dagger, or
+shoots an arrow or a sling's rock, with the PC's rolls to hit and for damage; the hand shows the damage or MISS, HACK,
+CAN'T REACH or NO AMMO, and rests before it may act again. A monster hit flashes white, which took a new mode in the
+kernel's sprite drawing, and one killed drops what it carried and shares its experience, so members gain levels with
+the game's own message in its colour. Thrown and shot things fly half a cell at a time, through the walls that let
+them, and hit or land where they stop, though they are not drawn while in the air yet. To find room in the kernel's
+resident program, the last of its start-up moved into the rules. The comparison with the decomp passed: a scene of
+blows, throws, shots, kills and a level gained, every one of 273,284 checkpoints the same.

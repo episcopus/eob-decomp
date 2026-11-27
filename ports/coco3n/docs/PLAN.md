@@ -933,6 +933,42 @@ screen while a member's block is drawn again (about 0.3 s, now that damage redra
 for the whole right part, the PC only where it overlaps); a monster's turn costs 1 to 3 ms, a swing in view about a
 second with its two frames (the PC's is as long).
 
+**N5e, the rules done (2026-11-26).** The party's blows (`src/rules/combat.c` and `flight.c`, bank 6: block 3Bh, the
+overlay area's first block, which the memory plan kept for cold code, M3; boot1 runs in $39 to $3E, so START.IMG
+cannot carry it: the kernel reads it from the card's fifth file, RULES3B.BIN, with the saved game, `menu.asm mlsave`). A hand's item used (UseItemSlot's kinds 1
+to 3 now reach `UseItem` 0DE8:0763): a melee blow (`ApplyItemAttack`: the front rank only, CAN'T REACH otherwise,
+`FindMeleeTarget`, `RollToHit` with `GetHitTarget`'s swapped rates and the weapon's +N only for types 1 to 3,
+`RollAttackDamage`, half against a skeleton from a weapon a cleric may not use, a spell's weapon stopped by magic
+resistance, HACK on a wall whose handler is 0FFh: its two sides' bytes raised), a dagger or a dart thrown
+(`UseCarriedItem`, the hand refilled from the belt), a bow's arrow or a sling's rock shot (`UseItemByKind`: the hands,
+then the quiver); the label on the hand (the damage, MISS, HACK, CAN'T REACH, NO AMMO: lastAction) and its rest (the
+timers' kinds 0 to 5, N5c). A monster hit flashes white (`FlashMonsterHit`: the view drawn once with it in colour 15,
+a flag in the view's record that the kernel's blitter draws as a flash, 42 bytes of the resident program), dies
+(`KillMonster`: its drops copied onto its cell's list, the experience shared, `AddExperience` and `LevelUpSlot` with
+`RollHitPoints`, "... has gained a level of experience." in its colour), and a sleeping group wakes. Things in flight
+(`gProjectiles`, `r_flights`): `AddDDEffect`, effect 1's `MoveDDEffects` (half a cell every 4 ticks, the walls'
+sides by `StepDDEffect`), `TestDDEffect` (a monster at the quarter attacked by the thrower's to-hit, the party's cell
+hit by a monster's missile: `RunRecordAttack`), `ClearDDEffect` (the item put down where it stopped), `UpdateDDEffects`
+after the monsters' turns and the party's step; the drider's throw. To make room in the resident program, the last of
+the kernel's boot (the video mode, the palettes, the vectors, the GIME's interrupts: `rcom.asm r_boot`, a new entry)
+and the nibble-swap table and the clearing of the rules' variables (`r_enter`) moved to the rules: 96 bytes free.
+The time a blow takes (its flash, the member's block) is counted before its rest starts (`r_now`), as the PC's
+clock runs meanwhile.
+
+Not done in N5e: the things in flight are moved, hit and land as on the PC but are not drawn while they fly (the
+PC's `DrawSlotProjectiles`: the thrown shapes seen from behind and in front, the item's icon from the side, at
+positions of their own); drawn with the spells' missiles (N5f). The walls' handlers and the cells' scripts a flight
+raises are N6's; the last monster's death ends the game as a party wiped out does (its winner's panel is N6's).
+
+Proofs. Level D probes `UseItem`, `MoveDDEffects` and `UpdateDDEffects` too (`W` records with the flights, the cells'
+item lists and the maze before and after, gCurMember and the clock after the call). A scene, "melee": kobolds and a
+leech ahead, a member a point of experience short of a level, a bow with arrows in the quiver, daggers on a belt, a
+sling with rocks; each hand used in turn for six rounds: blows, misses, throws, shots, kills, drops, a level gained.
+273,284 checkpoints, none different (14,155 of the monsters' and the blows' and flights' records). On the CoCo,
+`r_mtest` ends with three blows of member 0 on a kobold ahead and a dagger thrown by member 3, moved six times: the
+kobold's hit points and flags, the label, the level and the experience, the dagger's place and the flight's record,
+115 words, the same as the host build's.
+
 ## 5. How each piece is proven
 
 The project's rule holds here: evidence or it did not happen, and tools write the verdicts.
@@ -954,7 +990,7 @@ The project's rule holds here: evidence or it did not happen, and tools write th
 | N3 | monsters in the view: pictures pre-scaled and pre-mirrored, masked blits; their records and movement | views with monsters against the host's. Done (section 4.3) but the movement, which is the rules' (N5) |
 | M2 | the memory plan's view changes (`docs/MEMORY.md`): decorations as sprites, monsters mirrored while drawn, one window | done: every level at most 34 pages, the same proofs |
 | N4 | the interface: portraits, panels, text and fonts, the pointer (save-under on two screens), the mouse and joystick, the inventory and character screens | the playtests' menus and screens on the CoCo against the host's. Done so far: N4a, the party blocks; N4b, the message window; N4c, the pointer and the mouse; N4d, the inventory; N4e, the character information; N4f, the camp menu's frames and buttons (section 4.4) |
-| N5 | the rules: characters, items, combat, spells, monsters' turns, in native C, with the host build beside the decomp's port | level D passes on the goldens and playtests. First N5.0, the compiler bake-off (section 4.5): CMOC chosen, with its GPLv3 runtime. N5a: the banks (common and switched, farcall), the game state's pages, the kernel's services from C, the page budget; the dice and the first party rules; level D's tool (`tools/nlevd.py`), every checkpoint the same. N5a is done. N5b (section 4.5's table): N5b1 done, the saved game as the state and the kernel's tables from it; N5b2 done, the carried item; N5b3 done, the hands; N5b4 and N5b5 done, the inventory's places and the eat box; N5b6 done, the floor. N5c done: the clock and the timed effects. N5d done: the monsters' turns |
+| N5 | the rules: characters, items, combat, spells, monsters' turns, in native C, with the host build beside the decomp's port | level D passes on the goldens and playtests. First N5.0, the compiler bake-off (section 4.5): CMOC chosen, with its GPLv3 runtime. N5a: the banks (common and switched, farcall), the game state's pages, the kernel's services from C, the page budget; the dice and the first party rules; level D's tool (`tools/nlevd.py`), every checkpoint the same. N5a is done. N5b (section 4.5's table): N5b1 done, the saved game as the state and the kernel's tables from it; N5b2 done, the carried item; N5b3 done, the hands; N5b4 and N5b5 done, the inventory's places and the eat box; N5b6 done, the floor. N5c done: the clock and the timed effects. N5d done: the monsters' turns. N5e's rules done: the party's blows, things in flight (not yet drawn while they fly) |
 | N6 | the level scripts (Westwood's bytecode, 26 opcodes), timers, level state | the scripts' effects equal the decomp's on every level |
 | N7 | camp, rest, saves (native; a host tool imports a PC `EOBDATA.SAV`), character generation | a save from the PC loads and plays the same |
 | N8 | sound (the speaker effects on the DAC, `../coco3/docs/SOUND-STUDY.md`), the intro and the ending (cold, packed) | listened to by the host |

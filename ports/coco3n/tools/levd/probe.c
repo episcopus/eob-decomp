@@ -52,7 +52,9 @@
        TICKS EFX MONS' STATE' EFX' TEXT
                                                  the monsters' rules (step N5d): f is U UpdateMonsters(a) (08E6:0CC8),
                                                  A AlertNearbyMonsters (08E6:0150), I InitMonster(a to l) (08E6:131D),
-                                                 O RandomiseMonsterOffsets (1414:0CE7), L LoadLevel's (ovl3:0A7C)
+                                                 O RandomiseMonsterOffsets (1414:0CE7), (step N5e) B UseItem(who,
+                                                 slot, field) (0DE8:0763), F MoveDDEffects (1414:0285), D
+                                                 UpdateDDEffects (1414:0D63); L LoadLevel's (ovl3:0A7C)
                                                  monsters' periods (a the level; written at its end, EFX before the
                                                  call); gPartyCell, gPartyDir, gPanelMode, gTextRegion,
                                                  gInventoryMember; rand's state; gViewDirty (ds:DF4C) before and after;
@@ -61,7 +63,11 @@
                                                  cell (gMaze, 4096 bytes), gWallTypeFlags (ds:194B, 256), gMonsters
                                                  (ds:8A82, 840), the state, the clock; MAZE, FLAGS, MONS and STATE are
                                                  = when they are the last W record's (of this file), MONS', STATE' and
-                                                 EFX' = when they are this record's before
+                                                 EFX' = when they are this record's before; then (step N5e) FL HEADS
+                                                 MAZE' FL' HEADS' cm: gProjectiles (ds:DD2C, 180 bytes) and the cells'
+                                                 item lists (gMazeItems, 1024 words) before (= the last W record's),
+                                                 the maze, the flights and the lists after (= this record's before),
+                                                 gCurMember (ds:DCFA), gGameTicks after (hex)
    Since step N5c the X records end with the clock as T has it, and the ticks after the call: TICKS EFX EFX' TICKS'
    (FlashPartyMembers takes 16 ticks of the PC's clock inside ApplyItemEffect).
      N name calls kept                           at the end: the calls of each, and how many were written
@@ -103,6 +109,9 @@ void REAL_AlertNearbyMonsters(void);
 void REAL_InitMonster(s16 index, s16 kind, s16 id, s16 frame, s16 orient, s16 b0, s16 m07, s16 type, s16 timer,
                       s16 m12, s16 m14);
 void REAL_RandomiseMonsterOffsets(void);
+void REAL_UseItem(s16 who, s16 slot, s16 field);
+void REAL_MoveDDEffects(s16 unused);
+void REAL_UpdateDDEffects(void);
 
 #define RAND_SEED 0x8784u           /* port/runtime/tcdos.c, Borland's rand state */
 #define STATE_SIZE 0x21AD
@@ -669,8 +678,8 @@ void ApplyCharEffect(s8 who, s32 interval, s8 value, s8 first_empty)
 }
 
 /* ---- the monsters (step N5d): W records */
-static u8 w_maze[4096], w_flags[256], w_mons[840], w_state[STATE_SIZE];
-static int w_have;
+static u8 w_maze[4096], w_flags[256], w_mons[840], w_state[STATE_SIZE], w_fl[180], w_heads[2048];
+static int w_have, w_have2;
 
 static void grab(u8 *b, u16 off, unsigned n)
 {
@@ -689,6 +698,16 @@ static void grab_maze(u8 *b)
         for (s = 0; s < 4; s++) {
             b[c * 4 + s] = peek(TC_MKFP(tc_ds, (u16)(0xB894u + c * 9u + s)));
         }
+    }
+}
+
+static void grab_heads(u8 *b)
+{
+    unsigned c;
+
+    for (c = 0; c < 1024; c++) {
+        b[2 * c] = peek(TC_MKFP(tc_ds, (u16)(0xB899u + c * 9u)));
+        b[2 * c + 1] = peek(TC_MKFP(tc_ds, (u16)(0xB89Au + c * 9u)));
     }
 }
 
@@ -744,7 +763,7 @@ static int counts(void)
 }
 
 struct wbefore {
-    u8 maze[4096], flags[256], mons[840], state[STATE_SIZE];
+    u8 maze[4096], flags[256], mons[840], state[STATE_SIZE], fl[180], heads[2048];
     char *clock;
     u32 seed;
     int vd, cnt;
@@ -763,6 +782,8 @@ static struct wbefore *w_take(void)
     grab(w->flags, 0x194B, 256);
     grab(w->mons, 0x8A82, 840);
     grab_state(w->state);
+    grab(w->fl, 0xDD2C, 180);
+    grab_heads(w->heads);
     w->clock = t_before();
     w->seed = peek32(TC_MKFP(tc_ds, RAND_SEED));
     w->vd = peek(TC_MKFP(tc_ds, 0xDF4C));
@@ -821,6 +842,37 @@ static void w_record(struct wbefore *w, char f_, const s16 *a)
     for (k = w->start; k < smi_n; k++) {
         fprintf(f, "%02x", (u8)smi_text[k]);
     }
+    /* (step N5e) the flights and the cells' item lists before (= the last W record's after), the maze, the flights
+       and the lists after (= this record's before), gCurMember */
+    field(f, w->fl, w_fl, 180, w_have2);
+    field(f, w->heads, w_heads, 2048, w_have2);
+    w_have2 = 1;
+    {
+        u8 mz[4096], fl[180], hd[2048];
+
+        grab_maze(mz);
+        grab(fl, 0xDD2C, 180);
+        grab_heads(hd);
+        if (memcmp(mz, w->maze, 4096) == 0) {
+            fputs(" =", f);
+        } else {
+            put_hex(f, mz, 4096);
+            memcpy(w_maze, mz, 4096);
+        }
+        if (memcmp(fl, w->fl, 180) == 0) {
+            fputs(" =", f);
+        } else {
+            put_hex(f, fl, 180);
+            memcpy(w_fl, fl, 180);
+        }
+        if (memcmp(hd, w->heads, 2048) == 0) {
+            fputs(" =", f);
+        } else {
+            put_hex(f, hd, 2048);
+            memcpy(w_heads, hd, 2048);
+        }
+    }
+    fprintf(f, " %d %08x", (s8)peek(TC_MKFP(tc_ds, 0xDCFA)), (unsigned)peek32(TC_MKFP(tc_ds, 0x8492)));
     fputc('\n', f);
     free(w->clock);
     free(w);
@@ -868,4 +920,26 @@ void RandomiseMonsterOffsets(void)
     s16 a[11] = {0};
 
     W_PROBE('O', REAL_RandomiseMonsterOffsets(), a);
+}
+
+void UseItem(s16 who, s16 slot, s16 field)
+{
+    s16 a[11] = {0};
+
+    a[0] = who, a[1] = slot, a[2] = field;
+    W_PROBE('B', REAL_UseItem(who, slot, field), a);
+}
+
+void MoveDDEffects(s16 unused)
+{
+    s16 a[11] = {0};
+
+    W_PROBE('F', REAL_MoveDDEffects(unused), a);
+}
+
+void UpdateDDEffects(void)
+{
+    s16 a[11] = {0};
+
+    W_PROBE('D', REAL_UpdateDDEffects(), a);
 }

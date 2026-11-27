@@ -161,6 +161,7 @@ mn_cell         EQU     $101A           word
 mn_steps        EQU     $101C           the slot's shrink steps
 mn_p            EQU     $101D
 mn_tf           EQU     $101E           the monster's type bits
+sfl             EQU     $101E           spr's (after the slot pass): bit 7, the sprite drawn as a flash
 mn_spr          EQU     $101F           its shape, negative mirrored
 mn_abs          EQU     $1020
 mn_x            EQU     $1022           word
@@ -182,40 +183,16 @@ start   orcc    #$50
 @z      clr     ,x+
         cmpx    #$0100
         bne     @z
-        ldx     #SWAP                   the nibble-swap table (spr's mirrored lines)
-        clrb
-@sw     tfr     b,a
-        eora    #$80
-        sta     <tmp
-        lsla
-        lsla
-        lsla
-        lsla
-        pshs    a
-        lda     <tmp
-        lsra
-        lsra
-        lsra
-        lsra
-        ora     ,s+
-        sta     ,x+
-        incb
-        bne     @sw
-        lda     #PHYS_LEVEL             the level's tables
+        lda     #PHYS_LEVEL             the level's tables (SWAP, spr's nibble-swap table, is the rules' r_enter's)
         sta     $FFA1
         inca
         sta     $FFA2
         lda     #$FF
         sta     <curpg
-        lda     #PHYS_STATE             the game state and the rules' variables cleared (CMOC's C has no
-        sta     $FFA5                   start-up of its own here: src/rules/rules.inc), in slots 5 and 6
+        lda     #PHYS_STATE             the game state in slots 5 and 6 (the rules' variables are cleared by
+        sta     $FFA5                   r_enter: CMOC's C has no start-up of its own here, src/rules/rules.inc)
         inca
         sta     $FFA6
-        ldx     #ST_BASE
-        ldd     #0
-@rz     std     ,x++
-        cmpx    #$E000
-        bne     @rz
         lbsr    lsave                   the saved game into the state (step N5b)
         ldd     #$3D3E                  (the slots as Disk BASIC left them)
         sta     $FFA5
@@ -255,43 +232,11 @@ start   orcc    #$50
         lbsr    ucopyp
         lda     #$FF
         sta     <curpg
-        lda     #$80                    graphics, one line a row
-        sta     $FF98
-        lda     #$3E                    200 lines, 160 bytes a line, 16 colours
-        sta     $FF99
-        clr     $FF9A                   border black
-        clr     $FF9C
-        clr     $FF9F
-        ldx     #L_PALTOP               the palettes' copies, and the level's 16 colours
-        ldu     #palt
-@c      lda     ,x+
-        sta     ,u+
-        cmpu    #palb+16
-        bne     @c
-        ldx     #palt
-        ldu     #$FFB0
-@p      lda     ,x+
-        sta     ,u+
-        cmpu    #$FFC0
-        bne     @p
-        lda     #$7E                    JMP: the vectors in the constant page ($FEF4 FIRQ, $FEF7 IRQ)
-        sta     $FEF4
-        sta     $FEF7
-        ldx     #firq
-        stx     $FEF5
-        ldx     #irq
-        stx     $FEF8
-        clr     $FF94                   the timer stopped
-        clr     $FF95
-        lda     #$7C                    GIME mode, MMU on, constant page, the GIME's IRQ and FIRQ on
-        sta     $FF90
-        lda     #$08                    IRQ: the vertical border
-        sta     $FF92
-        lda     #$20                    FIRQ: the timer (counting lines: $FF91 bit 5 is 0)
-        sta     $FF93
-        lda     $FF92                   nothing pending
-        lda     $FF93
-        andcc   #$AF                    IRQ and FIRQ on
+        ldx     #R_BOOT                 the video mode, the palettes, the vectors, the GIME's interrupts, IRQ and
+        lbsr    rcall                   FIRQ on (src/rules/rcom.asm r_boot: the rules' common bank, step N5e)
+        ldd     #$3D3E
+        sta     $FFA5
+        stb     $FFA6
         ldd     #PHYS_SCRA*$400         screen A on view
         std     $FF9D
         clr     <shown
@@ -1609,8 +1554,9 @@ spr     pshs    y
 @b      ldd     <scb
         cmpd    <sca
         lble    @none
-        lda     9,y                     the first line: y0 or the sprite's
-        tfr     a,b
+        ldb     9,y                     the first line: y0 or the sprite's (y0's bit 7: the flash, step N5e)
+        stb     sfl
+        andb    #$7F
         clra
         cmpd    <sy
         bge     @c
@@ -1682,13 +1628,22 @@ spr     pshs    y
         leau    b,u
         ldb     <rc1
         subb    <rc0
+        tst     sfl
+        bmi     @fl
 @byte   lda     ,u
         anda    ,x+
         ora     ,x+
         sta     ,u+
         decb
         bne     @byte
-        puls    x
+        bra     @pl
+@fl     lda     ,x++                    the flash (FlashMonsterHit): every pixel drawn in colour 15
+        coma
+        ora     ,u
+        sta     ,u+
+        decb
+        bne     @fl
+@pl     puls    x
 @nx     ldb     1,x                     the next line
         lslb
         addb    #2
@@ -1730,6 +1685,8 @@ spr     pshs    y
         ldb     <rc1
         subb    <rc0
         stb     <scnt
+        tst     sfl
+        bmi     @mf
 @mb     ldb     ,-x                     the pixels, swapped
         lda     b,y
         sta     <spx
@@ -1740,6 +1697,16 @@ spr     pshs    y
         sta     ,u+
         dec     <scnt
         bne     @mb
+        puls    x
+        bra     @nx
+@mf     leax    -1,x                    the flash, mirrored: the mask's pixels in colour 15
+        ldb     ,-x
+        lda     b,y
+        coma
+        ora     ,u
+        sta     ,u+
+        dec     <scnt
+        bne     @mf
         puls    x
         bra     @nx
 
@@ -2110,7 +2077,8 @@ monst   lda     <oslot
         sta     ,u+
         lda     <sright
         sta     ,u+
-        ldd     #120
+        ldb     #120
+        lda     9,y                     y0 0, or $80 the flash (the rules' view record: step N5e)
         std     ,u++
         stu     <optr
 @pn     inc     mn_p

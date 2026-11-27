@@ -31,6 +31,7 @@ static const s8 attack_order[48] = {
 };
 static const s8 right_side[16] = {0, 1, 0, 1, 0, 0, 1, 1, 1, 0, 1, 0, 1, 1, 0, 0};
 static const s8 dir_off[4] = {-32, 1, 32, -1};
+const s8 g_mpos[8] = {2, 3, 0, 2, 0, 1, 1, 3};   /* gNearPosPair (ds:32BB): the two near quarters by the facing */
 static const s8 near_side[4] = {2, 3, 0, 1};
 
 static u8 search_left;                          /* gDirSearchLeftFirst */
@@ -713,6 +714,7 @@ void r_update_monsters(s8 kind)
             obj->animPhase ^= 1;
         }
     }
+    r_update_flights();                         /* UpdateDDEffects (step N5e) */
     r_mpost();
 }
 
@@ -790,9 +792,90 @@ void r_mpost(void)
         v[6] = (u8)obj->animPhase;
         v[7] = obj->attackFrame;
         v[8] = obj->drawOffset;
-        v[9] = 0;
+        v[9] = (obj->flags & 2) ? 0x80 : 0;     /* the flash (step N5e: n1.asm spr draws it in colour 15) */
     }
 #endif
+}
+
+/* (step N5e) a monster hurt and killed. r_defer is gDeferMonsterHits (ds:F518): the area spells' (N5f), which mark the
+   flashes and leave them and the deaths to FinishDeferredHits */
+u8 r_defer;
+
+/* FlashMonsterHit (08E6:0DCA): told to IsCellInView; with the view to be drawn (gViewDirty), the view drawn once with
+   the monster in colour 15 (its flag 2: the view's record, r_mpost), the clock stopped meanwhile */
+static void flash(struct Monster *obj)
+{
+    r_in_view(obj->cell);
+    if (*K_VIEWDIRTY) {
+        obj->flags |= 2;
+        r_mpost();
+        k_view(0);
+        obj->flags &= ~2;
+        r_mpost();
+        *K_CLK |= 2;
+        *K_VIEWDIRTY = 1;
+    }
+}
+
+/* KillMonster (08E6:0EC3): its drops (the first on a 1d2 of 1, the second always) copied and put on its cell, at its
+   quarter (the centre's: 1d4 - 1); the type's experience to the party; to cell 0 (its slot free); a sleeping group
+   woken. The last monster's death (type 21: the winner's panel, then the program's end) ends the game here as a party
+   wiped out does (k_end; the panel is N6's) */
+void r_kill_monster(struct Monster *obj)
+{
+    s8 roll;
+    s16 hit;
+
+    roll = obj->cellPos;
+    if (roll == 4) {
+        roll = (s8)r_roll(1, 4, -1);
+    }
+    if (obj->dropItem1 != 0 && r_roll(1, 2, 0) == 1) {
+        hit = r_copy_item(obj->dropItem1);
+        r_insert_list(&r_heads[(u16)obj->cell & 1023], obj->cell, hit, roll);
+    }
+    if (obj->dropItem2 != 0) {
+        hit = r_copy_item(obj->dropItem2);
+        r_insert_list(&r_heads[(u16)obj->cell & 1023], obj->cell, hit, roll);
+    }
+    r_party_xp(r_type_xp(obj->typeIndex));
+    r_move_to(obj, 0, -1);
+    r_post();
+    r_mpost();
+    if (obj->typeIndex == 0x15) {
+        k_end();
+    }
+    if (obj->mode == 8) {
+        alert_sleepers();
+    }
+}
+
+/* DamageMonster (08E6:0FBE): the hit points less the damage, no longer fleeing, flashed (or, deferred, marked for
+   FinishDeferredHits when in view), marked attacked; dead at 0 or less */
+void r_damage_monster(u8 index, s16 damage)
+{
+    struct Monster *obj;
+    u8 id;
+
+    obj = &r_mons[index];
+    id = 0;
+    obj->hp -= damage;
+    obj->flags &= ~8;
+    if (r_defer == 0) {
+        flash(obj);
+    } else {
+        id = r_in_view(obj->cell);
+        if (id != 0) {
+            obj->flags |= 2;
+        }
+    }
+    obj->flags |= 1;
+    if (obj->hp <= 0) {
+        if (r_defer == 0 || id == 0) {
+            r_kill_monster(obj);
+        }
+    }
+    r_mpost();
 }
 
 /* the ranged attacks' spells and missiles: LaunchMonsterSpell (08E6:073F, StartCellEffect: N5f) and the drider's
@@ -803,17 +886,6 @@ void r_monster_spell(struct Monster *obj, s8 mode)
     (void)mode;
 }
 
-void r_monster_throw(struct Monster *obj)
-{
-    s16 item;
-
-    (void)obj;
-    item = r_copy_item(0x3C);
-    if (item != 0) {
-        G->items[item].key = -1;
-    }
-}
-
 /* MoveParty's (122E:0001) monsters, once the kernel has moved the party (the pass after): the monsters alerted with
    the party in its old cell, then in its new one (UpdateDDEffects after: N5e) */
 void r_party_moved(s16 old)
@@ -822,6 +894,7 @@ void r_party_moved(s16 old)
     r_alert_all();
     r_party_cell = (s16)*K_CELL;
     r_alert_all();
+    r_update_flights();                         /* (step N5e) */
 }
 
 /* the harness's check of the monsters (H_RUL 131, lua/n1.lua N1_MTEST; tools/nrules.py mtest): on the level entered
@@ -845,6 +918,8 @@ u16 r_mtest(u16 *out)
         rec->maxHp = 30;
         rec->armorClass = 5;
         rec->effectFlags = 0;
+        rec->strength = 16;
+        rec->strengthPct = 0;
         rec->mDF = 0;
         rec->mE0 = 0;
         rec->mE2 = 0;
@@ -889,6 +964,48 @@ u16 r_mtest(u16 *out)
     for (who = 0; who < 4; who++) {
         out[k++] = (u16)(((u16)(u8)G->chars[who].hp << 8) | G->chars[who].status);
     }
+    /* (step N5e) then the party's blows: a kobold of 5 hit points ahead, in the near quarter on member 0's side;
+       member 0 strikes it three times with the fixture's sword (item 356), member 3 throws its dagger (370), its
+       flight moved six times; out: the kobold's hit points and flags, member 0's label and level, his first class's
+       experience (low word), member 3's item's place and cell, the flights' first record's state and cell */
+    c = r_step_cell(r_party_cell, (u8)(*K_DIR & 3));
+    r_init_monster(5, 0, c, (s8)g_mpos[(*K_DIR & 3) * 2], (s8)((*K_DIR + 2) & 3), 0, 0, 4, 0, 0, 0);
+    r_mons[5].hp = 5;
+    G->chars[0].items[0] = 356;                 /* (the fixture's sword and dagger: the clicks before moved hands) */
+    G->chars[3].items[0] = 370;
+    G->items[370].key = 0;
+    for (i = 0; i < 3; i++) {
+        r_use_item(0, 0, G->chars[0].items[0]);
+    }
+    who = 0;
+    {
+        s16 it = G->chars[3].items[0];
+
+        r_use_item(3, 0, it);
+        for (i = 0; i < 6; i++) {
+            *K_TICKS += 4;
+            r_move_flights();
+        }
+        out[k++] = (u16)(((u16)(u8)r_mons[5].hp << 8) | r_mons[5].flags);
+        out[k++] = (u16)(((u16)(u8)G->chars[0].lastAction[0] << 8) | (u8)G->chars[0].levels[0]);
+        out[k++] = (u16)G->chars[0].experience[0];
+        out[k++] = it != 0 ? (u16)(((u16)(u8)G->items[it].cellPos << 8) | (u8)G->items[it].key) : 0;
+        out[k++] = (u16)(((u16)(u8)r_flights[0].active << 8) | (u8)r_flights[0].m0D);
+        out[k++] = (u16)r_flights[0].cell;
+        if (it != 0 && G->items[it].key > 0) {  /* (the dagger back in her hand: the screen's model has the save's
+                                                   floor) */
+            r_remove_list(&r_heads[(u16)G->items[it].key & 1023], 0, it);
+            G->items[it].key = 0;
+            G->items[it].cellPos = 0;
+            G->chars[3].items[0] = it;
+            r_post();
+        }
+    }
+    for (i = 0; i < 16; i++) {                 /* (no effect runs after it: the harness's clock is stopped, but this
+                                                   one jumped; the screen then stays as the test left it) */
+        r_fx[i].expiry = 0xFFFFFFF0UL;
+    }
+    r_due = 0xFFFFFFF0UL;
     r_mpost();
     return (u16)(r_seed >> 16);
 }

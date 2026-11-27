@@ -5,9 +5,10 @@
 
         INCLUDE rules.inc
         INCLUDE kern.inc                the kernel's addresses (tools/nrules.py kinc, from build/n1/n1.map)
+        INCLUDE level.inc               the level's tables (tools/nbake.py: L_PALTOP)
 
         SECTION com_code
-        EXPORT  farcall,_k_msg,_k_pointer,_k_items,_k_end,_k_view_now,MUL168
+        EXPORT  farcall,_k_msg,_k_pointer,_k_items,_k_end,_k_view_now,_r_boot,MUL168
 
 * farcall: X = an entry of a switched bank's head, B = that bank (its physical block). On the stack, the caller's
 * return, then its arguments. The caller's bank and return go to farcall's own stack (R_BSTK), so the callee
@@ -69,6 +70,51 @@ _k_end  ldx     #0
 * shown (src/kern/n1.asm draw), through kserv
 _k_view_now ldy #draw
         jmp     kserv
+
+* r_boot (step N5e): the last of the kernel's boot, moved out of its resident program (src/kern/n1.asm start) to make
+* it room: graphics, 200 lines of 160 bytes, 16 colours, the border black; the palettes' copies (n1.asm palt, palb:
+* K_PALT, K_PALB) from the level's and the level's 16 colours set; JMPs to the kernel's FIRQ and IRQ in the constant
+* page ($FEF4, $FEF7); the timer stopped; GIME mode, MMU on, the constant page, the GIME's IRQ (the vertical border)
+* and FIRQ (the timer, counting lines); nothing pending; IRQ and FIRQ on
+_r_boot pshs    u
+        lda     #$80
+        sta     $FF98
+        lda     #$3E
+        sta     $FF99
+        clr     $FF9A
+        clr     $FF9C
+        clr     $FF9F
+        ldx     #L_PALTOP
+        ldu     #K_PALT
+@c      lda     ,x+
+        sta     ,u+
+        cmpu    #K_PALB+16
+        bne     @c
+        ldx     #K_PALT
+        ldu     #$FFB0
+@p      lda     ,x+
+        sta     ,u+
+        cmpu    #$FFC0
+        bne     @p
+        lda     #$7E
+        sta     $FEF4
+        sta     $FEF7
+        ldx     #firq
+        stx     $FEF5
+        ldx     #irq
+        stx     $FEF8
+        clr     $FF94
+        clr     $FF95
+        lda     #$7C
+        sta     $FF90
+        lda     #$08
+        sta     $FF92
+        lda     #$20
+        sta     $FF93
+        lda     $FF92
+        lda     $FF93
+        andcc   #$AF
+        puls    u,pc
 
 * MUL168: D = X times B, the low 16 bits (X and U kept). CMOC 0.1.100's arrayIndexMul calls it for an array whose
 * element is under 256 bytes indexed by a 16-bit value, and its void target's runtime (libcmoc-crt-void) does not

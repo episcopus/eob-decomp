@@ -169,6 +169,7 @@ extern const u8 g_mspeed[12][16];
 extern struct Monster r_mons[30];
 #define K_MONS r_mons
 extern s16 r_party_cell;
+extern const s8 g_mpos[8];
 void r_mpost(void);
 s16 r_step_cell(s16 cell, u8 dir);
 u8 r_count(s16 cell);
@@ -186,6 +187,76 @@ extern u8 r_mons_saved;
 void r_monster_spell(struct Monster *obj, s8 mode);
 void r_monster_throw(struct Monster *obj);
 void r_party_moved(s16 old);
+extern u8 r_defer;
+void r_kill_monster(struct Monster *obj);
+void r_damage_monster(u8 index, s16 damage);
+
+/* combat.c (bank 6, step N5e): the party's blows (src/E0DE8.C), and gcombat.c (tools/nrules.py gdata): copies of the
+   item types and the monster types (other banks' constants may not be named), gTargetPosOrder (ds:329B), the strength
+   bonuses (ds:3430 to ds:3474: hit, its percentile steps and values, damage, its values; each read past its end as
+   the PC does), gDexMissileBonus (ds:3474, words), gClassCombatGroup (ds:116E), gHitGainPerStep and gHitLevelsPerStep
+   (ds:3610, ds:3614), the hit dice by class (ds:174B, ds:175A, ds:1769) and the constitution's bonus (ds:1778),
+   gClassSlotCount (ds:115F), gClassSlotBaseClass (ds:35D4), the experience tables (ds:34D0 to ds:35BC as one, where
+   gExpTables' far pointers point: g_exp_at), gWallHandlerIndex (ds:1905) */
+extern s8 r_cur_member;
+void r_use_item(u8 who, u8 slot, s16 field);
+u8 r_roll_to_hit(u8 who, u8 obj, s16 slot, u8 use_strength);
+s16 r_attack_damage(s8 who, s8 obj, s16 slot, s8 type, u8 use_strength);
+void r_party_xp(s16 amount);
+s16 r_type_xp(s8 type);
+s16 r_throw_item(u8 who, u8 slot, s16 field);
+s16 r_shoot_item(u8 who, s16 field);
+extern const u8 g_ctypes[][16];
+extern const u8 g_cmtypes[22][27];
+extern const s8 g_target_pos[32];
+extern const s8 g_str_steps[5];
+extern const s8 g_str_hit_pct[5];
+extern const s8 g_str_hit[26];
+extern const s8 g_str_dmg_pct[5];
+extern const s8 g_str_dmg[26];
+extern const s16 g_dex_missile[26];
+extern const s8 g_combat_group[16];
+extern const s8 g_gain_per_step[4];
+extern const s8 g_levels_per_step[4];
+extern const s8 g_hit_die[3][16];
+extern const s8 g_con_hp[25];
+extern const s8 g_class_count[16];
+extern const s8 g_cclass_slots[60];
+extern const s32 g_exp[59];
+extern const u8 g_exp_at[6];
+extern const u8 g_wall_handler[256];
+extern const s8 g_view_rel[16];
+extern const s8 g_view_to_cell[16];
+extern const u8 g_next_pos[16];
+extern const s8 g_cicon_pic[100];
+extern const s8 g_ammo[8];
+
+/* flight.c (bank 6, step N5e): the ten records in flight (gProjectiles, ds:DD2C: struct Projectile, 18 bytes; fn, the
+   PC's far callback of a spell's record, is N5f's) */
+#ifdef RULES_HOST
+#pragma pack(push, 1)
+#endif
+struct Flight {
+    s8 active;                  /* +00: 0 free, 1 an item, 2 a spell */
+    s8 pad01;
+    s16 m02;                    /* +02: 1 while in the cell it left */
+    s16 cell;                   /* +04 */
+    s8 m06;                     /* +06: its quarter */
+    s8 dir;                     /* +07: its heading */
+    s16 item;                   /* +08 */
+    s8 m0A;                     /* +0A: the item's type (a shot arrow: the launcher's) */
+    s8 m0B;                     /* +0B: the thrower (-1 a monster) */
+    u8 m0C;                     /* +0C: flags */
+    u8 m0D;                     /* +0D: steps left */
+    u32 fn;                     /* +0E */
+};
+#ifdef RULES_HOST
+#pragma pack(pop)
+#endif
+extern struct Flight r_flights[10];
+u8 r_add_flight(s8 who, s16 item, s16 cell, s8 kind, s8 page, s8 type);
+void r_move_flights(void);
+void r_update_flights(void);
 u16 r_mtest(u16 *out);
 
 /* kern.c and rcom.asm (the common bank): the kernel's services. k_msg prints a message (0-ended, at most 63
@@ -195,6 +266,7 @@ void r_press(u8 kind, u8 slot, u8 y, u8 button);
 void r_clock(void);
 void k_end(void);
 void k_flash(s8 who);
+void r_now(void);
 u16 r_test(u8 code, u16 *buf);
 void k_msg(const char *s);
 void k_pointer(u8 icon);
@@ -261,6 +333,9 @@ extern s16 k_vcell[18];
 #define r_view_cell(i) (k_vcell[i])
 #else
 #define K_VCELL ((u16 *)0x00A0)
+#define K_SWAP ((u8 *)0x1100)                   /* (step N5e) spr's nibble-swap table, src/kern/n1.asm SWAP */
+#define R_BSS_C 0xC600                          /* the rules' variables (rules.inc R_BSS to R_BSS_END) */
+#define R_BSS_SIZE 0x1900
 #define r_view_cell(i) ((s16)((K_VCELL[i] - (u16)L_MAZE) >> 2))
 #endif
 #ifdef RULES_HOST

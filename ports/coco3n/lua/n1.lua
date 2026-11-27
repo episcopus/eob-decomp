@@ -519,7 +519,7 @@ for st in string.gmatch(os.getenv("N1_TIMED") or "", "(%x+)") do
   for i = 0, 4095 do mz[#mz + 1] = string.format("%02x", sp:read_u8(maze + i)) end
   for i = 0, 255 do fl[#fl + 1] = string.format("%02x", sp:read_u8(flags + i)) end
   w = {}
-  for i = 0, 108 do w[#w + 1] = string.format("%04x", (sp:read_u8(0x1A00 + 2 * i) << 8) | sp:read_u8(0x1A01 + 2 * i)) end
+  for i = 0, 114 do w[#w + 1] = string.format("%04x", (sp:read_u8(0x1A00 + 2 * i) << 8) | sp:read_u8(0x1A01 + 2 * i)) end
   w[#w + 1] = string.format("%04x", (sp:read_u8(0x1AFE) << 8) | sp:read_u8(0x1AFF))
   mf:write(string.format("%s %d %s %s %s\n", st, dc, table.concat(mz), table.concat(fl), table.concat(w, " ")))
   mf:close()
