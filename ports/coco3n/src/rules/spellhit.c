@@ -201,19 +201,6 @@ static u8 damage_cell(struct Flight *rec, s8 count, s8 sides, s8 bonus, s16 n)
     return hit;
 }
 
-/* AnimateParticleBurst's (0EF3:2A53) randomness: each particle's two speeds and its frame step (RandomRange); the
-   burst itself is drawn in N5f's drawing step */
-static void burst_rand(u8 count, u16 spread, u16 divisor)
-{
-    u8 i;
-
-    for (i = 0; i < count; i++) {
-        r_range(0, spread);
-        r_range(0, spread);
-        r_range((u16)(0x400 / divisor), (u16)(0x800 / divisor));
-    }
-}
-
 /* AnimateEffect (0EF3:00CD): a missile's burst where it hit, when its cell is one of the view's 18 (gViewCellIds;
    not slot 15, the party's left) and its span is not empty (assumed: a missile's cell is seen), by the cell's row:
    three rows of 35 particles, the nearest (the party's own cell among them) 50 */
@@ -234,12 +221,7 @@ static void animate(struct Flight *rec)
     r_now();                                    /* (the PC's clock runs through that frame; the burst stops it) */
     rec->active = 2;
     row = (u8)g_slot_row[slot];
-    if (row < 3) {
-        burst_rand(0x23, 0x93, 0x14);
-    } else if (row == 3) {
-        burst_rand(0x32, 0x1CC, 0x14);
-    }
-    k_burst((u8)rec->item);
+    r_animate(slot, row, (u8)rec->item);        /* (step N5h) the burst drawn: src/rules/burst.c */
 }
 
 /* the hold spells' hit (HitHoldPerson 0EF3:1530, HitHoldMonster 0EF3:1A30): the cell's monsters the type allows
@@ -604,9 +586,9 @@ void r_sp_fear(void)
     }
 }
 
-/* CastConeOfCold (0EF3:18D8): its drawing (and its randomness: AnimateConeOfCold 0EF3:2EBC, each particle's reach,
-   frame step and start through RandomRange; its RandomByte is its own generator, ds:8484), then the seven cells of
-   the cone, each monster (level)d4 + level, deferred */
+/* CastConeOfCold (0EF3:18D8): its drawing (AnimateConeOfCold 0EF3:2EBC: burst.c r_cone, which spends its randomness
+   as the PC's, each particle's reach, frame step and start), then the seven cells of the cone, each monster
+   (level)d4 + level, deferred */
 void r_sp_cone(s8 level)
 {
     s8 buffer[6];
@@ -614,12 +596,7 @@ void r_sp_cone(s8 level)
     u8 i;
     s16 cell, amount;
 
-    k_spell_draw(3);
-    for (i = 0; i < 150; i++) {
-        r_range(800, 3200);
-        r_range(10, 20);
-        r_range(0, 25);
-    }
+    r_cone();                                   /* (step N5h) drawn: src/rules/burst.c */
     r_defer = 1;
     for (i = 0; i < 7; i++) {
         cell = (s16)((r_party_cell + g_cone[(*K_DIR & 3) * 7 + i]) & 0x3FF);

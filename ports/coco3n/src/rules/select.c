@@ -1,4 +1,4 @@
-/* select.c: SelectPartyMember (ovl1:0416), the camp's member picker (step N5g, bank 8; src/rules/camp.c has the rest
+/* select.c: SelectPartyMember (ovl1:0416), the camp's member picker (step N5g, bank 5 since N5h; src/rules/camp.c has the rest
    of the camp's screens) */
 #include "rules.h"
 

@@ -586,6 +586,24 @@ portrait. Closing the panel brings back what was under it: since the CoCo has no
 reads those lines of the play screen back from the card. The camp's screens to memorize and pray for spells are next,
 since the saved party has none memorized yet.
 
+## N5h: things in flight, bursts and flashes (2026-11-27)
+
+The things that the PC draws in a fight are now drawn on the CoCo 3 port as well. When you throw a dagger, shoot an
+arrow or a rock, or cast a missile spell, you see it flying down the corridor, from behind, and from the side when you
+step aside, the item turned the right way. When it hits it bursts into sparks all around its target, with the same
+particles as the PC (number, speeds, colours), hidden behind whatever is nearer. Cone of Cold fills the view with its
+150 frost particles and Burning Hands throws its six flames over the view. A member who drinks a potion or gets a
+spell flashes with the PC's sparkles, and a wand or turning the undead flashes the whole view.
+
+I checked the flights against the PC itself, taking 403 screenshots of its view while things were flying, and every
+pixel of every flight matched my model.
+
+Memory was the hard part again, with the effects' code having to be pushed into a corner of an interface page and
+about 150 bytes of low memory that nobody was using. The particles borrow the view's own work space, between frames.
+
+A bug from the floor pictures' cache came up along the way and was fixed, where a second picture read into the cache
+would overwrite the first.
+
 ## N5g: memorizing, praying and resting (2026-11-27)
 
 The camp's spell screens work. Memorize Spells asks which mage (the others' names are crossed out, as on the PC), then

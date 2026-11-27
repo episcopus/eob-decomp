@@ -107,6 +107,14 @@ class Tables:
         self.mon_shrink = sbytes(0x6FBE, 4)                # gMonsterShrinkSteps (3; row 3 reads the next byte)
         self.mon_yadj = sbytes(0x7015, 3)                  # gMonsterYAdjust
         self.mon_types = [dg()[0x1A3B + 27 * t:0x1A3B + 27 * (t + 1)] for t in range(24)]   # gMonsterTypes (to ds:1CD3)
+        # (step N5h) DrawSlotProjectiles' (ovl4:19C4)
+        self.fly_order = sbytes(0x7246, 20)                # gProjectileDrawOrder
+        self.fly_x = list(dg()[0x71A6:0x71A6 + 72])        # gProjectileX
+        self.fly_y = sbytes(0x71EE, 16)                    # gProjectileY
+        self.fly_frame = sbytes(0x71FE, 72)                # gProjectileFrame
+        self.fly_fixw, self.fly_fixx = sbytes(0x725A, 4), sbytes(0x725E, 4)   # gProjectileFixWidth, gProjectileFixX
+        self.fly_flip = sbytes(0x7262, 16)                 # gProjectileFlip
+        self.thrown_shape = sbytes(0x1D07, 90)             # gItemThrownShape
 
 
 T = None
@@ -371,6 +379,9 @@ def door_draws(lv, doors: Doors, dec: Decor, kind: int, slot: int, span=(0, 22))
     return out
 
 
+THROWN, FLAMES = 38, 50       # (step N5h) the pictures of the things in flight and of Burning Hands' flames
+
+
 class Items:
     """the items on a level's floor and their pictures. The records are ITEM.DAT's (a new game) or a save's
     (offset 05F2h, 500 of 14 bytes, whitepaper 5.11.1); RebuildItemList (ovl3:0951) puts each item of the
@@ -400,6 +411,14 @@ class Items:
             page, _ = wwfmt.unpack(find(name + ".CPS", lv))
             for i in range(rows):
                 self.pictures[base + i] = [Shape(page, pos[i][0], pos[i][1] + t.cell_dx[j], *size[j]) for j in range(4)]
+        # (step N5h) THROWN's twelve rows, cut as ITEMS1's (gThrownIcons), the things in flight: pictures 38 to 49;
+        # and its three flames (gFlameShapes, Burning Hands): picture 50, its fourth size the third again
+        page, _ = wwfmt.unpack(find("THROWN.CPS", lv))
+        for i in range(12):
+            self.pictures[THROWN + i] = [Shape(page, t.pos_s1[i][0], t.pos_s1[i][1] + t.cell_dx[j], *t.size2[j])
+                                         for j in range(4)]
+        fl = [Shape(page, 0x10, y, w, 0x18) for y, w in ((0, 4), (0x18, 4), (0x30, 3))]
+        self.pictures[FLAMES] = fl + [fl[2]]
 
 
 class Floor(Items):
@@ -577,6 +596,67 @@ def monster_draws(lv, mons: Monsters, cells, d, slot):
     return out
 
 
+class Flight:
+    """(step N5h) a thing in flight as DrawSlotProjectiles reads its record (gProjectiles, ds:DD2C: 18 bytes; the rules'
+    struct Flight): +00 active (1 an item, 2 a spell), +04 its cell, +06 its quarter, +07 its heading, +08 the item, +0A
+    the spell's THROWN row (an item's: its type), +0C its flags"""
+
+    def __init__(self, raw: bytes, big=False):
+        e = ">" if big else "<"
+        self.active = raw[0]
+        self.cell = struct.unpack_from(e + "h", raw, 4)[0]
+        self.m06, self.dir = raw[6], raw[7]
+        self.item = struct.unpack_from(e + "h", raw, 8)[0]
+        self.m0a = raw[10] - 256 if raw[10] > 127 else raw[10]
+        self.m0c = raw[12]
+
+
+def flight_draws(lv, flights, items: Items, cells, d, slot):
+    """DrawSlotProjectiles (ovl4:19C4): the (picture, size, x, y, flipped) it draws for one slot, nearer last: each
+    record in the slot's cell in the place gProjectileDrawOrder gives its quarter for the facing (a later record over
+    an earlier); its picture an item's THROWN row seen from behind or in front (gItemThrownShape), else the item's
+    floor picture (flipped when it flies to the party's right), nudged right when that picture is ITEMS1's width; a
+    spell's its THROWN row (gProjectileFlip), centred on the slot when its flags have bit 6. Not drawn behind a wall
+    with a picture that is not see-through (gWallTypeFlags bit 7). The clip is the view (region 5)"""
+    t = tables()
+    tile = lv.side(cells[slot], (d + 2) & 3)
+    if lv.vmp_set[tile] != 0 and not (lv.flags[tile] & 0x80):
+        return []
+    arr = [None] * 5
+    for f in flights:
+        if f.active and f.cell == cells[slot]:
+            arr[t.fly_order[d * 5 + (f.m06 & 3)]] = f
+    out = []
+    for f in arr:
+        if f is None:
+            continue
+        base = t.rel_pos[d * 4 + (f.m06 & 3)]
+        x = t.fly_x[slot * 4 + base]
+        y = t.fly_y[t.slot_row[slot] * 4 + base]
+        k = t.fly_frame[slot * 4 + base]
+        if k < 0:
+            continue
+        if f.active == 1:
+            kind = t.pic_index[items.recs[f.item][0]]
+            side = 0 if f.dir == d else (1 if f.dir == d ^ 2 else -1)
+            if side != -1 and t.thrown_shape[kind + side * 0x2D] != -1:
+                p = THROWN + t.thrown_shape[kind + side * 0x2D]
+                fl = t.fly_flip[f.dir * 4 + f.m06]
+            else:
+                p, fl = kind, int(f.dir == ((d + 1) & 3))
+            if items.pictures[p][k].w // 8 == t.fly_fixw[k]:
+                x += t.fly_fixx[k]
+        else:
+            p = THROWN + f.m0a
+            fl = t.fly_flip[f.dir * 4 + f.m06]
+            if f.m0c & 0x40:
+                sh = items.pictures[p][k]
+                x = t.posx[slot * 5 + 4] + 0x58 - ((sh.w // 8) << 3 >> 1)
+                y = 0x2C - (sh.h >> 1)
+        out.append((p, k, x, y, bool(fl)))
+    return out
+
+
 def item_draws(lv, items: Items, cells, d, slot, clip, spans):
     """DrawSlotItems: the (shape, x, y, clip, item) it draws for one slot; spans(s) is a slot's span (the
     items in front of a door are clipped to gItemClipSlot's)"""
@@ -715,7 +795,7 @@ def face_draws(lv, dec: Decor, kind, slot, face, parity):
 
 
 def model_slots(lv, dec: Decor, cell: int, d: int, view: list[int], record=None, doors: Doors | None = None,
-                items: Items | None = None, flip=None, mons: Monsters | None = None):
+                items: Items | None = None, flip=None, mons: Monsters | None = None, flights=()):
     """DrawViewSlots over a view the walls are drawn in (nbake.model_view): the decorations and, with
     doors, the doors' leaves, in place. record(slot, clip, draws), when given, is told each slot drawn"""
     t = tables()
@@ -743,6 +823,10 @@ def model_slots(lv, dec: Decor, cell: int, d: int, view: list[int], record=None,
                 # dithered from its own top line; mirrored, drawn from the unmirrored sprite (nbake.blit_sprite), so
                 # with the dither's columns the other way round
                 draw_shape(view, sh, x & -2, y, clip, fl, flip=flip, fv=(y & 1) | (2 if fl else 0))
+        if flights and items:                   # (step N5h) DrawSlotProjectiles: clipped to the view only
+            for p, k, x, y, fl in flight_draws(lv, flights, items, cells, d, slot):
+                draw_shape(view, items.pictures[p][k], x & -2, y, (0, 22), fl, flip=flip,
+                           fv=(y & 1) | (2 if fl else 0))
         if record:
             record(slot, clip, draws)
     return view

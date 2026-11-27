@@ -60,6 +60,8 @@
         IMPORT  pinit,ptick,pnew,pold,pshoff,pshon,pcut,mitems,mlsave
         IMPORT  mcamp,spanel,sclose,mserv,mlrd
         EXPORT  mrules
+        EXPORT  rcall,slots,monst,span,kfx,slotsb,bmap,ovl,spr
+        IMPORT  fxserv
         EXPORT  mpanel
         IMPORT  iinit,idraw,irest,itails
 u_scr           EQU     $103D           ui.asm's: the screen the interface draws on
@@ -763,6 +765,12 @@ rmap    pshs    a
         stb     <curpg
         rts
 
+* kfx (step N5h): the rules' k_fx (src/rules/rcom.asm, through kserv): X = their block, fx.asm fxserv (the
+* effects' page at $4000)
+kfx     lda     #PHYS_FX                (step N5h) the rules' k_fx: fx.asm fxserv
+        sta     $FFA2
+        jmp     fxserv
+
 * rtest: the harness's checks of the rules (H_RUL, lua/n1.lua N1_RULES): the random state set from the four bytes at
 * H_TBUF (big-endian), then for H_RUL 1 to 127, H_RUL rolls of r_selftest's dice into H_TBUF as words; for 128,
 * r_ptest's party (the six members' hit points into H_TBUF as words; src/rules/party.c). The state's high word
@@ -1225,13 +1233,16 @@ W       MACRO                           A = the wall type on side \2 of view cel
         beq     @o24
         ldb     #24
         lbsr    put
-@o24    lbra    slots
+@o24    jmp     LOWC                    (step N5h) the low code (src/rules/rcom.asm lowc): the things in flight
+*                                       posted again if the party turned or moved since, then slots
 
 * slots: DrawViewSlots (ovl4:1E18), the decorations, items, doors and monsters: for each slot in the draw
 * order, its three draw lists (its two faces' decorations, its door) for the wall type on each one's side
 * (the baker's, tools/nbake.py bake_decor), each draw a sprite command into OLIST, its clip narrowed to the
-* slot's span
-slots   lda     #PHYS_WIN               the draw lists in slots 3 to 6, where the piece runs were
+* slot's span. slotsb (step N5h): from place B of the draw order (DrawViewSlots(start), the bursts' mask)
+slots   clrb
+slotsb  stb     <oi
+        lda     #PHYS_WIN               the draw lists in slots 3 to 6, where the piece runs were
         sta     $FFA3
         inca
         sta     $FFA4
@@ -1241,7 +1252,6 @@ slots   lda     #PHYS_WIN               the draw lists in slots 3 to 6, where th
         sta     $FFA6
         ldd     #OLIST
         std     <optr
-        clr     <oi
 @s      ldx     #L_ORDER
         ldb     <oi
         lda     b,x
@@ -1328,7 +1338,7 @@ slots   lda     #PHYS_WIN               the draw lists in slots 3 to 6, where th
         lda     <ofi
         cmpa    #NFACE
         lblo    @f
-        lbsr    monst                   after the door: the monsters
+        jsr     LOWC+3                  after the door: the monsters (monst), then (step N5h) the things in flight
 @ns     inc     <oi
         lda     <oi
         cmpa    #18
@@ -1465,8 +1475,8 @@ put     ldx     #L_VMPSET
         bra     @run
 pret    rts
 
-* blit: the map's 330 blocks to the hidden screen's view (176 by 120 at the top left)
-blit    lda     <shown                  the hidden screen's first three blocks in slots 4 to 6
+* bmap: the hidden screen's first three blocks in slots 4 to 6 (step N5h: also the bursts' mask, rcom.asm lowc)
+bmap    lda     <shown
         ldb     #PHYS_SCRB
         tsta
         beq     @b
@@ -1476,6 +1486,10 @@ blit    lda     <shown                  the hidden screen's first three blocks i
         stb     $FFA5
         incb
         stb     $FFA6
+        rts
+
+* blit: the map's 330 blocks to the hidden screen's view (176 by 120 at the top left)
+blit    bsr     bmap
         ldx     #MAP
         ldu     #SWIN
         lda     #15

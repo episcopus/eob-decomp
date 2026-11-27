@@ -380,15 +380,16 @@ class Sprites:
 SWAP = bytes(((v << 4) | (v >> 4)) & 0xFF for v in range(256))   # a byte's two pixels the other way round
 
 
-def blit_sprite(g: bytearray, spr: bytes, x: int, y: int, clip, mirror: bool = False):
+def blit_sprite(g: bytearray, spr: bytes, x: int, y: int, clip, mirror: bool = False, width: int = 88, lines: int = 120):
     """the program's sprite draw (src/kern/n1.asm spr) on a view in the GIME's form: the sprite at pixel x
     (even), line y, inside columns [clip[0], clip[1]) (of 8 pixels) and lines [clip[2], clip[3]); mirrored,
     each line is drawn from its last byte to its first with each byte's two pixels swapped (step M2: a
-    monster's mirrored shape is its shape drawn so, not a second copy)"""
+    monster's mirrored shape is its shape drawn so, not a second copy); on a screen `width` bytes by `lines` (step
+    N5h: the whole screen, 160 by 200)"""
     wb, h = spr[0], spr[1]
     xb = x >> 1
     ca, cb = max(clip[0] * 4, xb), min(clip[1] * 4, xb + wb)
-    ra, rb = max(clip[2], y, 0), min(clip[3], y + h, 120)
+    ra, rb = max(clip[2], y, 0), min(clip[3], y + h, lines)
     if cb <= ca or rb <= ra:
         return
     lo, hi = ca - xb, cb - xb             # the clip's columns, in the sprite's bytes
@@ -399,7 +400,7 @@ def blit_sprite(g: bytearray, spr: bytes, x: int, y: int, clip, mirror: bool = F
             first = wb - left - n if mirror else left
             c0, c1 = max(first, lo), min(first + n, hi)
             for c in range(c0, c1):
-                o = r * 88 + xb + c
+                o = r * width + xb + c
                 if mirror:
                     k = p + 2 + 2 * (wb - 1 - c - left)
                     g[o] = (g[o] & SWAP[spr[k]]) | SWAP[spr[k + 1]]
@@ -813,6 +814,8 @@ def level_image(lv: Level, bg, pieces, start_cell: int, start_dir: int, top: lis
     put("L_DIROFF", struct.pack(">4h", *DIR_CELL_OFFSET))
     put("L_PALTOP", bytes(top))           # the level's 16 above the split (tools/npal.py)
     put("L_PALBOT", bytes(bottom))        # the interface's 16 below it
+    # (step N5h) the bursts' colours (src/rules/burst.c): VGA colours 0 to 15, each the nearest of the 16 above the split
+    put("L_FXC", bytes(top.index(npal.nearest(lv.cols[i], top)) for i in range(16)))
     # the interface's tables of the level (step N4, src/kern/ui.asm uilevel copies them to RAM): a picture's
     # slot at each place of the dither pattern above the split (the view's tables), a solid colour's slot
     put("L_DTOP", b"".join(bytes(t) for t in view) if view else bytes(1024))
@@ -989,7 +992,8 @@ def win_pages(win: bytes) -> int:
     return (len(win) + PAGE - 1) // PAGE
 
 
-NPICS = 38                   # the floor items' picture indexes: ITEML1's 14 rows (0 to 13), ITEMS1's 23 (15 to 37)
+NPICS = 51                   # the floor items' picture indexes: ITEML1's 14 rows (0 to 13), ITEMS1's 23 (15 to 37); (step
+#                              N5h) THROWN's 12 rows (38 to 49, nslots.THROWN) and the flames (50, nslots.FLAMES)
 I_LISTS_SIZE = 3072          # the cells' item lists the rules write in the window (step N5b6; src/rules/floor.c)
 
 
@@ -1099,17 +1103,21 @@ class Baked:
             self._isp = Sprites(self.view)
         return self._isp.data[self._isp.sprite(self.decor.items.pictures[p][k], False, 0)][0]
 
-    def native_gime(self, cell: int, d: int) -> bytes:
+    def native_gime(self, cell: int, d: int, start: int = 0, blank: bool = False) -> bytes:
         """the view as the CoCo draws it: the native map's blocks, then each slot's draw lists in draw
-        order, clipped to the slot's span"""
+        order, clipped to the slot's span; (step N5h) from place `start` of the draw order, on a view of 0s with
+        `blank` (a burst's mask: src/rules/rcom.asm k_mask)"""
         import nslots
         lv, t, dc = self.lv, nslots.tables(), self.decor
-        g = bytearray(native_view_gime(self.nat, native_map(lv, self.bg, self.pieces, cell, d)))
+        if blank:
+            g = bytearray(88 * 120)
+        else:
+            g = bytearray(native_view_gime(self.nat, native_map(lv, self.bg, self.pieces, cell, d)))
         sp, items, pics, mons, msp = dc.sp, dc.items, dc.pics, dc.mons, dc.msp
         floor = getattr(self, "floor", None) or items      # the rules' floor (step N5b6: nslots.Floor), else baked
         cells = nslots.view_cells(cell, d)
         sides = {"front": (d + 2) & 3, "right": (d + 1) & 3, "left": (d + 3) & 3}
-        for slot in t.draw_order:
+        for slot in t.draw_order[start:]:
             left, right = nslots.span(lv, cells, sides["front"], slot)
             if right < left:
                 continue
@@ -1132,6 +1140,8 @@ class Baked:
                         n = msp[next(key for key in msp if mons.shape(key[0] * 0x12 + key[1], key[2]) is sh
                                       and key[3] == fl)]
                         blit_sprite(g, sp.data[n][0], x & -2, y, (left, right, 0, 120), fl)
+            for p, k, x, y, fl in nslots.flight_draws(lv, getattr(self, "flights", ()), floor, cells, d, slot):
+                blit_sprite(g, self.item_sprite(p, k), x & -2, y, (0, 22, 0, 120), fl)   # (step N5h) the flights
         return bytes(g)
 
     def model_gime(self, cell: int, d: int) -> bytes:

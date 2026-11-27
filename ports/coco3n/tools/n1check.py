@@ -113,13 +113,14 @@ def main(argv) -> int:
             mazes[n] = bytes(levels[n].lv.maze)
             monsters[n] = list(levels[n].decor.mons.recs)
         b = levels[n]
+        b.flights = ()                        # (step N5h) none in flight but in a FLY shot (Y=)
         if prev is not None and prev[0] != n:
             b.lv.maze[:] = mazes[n]           # a level's pack read again: its maze and monsters as the file has them
             b.decor.mons.recs = list(monsters[n])
             b.floor = nslots.Floor(b.lv, SAVE)    # and its floor rebuilt (RebuildItemList: the save's, as the
                                                   # clicks that change it come after the last level change)
         game = None
-        ptr = jreq = click = inv = info = sel = camp = None
+        ptr = jreq = click = inv = info = sel = camp = burst = brows = flash = None
         closed = False
         mode = 1
         for e in row[4:]:
@@ -170,6 +171,21 @@ def main(argv) -> int:
                 continue
             if e.startswith("M="):            # a MONS shot: the harness set the level's monsters
                 b.decor.mons.recs = from_engine(bytes.fromhex(e[2:]))
+                continue
+            if e.startswith("B="):            # (step N5h) a BURST shot: its slot, mode, pass and THROWN row
+                burst = tuple(int(v) for v in e[2:].split(","))
+                continue
+            if e.startswith("X="):            # (step N5h) a FLASH shot: what, the member, the pass, the members, the mode
+                flash = tuple(int(v) for v in e[2:].split(","))
+                continue
+            if e.startswith("R="):            # and its particles' rows before the first pass
+                brows = bytes.fromhex(e[2:])
+                continue
+            if e.startswith("Z="):            # (step N5h) and the rules' post (F_LIST: the low RAM at $0100)
+                continue
+            if e.startswith("Y="):            # (step N5h) a FLY shot: the rules' things in flight
+                y = bytes.fromhex(e[2:])
+                b.flights = [nslots.Flight(y[18 * i:18 * (i + 1)], big=True) for i in range(10)]
                 continue
             if e.startswith("L="):            # (step N5d) the rules' monsters, as they changed
                 b.decor.mons.recs = from_engine(bytes.fromhex(e[2:]))
@@ -223,7 +239,7 @@ def main(argv) -> int:
             clicker.msgs.clear()
             CARRY_ICON = nui.s8(clicker.items[clicker.mouse_item][3]) if clicker.mouse_item else 0
         elif prev is not None and not name.endswith(("POKE.png", "DOOR.png", "MONS.png", "PARTY.png", "TEXT.png", "CARRY.png",
-                                                       "INV.png", "INVX.png", "MTEST.png")):
+                                                       "INV.png", "INVX.png", "MTEST.png", "FLY.png", "BURST.png", "FLASH.png")):
             key = name.split("-", 1)[1][:-4]
             want = expect_move(levels[prev[0]].lv, prev[1], prev[2], key, levels[prev[0]].decor.mons.recs)
             if want != (n, cell, d):
@@ -258,12 +274,26 @@ def main(argv) -> int:
         v = b.native_gime(cell, d)
         for y in range(120 if game is None or game.camp is None else 0):    # the camp's window covers the view
             g[y * 160:y * 160 + 88] = v[y * 88:(y + 1) * 88]
+        if burst is not None:                 # (step N5h) the burst, the pointer off the screen meanwhile
+            import nfx
+            b.fxc = bytes(top.index(npal.nearest(lv.cols[i], top)) for i in range(16))
+            b.burst_row = burst[3]
+            if burst[0] == 0xFF:
+                nfx.cone_screen(b, g, cell, d, burst[2], brows)
+            else:
+                nfx.burst_screen(b, g, cell, d, burst[0], burst[1], burst[2], nslots.tables().slot_row[burst[0]],
+                                 brows)
+            ptr = None
+        if flash is not None:                 # (step N5h) a flash or the flames, the pointer off meanwhile
+            import nfx
+            nfx.flash_screen(b, g, *flash)
+            ptr = None
         if ptr is not None:
             pointer_over(g, b, *ptr)
         px = Image.open(shots / name).convert("RGB").load()
         diff = 0
         box = [320, 200, -1, -1]
-        view_only = name.endswith("MTEST.png")   # (step N5d) the monsters' check: its view (the party's blocks and the
+        view_only = name.endswith(("MTEST.png", "FLY.png", "BURST.png"))   # (step N5d) the monsters' check: its view (the party's blocks and the
         for y in range(120 if view_only else 200):  # messages are the clock's and the monsters' checks', not modelled)
             for x in range(176 if view_only else 320):
                 b = g[y * 160 + x // 2]

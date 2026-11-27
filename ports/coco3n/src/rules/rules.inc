@@ -36,6 +36,19 @@ R_TEST          EQU     $8024           r_test(code, buffer): the harness's chec
 R_LEVEL         EQU     $8027           r_level(n): a level entered: its cells' lists, the view's (src/rules/floor.c)
 R_BOOT          EQU     $802A           r_boot(): the last of the kernel's boot (src/rules/rcom.asm, step N5e)
 R_CAMP          EQU     $802D           r_camp(button): the camp menu's buttons that are the rules' (src/rules/camp.c, step N5g)
+R_FPOST         EQU     $8030           r_fpost(): the things in flight the view draws (src/rules/fly.c, step N5h)
+* (step N5h) low RAM the kernel's slot pass reads: the post of the things in flight (src/rules/fly.c), then the low
+* code (src/rules/rcom.asm lowc, copied there by r_boot): LOWC+0 build's tail (the post again when the party turned
+* or moved since, then the slot pass), LOWC+3 the slot pass's after the monsters (DrawSlotProjectiles' sprites)
+F_ANY           EQU     $0100           a thing flies
+F_CELL          EQU     $0101           word: the party's cell the post is for
+F_DIR           EQU     $0103           and its facing
+F_N             EQU     $0104           the sprites posted
+F_LIST          EQU     $0105           8 bytes each (10): the slot, the picture's entry (I_PICS), $80 mirrored, x, y
+F_SNAP          EQU     $0158           (the harness's: a burst paused after this pass, src/rules/burst.c)
+F_PAUSE         EQU     $0159           (and while paused, 1 before the first pass, 2 after that one)
+F_EVICT         EQU     $015A           (fx.asm mevict: the pictures' cache emptied; the rules post the floor again)
+LOWC            EQU     $0160           the low code, to $01FF
 * the game state's blocks (src/rules/state.h struct GameState), then the rules' own
 ST_BASE         EQU     $A000           the characters, the header, the items, the options, the spell items
 ST_MONS         EQU     $C1B0           the saved game's monsters of its level (step N5d: 840 bytes, state.h)

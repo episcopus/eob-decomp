@@ -473,6 +473,77 @@ click_state = true
 for jx, jy, b in string.gmatch(os.getenv("N1_DROPS") or "", "(%d+),(%d+),(%d)") do
   click(tonumber(jx), tonumber(jy), tonumber(b))
 end
+-- N1_FLIGHTS "hex;hex;...": (step N5h) after the clicks, before the clock's and the monsters' checks
+-- (which change what the model knows: the clock, a dagger landed), on level 1: for each, ten things in flight set by the
+-- rules' check (src/rules/fly.c r_ftest, H_RUL 132: 81 bytes at $1A00, each one's view slot, quarter, heading and
+-- picture, then the party's facing meanwhile; tools/nfx.py spec) and the view drawn with them: NN-FLY.png, the rules' records (180 bytes) logged as Y=hex
+for spec in string.gmatch(os.getenv("N1_FLIGHTS") or "", "(%x+)") do
+  for i = 0, 80 do sp:write_u8(0x1A00 + i, tonumber(spec:sub(2 * i + 1, 2 * i + 2), 16)) end
+  local drawn = sp:read_u8(0xF1)
+  sp:write_u8(0x10FB, 132)
+  local w0 = m.time:as_double()
+  while sp:read_u8(0x10FB) ~= 0 and m.time:as_double() - w0 < 10 do emu.wait(0.02) end
+  local y = {}
+  for i = 0, 179 do y[#y + 1] = string.format("%02x", sp:read_u8(0x1A00 + i)) end
+  emu.wait(0.3)
+  w0 = m.time:as_double()
+  while sp:read_u8(sp:read_u8(0x8D) == 0 and 0x1B20 or 0x1BB4) == 0 and m.time:as_double() - w0 < 10 do emu.wait(0.02) end
+  emu.wait(0.1)
+  n = n + 1
+  local c, d, lv = state()
+  local name = string.format("%02d-FLY.png", n)
+  m.screens[":screen"]:snapshot(out .. "/" .. name)
+  logw(string.format("%s %d %d %d Y=%s Z=%s\n", name, c, d, lv, table.concat(y), mem(0x0100, 0x55)))
+end
+-- N1_BURSTS "hex;...": (step N5h) then bursts (src/rules/fly.c r_btest, H_RUL 133: 9 bytes at $1A00, the random
+-- state, the view slot, the missile's mode, the pass to stop after, its THROWN row, the party's facing meanwhile;
+-- tools/nfx.py bspec), each stopped
+-- twice (F_PAUSE, $0159): before its first pass, its particles' rows (the draw list's low RAM, $0200 to $07DB and
+-- $0C00 to $0F83) logged as R=hex; after the pass, NN-BURST.png, logged with B=slot,mode,pass
+for spec in string.gmatch(os.getenv("N1_BURSTS") or "", "(%x+)") do
+  for i = 0, 8 do sp:write_u8(0x1A00 + i, tonumber(spec:sub(2 * i + 1, 2 * i + 2), 16)) end
+  sp:write_u8(0x10FB, 133)
+  local w0 = m.time:as_double()
+  while sp:read_u8(0x0159) ~= 1 and m.time:as_double() - w0 < 10 do emu.wait(0.005) end
+  local r = {}
+  for a = 0x0200, 0x07DB do r[#r + 1] = string.format("%02x", sp:read_u8(a)) end
+  for a = 0x0C00, 0x0F83 do r[#r + 1] = string.format("%02x", sp:read_u8(a)) end
+  sp:write_u8(0x0159, 0)
+  w0 = m.time:as_double()
+  while sp:read_u8(0x0159) ~= 2 and m.time:as_double() - w0 < 20 do emu.wait(0.005) end
+  emu.wait(0.06)                        -- (the screen shown since: a few frames)
+  n = n + 1
+  local c, d, lv = state()
+  local name = string.format("%02d-BURST.png", n)
+  m.screens[":screen"]:snapshot(out .. "/" .. name)
+  logw(string.format("%s %d %d %d B=%d,%d,%d,%d R=%s\n", name, c, d, lv, tonumber(spec:sub(9, 10), 16),
+    tonumber(spec:sub(11, 12), 16), tonumber(spec:sub(13, 14), 16), tonumber(spec:sub(15, 16), 16), table.concat(r)))
+  sp:write_u8(0x0159, 0)
+  w0 = m.time:as_double()
+  while sp:read_u8(0x10FB) ~= 0 and m.time:as_double() - w0 < 30 do emu.wait(0.02) end
+  emu.wait(0.3)
+end
+-- N1_FLASHES "hex;...": (step N5h) then the flashes and the flames (src/rules/flash.c r_xtest, H_RUL 134: 3 bytes at
+-- $1A00: what, the member, the pass to stop after; tools/nfx.py xspec), stopped after that pass (F_PAUSE 2):
+-- NN-FLASH.png, logged with X=what,member,pass,the members flashed,the panel's mode
+for spec in string.gmatch(os.getenv("N1_FLASHES") or "", "(%x+)") do
+  for i = 0, 2 do sp:write_u8(0x1A00 + i, tonumber(spec:sub(2 * i + 1, 2 * i + 2), 16)) end
+  sp:write_u8(0x10FB, 134)
+  local w0 = m.time:as_double()
+  while sp:read_u8(0x0159) ~= 2 and m.time:as_double() - w0 < 20 do emu.wait(0.005) end
+  emu.wait(0.06)
+  n = n + 1
+  local c, d, lv = state()
+  local name = string.format("%02d-FLASH.png", n)
+  m.screens[":screen"]:snapshot(out .. "/" .. name)
+  sp:write_u8(0x0159, 0)
+  w0 = m.time:as_double()
+  while sp:read_u8(0x10FB) ~= 0 and m.time:as_double() - w0 < 30 do emu.wait(0.02) end
+  logw(string.format("%s %d %d %d P=%s X=%d,%d,%d,%d,%d\n", name, c, d, lv, mem(0x1700, 196),
+    tonumber(spec:sub(1, 2), 16), tonumber(spec:sub(3, 4), 16), tonumber(spec:sub(5, 6), 16), sp:read_u8(0x1A00),
+    sp:read_u8(0x1A01)))
+  emu.wait(0.5)
+end
 -- N1_TIMED "STATE": the clock (step N5c), last, as it changes the party: (1) its rate, the clock running for 10 s
 -- of the machine's time; (2) the rules' check of the timed effects (src/rules/clock.c r_ttest, H_RUL 130) from the
 -- random state STATE: its words at $1A00 and the random state's high word at $1AFE, logged to timed.txt as
@@ -517,6 +588,7 @@ for st in string.gmatch(os.getenv("N1_TIMED") or "", "(%x+)") do
   w0 = m.time:as_double()
   while sp:read_u8(0x10FB) ~= 0 and m.time:as_double() - w0 < 60 do emu.wait(0.02) end
   local mz, fl = {}, {}
+  settle()                              -- (the level's tables mapped while it reads them, as for a write)
   local maze = tonumber(os.getenv("N1_MAZEAT") or "0")
   local flags = tonumber(os.getenv("N1_FLAGSAT") or "0")
   for i = 0, 4095 do mz[#mz + 1] = string.format("%02x", sp:read_u8(maze + i)) end

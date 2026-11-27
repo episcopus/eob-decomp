@@ -254,3 +254,24 @@ What is still to come in N5 (the drawing of things in flight, bursts and flashes
 to find room by the same means: data read only at a level's entry or a screen's opening goes to the card, and the
 rarely run code to M3's overlay, which now has no page of its own. Bank 3 (1,932 bytes free), bank 1 (695) and bank 4
 (512) are what is left.
+
+## 11. N5h: room for the effects (2026-11-27)
+
+The drawing of things in flight, the bursts, the cone, the flashes and the flames needed kernel code next to the screens
+and the view's draw lists, and art in the level's colours. No page was free, so:
+
+| Where | What | Room left |
+|---|---|---|
+| $2F (PHYS_FX), the interface's last shape page | the effects' kernel code at $4900 to $4FFF (`src/kern/fx.asm`), which no shape takes (`tools/nui.py FX_CODE`); with it the card's readers from the camp's page (`mitems`, `mload`, `mlsave`, `mbank`, `mlrd`); the flash frames as shapes | 2 bytes of code |
+| $28, the camp's page | the card's readers gone | 525 bytes |
+| low RAM $0100 to $015F | the flights' post (`F_LIST`), the effects' bytes (`F_SNAP`, `F_PAUSE`, `F_EVICT`) | 5 bytes |
+| low RAM $0160 to $01FF | the low code the slot pass calls (`src/rules/rcom.asm lowc`, copied there at the boot) | about 15 bytes |
+| low RAM $0200 to $07DB, $0C00 to $0F83 | the particles' rows, in the draw list's and the view's map's room (free until the next view) | |
+| low RAM $0F84 to $0FD2 | the effects' variables (the view's map ends at $0E93) | 45 bytes |
+| $3E, the pictures' cache | THROWN's twelve rows and the flames as pictures 38 to 50, read like a floor picture; emptied and read again when one does not fit | |
+| the rules | burst.c and gburst.c in the common bank (561 bytes left), fly.c and gfly.c in bank 3 (156), flash.c in bank 8 (814; SelectPartyMember went to bank 5, 61) | |
+| the resident program | 3 bytes more (slotsb, bmap), the stubs | 25 bytes |
+
+What is left for N5b7, N6 to N8: 25 bytes resident, 3 in the effects' page, 525 in the camp's page, 23 in the
+interface's code page, 395 in the inventory's; the rules' banks 61 to 814 bytes each (about 3.8 KB in all). M3's
+overlay (rarely run code read from the card) is still the way to find more.

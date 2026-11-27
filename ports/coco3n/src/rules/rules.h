@@ -392,6 +392,53 @@ void r_wait1(void);
    screen on view, 2 the hidden one (the PC's pages 0 and 2); colours are VGA's */
 u8 k_camp(const u8 *blk);
 void k_blocks(void);
+
+/* (step N5h) fly.c (bank 3) and gfly.c (tools/nrules.py gdata): the things in flight posted for the view (r_fpost),
+   DrawSlotProjectiles' tables (gProjectileDrawOrder, gViewRelativePos, gProjectileX, gProjectileY, gViewSlotRow,
+   gProjectileFrame, gProjectileFixX, gProjectileFlip, gItemThrownShape, gCellSize2, the view's cells' offsets ds:199D)
+   and the low
+   RAM the kernel's slot pass reads (rules.inc F_); k_fx: the effects' kernel page (src/kern/fx.asm fxserv) */
+#define FLY_THROWN 38
+void r_fpost(void);
+u8 r_flying(void);
+u16 r_ftest(u8 *buf);
+u16 r_btest(u8 *buf);
+void k_fx(u8 *blk);
+extern const s8 g_fly_order[20], g_fly_rel[16], g_fly_y[16], g_fly_row[18], g_fly_frame[72], g_fly_fixx[4];
+extern const s8 g_fly_flip[16], g_fly_thrown[90];
+extern const u8 g_fly_x[72], g_fly_size[8];
+extern const s8 g_fly_vcell[72];
+/* (step N5h) burst.c (the common bank) and gburst.c: the spells' particles (r_animate: AnimateEffect's burst, r_burst:
+   AnimateParticleBurst; r_cone: AnimateConeOfCold), drawn by the kernel (k_fx's ops 8 and 9); the hidden view
+   cleared, the mask (the slots from a place in the draw order drawn on it), the pointer off and on */
+void r_animate(u8 slot, u8 row, u8 mode);
+void r_cone(void);
+/* (step N5h) flash.c (bank 5): FlashPartyMembers, FlashViewDamage, Burning Hands' flames; their tables (gburst.c) */
+void r_flash(s8 who);
+void r_flash_view(void);
+void r_flames(void);
+u16 r_xtest(u8 *buf);
+extern const u8 g_fl_pass[8], g_fl_fmask[4], g_fl_shift[4], g_fl_delta[8], g_fl_bx[6], g_fl_by[6], g_fl2_pass[44];
+extern const u8 g_fl2_shift[16], g_fl2_x[16], g_fl2_y[16], g_bh_x[6], g_bh_y[6];
+extern const s8 g_bh_shape[6];
+void r_burst(u8 scale, s16 spread, u8 count, s16 divisor, u8 falloff, const s8 *table, s16 ox, s16 oy);
+extern const s16 g_posx[18];
+extern const s8 g_depth_first[4], g_mode_ramp[9], g_cone_cols[8], g_anim0[13], g_anim1[10], g_anim2[11];
+void k_clrview(void);
+void k_mask(u8 start);
+void k_pointer_off(void);
+void k_pointer_on(void);
+#define K_FXC ((u8 *)L_FXC)
+#ifndef RULES_HOST
+#define F_ANY ((u8 *)0x0100)
+#define F_CELL ((u16 *)0x0101)
+#define F_DIR ((u8 *)0x0103)
+#define F_N ((u8 *)0x0104)
+#define F_LIST ((u8 *)0x0105)
+#define F_SNAP ((u8 *)0x0158)
+#define F_EVICT ((u8 *)0x015A)
+#define F_PAUSE ((u8 *)0x0159)
+#endif
 void c_build(u8 menu, u8 colour, const u8 *head);
 void c_node(u8 button, u8 mode, u8 page);
 void c_text(u8 page, u8 shadow, u8 colour, u8 back, s16 x, u8 y, const u8 *s);

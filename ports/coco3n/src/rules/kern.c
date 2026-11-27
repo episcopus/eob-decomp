@@ -59,25 +59,24 @@ void r_clock(void)
     }
 }
 
-/* FlashPartyMembers (0EF3:0665): the member's block (or, for -1, the party's) flashed, eight frames of two ticks:
-   not drawn before N5e, so nothing here yet. The PC's clock runs meanwhile (a potion of giant strength starts its 30
+/* FlashPartyMembers (0EF3:0665): the member's block (or, for -1, the party's) flashed, eight frames of two ticks
+   (step N5h: src/rules/flash.c). The PC's clock runs meanwhile (a potion of giant strength starts its 30
    seconds 16 ticks after the click): the rules call r_clock after it, so the time it takes is counted. The host
    build's takes the time the PC's took (src/rules/host/main.c) */
 #ifndef RULES_HOST
 void k_flash(s8 who)
 {
-    (void)who;
+    r_flash(who);                               /* (step N5h) src/rules/flash.c */
 }
 
 /* (step N5f) what the spells draw and the interface they change: N5f's later steps */
-void k_burst(u8 mode)
-{
-    (void)mode;
-}
-
 void k_spell_draw(u8 what)
 {
-    (void)what;
+    if (what == 1) {
+        r_flames();                             /* (step N5h) src/rules/flash.c */
+    } else if (what == 2) {
+        r_flash_view();
+    }
 }
 
 void k_spell_ui(u8 what)
@@ -131,6 +130,9 @@ void k_wait(u8 frames)
 void k_view(u8 frames)
 {
     k_wait(frames);
+    if (*F_ANY || r_flying()) {
+        r_fpost();                              /* (step N5h) the things in flight, for this view */
+    }
     k_view_now();
     *K_VIEWDIRTY = 0;                           /* (DrawViewFrame clears gViewDirty) */
     v_last = *K_FRAMES;
@@ -172,10 +174,39 @@ void r_press(u8 kind, u8 slot, u8 y, u8 button)
         r_effects();
     }
     r_turn_undead();                            /* TurnUndead, on every pass (step N5f) */
+#ifndef RULES_HOST
+    if (*F_ANY || r_flying()) {
+        r_fpost();                              /* (step N5h) the things in flight posted for the next view */
+    }
+#endif
+}
+
+/* (step N5h) a thing flies */
+u8 r_flying(void)
+{
+    u8 i;
+
+    for (i = 0; i < 10; i++) {
+        if (r_flights[i].active != 0) {
+            return 1;
+        }
+    }
+    return 0;
 }
 
 u16 r_test(u8 code, u16 *buf)
 {
+#ifndef RULES_HOST
+    if (code == 132) {
+        return r_ftest((u8 *)buf);              /* (step N5h) the things in flight drawn (src/rules/fly.c) */
+    }
+    if (code == 133) {
+        return r_btest((u8 *)buf);              /* a burst (src/rules/fly.c, burst.c) */
+    }
+    if (code == 134) {
+        return r_xtest((u8 *)buf);              /* a flash, the flames (src/rules/flash.c) */
+    }
+#endif
     if (code == 129) {
         r_set_mouse_item((s16)buf[0]);
         return 0;

@@ -38,27 +38,28 @@ PAGE = 0x2000
 # the banks: name, physical block (src/rules/rules.inc), CPU address, C files, assembly files (src/rules/). The
 # first is the common bank, mapped in slot 4 whenever the rules run; the others are switched in slot 3
 BANKS = (
-    ("com", 0x1F, 0x8000, ("dice", "kern", "campc", "gcampc"), ("rcom",)),
+    ("com", 0x1F, 0x8000, ("dice", "kern", "campc", "gcampc", "burst", "gburst"), ("rcom",)),
     ("b1", 0x1E, 0x6000, ("party", "items", "sync", "gdata"), ()),
     ("b2", 0x1D, 0x6000, ("names", "gnames", "inv", "spellui", "camp", "gcamp"), ()),
-    ("b3", 0x1C, 0x6000, ("floor", "gfloor", "clock", "enter"), ()),
+    ("b3", 0x1C, 0x6000, ("floor", "gfloor", "clock", "enter", "fly", "gfly"), ()),
     ("b4", 0x1B, 0x6000, ("monst", "gmons"), ()),
-    ("b5", 0x27, 0x6000, ("mlevel", "slots", "gslots", "rest"), ()),
+    ("b5", 0x27, 0x6000, ("mlevel", "slots", "gslots", "rest", "select"), ()),
     ("b6", 0x3B, 0x6000, ("combat", "flight", "gcombat"), ()),
     ("b7", 0x3C, 0x6000, ("spells", "gspell"), ()),
-    ("b8", 0x3D, 0x6000, ("spellhit", "gspell2", "select"), ()),
+    ("b8", 0x3D, 0x6000, ("spellhit", "gspell2", "flash"), ()),
 )
 # (step N5e) the banks in pages boot1 runs in ($39 to $3E: docs/MEMORY.md section 9), which START.IMG cannot carry: read
 # from the card after the boot (src/kern/menu.asm mlsave, the card's fifth file, RULES3B.BIN: the page flat)
 CARD_BANKS = (0x3B, 0x3C, 0x3D)
 # the kernel's entries (src/rules/rules.inc R_, src/kern/n1.asm rcall), in their order at $8000
 ENTRIES = ("r_srand", "r_rand", "r_roll", "r_selftest", "r_ptest", "r_sync", "r_enter", "r_set_mouse_item",
-           "r_click_hand", "r_click_slot", "r_eat", "r_press", "r_test", "r_level", "r_boot", "r_camp")
+           "r_click_hand", "r_click_slot", "r_eat", "r_press", "r_test", "r_level", "r_boot", "r_camp", "r_fpost")
 # a C file written by the build from the game's files, not kept in src/rules/ (cmd_gdata)
 GENERATED = ("gdata", "gnames", "gfloor", "gmons", "glevels", "gcombat", "gspell", "gspell2", "gcamp", "gcampc",
-             "gslots")
+             "gslots", "gfly", "gburst")
 # the kernel's addresses the rules' assembly uses (src/rules/rcom.asm)
-KERNEL = ("kserv", "umsg", "kptr", "kitems", "draw", "irq", "firq", "kspan", "kspoff", "kcamp", "kblk", "kmrd")
+KERNEL = ("kserv", "umsg", "kptr", "kitems", "draw", "irq", "firq", "kspan", "kspoff", "kcamp", "kblk", "kmrd",
+          "rcall", "slots", "monst", "span", "kfx", "slotsb", "bmap", "ovl")
 SECTIONS = ("code", "rodata", "rwdata", "initgl")
 CALLS = ("LBSR", "JSR")
 SPECS = ((0x00000001, 64), (0x12345678, 100), (0xDEADBEEF, 127), (0x00000000, 1), (0x7FFFFFFF, 40),
@@ -693,10 +694,60 @@ def gslots() -> str:
             + "const s8 g_stab[%d] = {%s};\n" % (0x63CB - 0x62AF, lst(nslots.sbytes(0x62AF, 0x63CB - 0x62AF))))
 
 
+def gfly() -> str:
+    """(step N5h) gfly.c (bank 3, src/rules/fly.c): DrawSlotProjectiles' tables (ovl4:19C4, tools/nslots.py Tables)"""
+    sys.path.insert(0, str(ROOT / "tools"))
+    import nslots
+
+    t = nslots.tables()
+    lst = lambda v: ", ".join(str(x) for x in v)      # noqa: E731
+    rows = (("s8", "g_fly_order", t.fly_order), ("s8", "g_fly_rel", t.rel_pos), ("s8", "g_fly_y", t.fly_y),
+            ("s8", "g_fly_row", t.slot_row), ("s8", "g_fly_frame", t.fly_frame), ("s8", "g_fly_fixx", t.fly_fixx),
+            ("s8", "g_fly_flip", t.fly_flip), ("s8", "g_fly_thrown", t.thrown_shape), ("u8", "g_fly_x", t.fly_x),
+            ("u8", "g_fly_size", [v for wh in t.size2 for v in wh]), ("s8", "g_fly_vcell", nslots.sbytes(0x199D, 72)))
+    return ("/* gfly.c: written by tools/nrules.py gdata from the game's files (do not edit, never commit) */\n"
+            '#include "rules.h"\n\n'
+            + "".join("const %s %s[%d] = {%s};\n" % (ty, name, len(v), lst(v)) for ty, name, v in rows))
+
+
+def gburst() -> str:
+    """(step N5h) gburst.c (the common bank, src/rules/burst.c): AnimateEffect's and the cone's tables: each slot's
+    centre (gViewPosX's fifth place), gDepthFirstDrawSlot's first four (the mask's first slot by row), gModeRampIndex
+    (ds:55E6), gAnimTable's three colour tables (bytes of gDepthFirstDrawSlot from 4, 17 and 27, to their 0) and the
+    cone's (gConeOfColdColours, words, as bytes)"""
+    sys.path.insert(0, str(ROOT / "tools"))
+    import nslots
+
+    t = nslots.tables()
+    lst = lambda v: ", ".join(str(x) for x in v)      # noqa: E731
+    depth = nslots.sbytes(0x55EF, 38)
+    anim = []
+    for a in (4, 17, 27):
+        k = depth.index(0, a)
+        anim.append(depth[a:k + 1])
+    cone = nslots.swords(0x5737, 8)
+    rows = [("s16", "g_posx", [t.posx[s * 5 + 4] for s in range(18)]), ("s8", "g_depth_first", depth[:4]),
+            ("s8", "g_mode_ramp", nslots.sbytes(0x55E6, 9)), ("s8", "g_cone_cols", cone)]
+    rows += [("s8", "g_anim%d" % i, v) for i, v in enumerate(anim)]
+    # (step N5h) FlashPartyMembers' (0EF3:0665, DrawFlashFrame 05BD), FlashViewDamage's (06E7) and CastBurningHands'
+    # (0F99) tables: ds:5621 to ds:56E6, gFlashPass2 as big-endian longs; ds:571B to ds:5736
+    dg = nslots.dg()
+    rows += [("u8", "g_fl_pass", list(dg[0x5621:0x5629])), ("u8", "g_fl_fmask", list(dg[0x5629:0x562D])),
+             ("u8", "g_fl_shift", list(dg[0x562D:0x5631])), ("u8", "g_fl_delta", list(dg[0x5631:0x5639])),
+             ("u8", "g_fl_bx", nslots.swords(0x5639, 6)), ("u8", "g_fl_by", list(dg[0x5645:0x564B])),
+             ("u8", "g_fl2_pass", [b for k in range(11) for b in dg[0x564B + 4 * k:0x564F + 4 * k][::-1]]),
+             ("u8", "g_fl2_shift", list(dg[0x56B7:0x56C7])), ("u8", "g_fl2_x", list(dg[0x56C7:0x56D7])),
+             ("u8", "g_fl2_y", list(dg[0x56D7:0x56E7])), ("s8", "g_bh_shape", nslots.sbytes(0x571B, 6)),
+             ("u8", "g_bh_x", nslots.swords(0x5721, 6)), ("u8", "g_bh_y", list(dg[0x572D:0x5733]))]
+    return ("/* gburst.c: written by tools/nrules.py gdata from the game's files (do not edit, never commit) */\n"
+            '#include "rules.h"\n\n'
+            + "".join("const %s %s[%d] = {%s};\n" % (ty, name, len(v), lst(v)) for ty, name, v in rows))
+
+
 def glevel(o: Path) -> str:
     """glevel.h (the CoCo build): the level's addresses the rules read, from the baker's O/level.inc (every level
     has its tables at level 1's places)"""
-    want = ("L_MAZE", "L_FLAGS", "I_PICS", "L_MONS")
+    want = ("L_MAZE", "L_FLAGS", "I_PICS", "L_MONS", "L_VMPSET", "L_FXC")
     got = {}
     for ln in (o / "level.inc").read_text().splitlines():
         m = re.match(r"(\w+)\s+EQU\s+\$([0-9A-Fa-f]+)", ln)
@@ -713,7 +764,7 @@ def cmd_gdata(o: str) -> int:
     rd.mkdir(parents=True, exist_ok=True)
     gen = [("gdata.c", gdata()), ("gnames.c", gnames()), ("gfloor.c", gfloor()), ("gmons.c", gmons()),
            ("glevels.c", glevels()), ("gcombat.c", gcombat())] + list(zip(("gspell.c", "gspell2.c"), gspell_split()))
-    gen += list(zip(("gcamp.c", "gcampc.c"), gcamp())) + [("gslots.c", gslots())]
+    gen += list(zip(("gcamp.c", "gcampc.c"), gcamp())) + [("gslots.c", gslots()), ("gfly.c", gfly()), ("gburst.c", gburst())]
     if (Path(o) / "level.inc").exists():
         gen.append(("glevel.h", glevel(Path(o))))
     for name, text in gen:

@@ -17,7 +17,8 @@
 
    At a wait with nothing due it sleeps until the next tick. TC_PLAY_SNAPSHOT=MS:PATH[;MS:PATH...], in
    order of time, writes the screen (64,000 bytes) and the DAC (768) to each PATH once its MS
-   milliseconds have passed, and TC_PLAY_END=MS ends the run then (exit 0): on the headless program,
+   milliseconds have passed (with TC_PLAY_DUMP set, the whole memory, TC_MEM_SIZE bytes, after them), and
+   TC_PLAY_END=MS ends the run then (exit 0): on the headless program,
    whose clock counts its own sleeps and looks, a live run is the same every time (the smoke test and
    `make port-playtest`). The window's close ends the program, as the game's own exit does (DOS 4Ch). */
 #include <setjmp.h>
@@ -70,6 +71,10 @@ static void snapshot(void)
     if (f != NULL) {
         fwrite(tc_mem + 0xA0000u, 1, 64000u, f);
         fwrite(video.dac, 1, 768u, f);
+        if (getenv("TC_PLAY_DUMP") != NULL) {   /* the whole memory after them, for a proof that reads the state
+                                                   the screen shows (ports/coco3n/tools/nfx.py) */
+            fwrite(tc_mem, 1, TC_MEM_SIZE, f);
+        }
         fclose(f);
     }
     snapshot_next();

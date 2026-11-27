@@ -1936,6 +1936,10 @@ def ui_bake(lv, save: bytes, top, bottom, view, play: bytes, screen: bytes):
     pages[3] += bgs
     sym["U_BGPAGE"], sym["U_BG0"], sym["U_BG1"] = PHYS_UI + 4, addr, addr + 1600
     put("U_PORTS", b"".join(place(sh, 4) if sh else b"\0\0\0" for sh in pics.portraits))
+    # (step N5h) the three flash frames (gFlashFrames: DECORATE's (29, 0), (31, 0), (33, 0), 16 by 16), in the effects'
+    # page, which draws them (src/kern/fx.asm, ushape: FlashPartyMembers, FlashViewDamage)
+    put("U_FLASH", b"".join(place(nslots.Shape(picture("DECORATE", lv), x, 0, 2, 0x10), FX_PAGE)
+                            for x in (0x1D, 0x1F, 0x21)))
     # the party's table is the rules' since N5b (src/rules/sync.c r_sync; tools/nrules.py sync checks it against
     # member_record and prefs_byte)
     put("U_PTR", place(pics.pointer, 0, 1, 2, 3))   # the pointer's shape (step N4c)

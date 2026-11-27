@@ -1046,6 +1046,73 @@ the model's). A rest takes the CoCo about as long
 as its passes' monster updates (two each, as on the PC): 16 hours in 12 seconds. Not done: Scribe Scrolls, Drop
 Character, Load, Save and Quit (N7); the keys (N5b7).
 
+**N5h, the effects drawn (2026-11-27).** What the PC draws while a thing flies or a spell works, on the CoCo:
+
+- **Things in flight** (DrawSlotProjectiles, ovl4:19C4). The rules post, for the view about to be drawn, each
+  flight's sprite (`src/rules/fly.c r_fpost`: its slot, picture, size, mirror, x and y as the PC's tables give them).
+  The kernel's slot pass adds them after each slot's monsters, clipped to the view. That code is about 145 bytes of low RAM
+  at $0160 that nothing used (`src/rules/rcom.asm lowc`, copied there at the boot); the resident program only jumps
+  to it, at the same bytes' cost. The post is made after the rules' pass and before any view the rules draw, and by
+  the kernel's draw when the party turned or moved since (F_CELL, F_DIR).
+  - Pictures: THROWN's twelve rows and its three flames became pictures 38 to 50, read into the floor pictures'
+    cache like a floor picture the level's pack lacks (the host's rule for the cache, 2026-11-26).
+  - When a picture does not fit, the cache is emptied and the floor's and the flights' pictures read again
+    (`fx.asm mevict`). This fixed a bug from N5b6: the cache's pointer advanced 2 bytes a sector instead of 512, so a
+    second picture overwrote the first.
+- **Bursts and the cone** (AnimateEffect's AnimateParticleBurst, CastConeOfCold's AnimateConeOfCold).
+  - The rules draw the particles' speeds from the dice as before, now into the rows the drawing reads (OLIST's and
+    MAP's low RAM, free until the next view; `src/rules/burst.c`). The cone's RandomByte is its own three-byte
+    generator, as on the PC.
+  - The kernel draws the passes as the PC's loops do (`src/kern/fx.asm fpart`, assembly: CMOC's version was 6 times
+    the PC's time for the cone and did not fit the common bank). The mask is the hidden screen with the view cleared
+    and its slots from the burst's row drawn (`rcom.asm k_mask`, through the slot pass's new entry `slotsb`); the
+    colours are the level's nearest (L_FXC); the PC's pace is kept; the clock is stopped meanwhile.
+- **The flashes and the flames** (FlashPartyMembers, FlashViewDamage, CastBurningHands; `src/rules/flash.c`).
+  - The flash frames are interface shapes (U_FLASH, drawn by ushape), and what each pass covers is put back from the
+    hidden screen (the two hold the same).
+  - The flames are picture 50, drawn by the kernel's sprite routine on the screen on view.
+
+Room. The effects' kernel code is a new page (PHYS_FX, $2F, the interface's last shape page: `fx.asm` at $4900 to
+$4FFF, 2 bytes free), and the card's readers moved there from the camp's page (525 bytes free now). Its variables
+are low RAM the view's map leaves ($0F84 to $0FD2). The rules: the common bank 561 bytes free, bank 3 156, bank 5 61
+(SelectPartyMember moved there from bank 8, which took flash.c: 814 free).
+
+Proofs.
+
+- **Against the PC** (`tools/nfx.py shots`, `flights`). The host port's playtests, with a shot every 50 ms after a throw
+  or a cast and the game's memory beside each (`port/live.c`, TC_PLAY_DUMP). The scenes are level D's melee and spell
+  scenes, the same with no monster (the missiles fly on), and the party stepping aside and turning (the side views,
+  floor pictures flipped).
+  - 403 shots whose view is drawn from the state they show have things in flight in view.
+  - The model of DrawSlotProjectiles (`tools/nslots.py flight_draws`) gives every one of their 11,841 pixels.
+  - Where no monster is about (368 shots), the whole view is the model's too.
+- **On the CoCo** (`scripts/n1.sh check`, the harness's tests 132 to 134):
+  - six sets of ten flights over the view;
+  - six bursts (every row, each colour table) and three moments of the cone, each stopped after a pass, the model
+    replaying the particles from the rows logged before the first;
+  - the party's and a member's flash, two passes of the view's, and the flames.
+
+  The models are `tools/nfx.py`'s and `nbake.py native_gime`'s, the flights' post logged beside each shot. All 409
+  shots and 198 clicks are the model's (20 flight sprites in the FLY shots), and the dice's, the clock's and the
+  monsters' checks are the host build's.
+
+  The check found four faults, all fixed:
+  - the cache's pointer (N5b6's);
+  - the low code's loop counter, overwritten by the draw;
+  - the post taking the view's cells from the kernel's last draw: it now works them out from the party's cell and
+    facing (ds:199D), as a rule that turns or moves the party and then draws (N6) needs;
+  - the harness reading the maze while the interface's page was mapped over it.
+- **Level D**: 346,981 checkpoints, none different (the dice are spent as before).
+
+Not done:
+
+- The bursts and the flashes are checked against the native model only; the model and the code follow the decomp's
+  routines line by line, but no PC shot was compared, since the PC's own particle state lives in a far buffer the
+  tool does not yet read.
+- On levels 2, 7, 8 and 11 THROWN's rows are 1 KB each, so all twelve cannot be in the 8 KB cache together; a view
+  needing more than the cache holds still drops some.
+- A burst's time on the CoCo is not measured yet.
+
 ## 5. How each piece is proven
 
 The project's rule holds here: evidence or it did not happen, and tools write the verdicts.
@@ -1067,7 +1134,7 @@ The project's rule holds here: evidence or it did not happen, and tools write th
 | N3 | monsters in the view: pictures pre-scaled and pre-mirrored, masked blits; their records and movement | views with monsters against the host's. Done (section 4.3) but the movement, which is the rules' (N5) |
 | M2 | the memory plan's view changes (`docs/MEMORY.md`): decorations as sprites, monsters mirrored while drawn, one window | done: every level at most 34 pages, the same proofs |
 | N4 | the interface: portraits, panels, text and fonts, the pointer (save-under on two screens), the mouse and joystick, the inventory and character screens | the playtests' menus and screens on the CoCo against the host's. Done so far: N4a, the party blocks; N4b, the message window; N4c, the pointer and the mouse; N4d, the inventory; N4e, the character information; N4f, the camp menu's frames and buttons (section 4.4) |
-| N5 | the rules: characters, items, combat, spells, monsters' turns, in native C, with the host build beside the decomp's port | level D passes on the goldens and playtests. First N5.0, the compiler bake-off (section 4.5): CMOC chosen, with its GPLv3 runtime. N5a: the banks (common and switched, farcall), the game state's pages, the kernel's services from C, the page budget; the dice and the first party rules; level D's tool (`tools/nlevd.py`), every checkpoint the same. N5a is done. N5b (section 4.5's table): N5b1 done, the saved game as the state and the kernel's tables from it; N5b2 done, the carried item; N5b3 done, the hands; N5b4 and N5b5 done, the inventory's places and the eat box; N5b6 done, the floor. N5c done: the clock and the timed effects. N5d done: the monsters' turns. N5e's rules done: the party's blows, things in flight (not yet drawn while they fly). N5f's rules done: the spells; the spell panel done. N5g done: the camp's memorizing, praying and resting. Still to come: the drawing of things in flight, bursts and flashes; keyboard play (N5b7) |
+| N5 | the rules: characters, items, combat, spells, monsters' turns, in native C, with the host build beside the decomp's port | level D passes on the goldens and playtests. First N5.0, the compiler bake-off (section 4.5): CMOC chosen, with its GPLv3 runtime. N5a: the banks (common and switched, farcall), the game state's pages, the kernel's services from C, the page budget; the dice and the first party rules; level D's tool (`tools/nlevd.py`), every checkpoint the same. N5a is done. N5b (section 4.5's table): N5b1 done, the saved game as the state and the kernel's tables from it; N5b2 done, the carried item; N5b3 done, the hands; N5b4 and N5b5 done, the inventory's places and the eat box; N5b6 done, the floor. N5c done: the clock and the timed effects. N5d done: the monsters' turns. N5e's rules done: the party's blows, things in flight (not yet drawn while they fly). N5f's rules done: the spells; the spell panel done. N5g done: the camp's memorizing, praying and resting. N5h done: things in flight, bursts, the cone, the flashes and the flames drawn. Still to come: keyboard play (N5b7), and the spell panel with the inventory or the character information up (lists 2a, 3a) |
 | N6 | the level scripts (Westwood's bytecode, 26 opcodes), timers, level state | the scripts' effects equal the decomp's on every level |
 | N7 | camp, rest, saves (native; a host tool imports a PC `EOBDATA.SAV`), character generation | a save from the PC loads and plays the same |
 | N8 | sound (the speaker effects on the DAC, `../coco3/docs/SOUND-STUDY.md`), the intro and the ending (cold, packed) | listened to by the host |

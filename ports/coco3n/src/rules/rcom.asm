@@ -9,7 +9,7 @@
 
         SECTION com_code
         EXPORT  farcall,_k_msg,_k_pointer,_k_items,_k_end,_k_view_now,_r_boot,_k_spell_panel,_k_spell_unpanel,MUL168
-        EXPORT  _k_camp,_k_blocks,_k_mread
+        EXPORT  _k_camp,_k_blocks,_k_mread,_k_fx,_k_clrview,_k_mask,_k_pointer_off,_k_pointer_on
 
 * farcall: X = an entry of a switched bank's head, B = that bank (its physical block). On the stack, the caller's
 * return, then its arguments. The caller's bank and return go to farcall's own stack (R_BSTK), so the callee
@@ -114,8 +114,155 @@ _r_boot pshs    u
         sta     $FF93
         lda     $FF92
         lda     $FF93
+        ldx     #F_ANY                  (step N5h) nothing in flight posted, and the low code where the slot pass
+@lz     clr     ,x+                     calls it
+        cmpx    #LOWC
+        blo     @lz
+        leau    lowc,pcr
+@lc     lda     ,u+
+        sta     ,x+
+        cmpx    #LOWC+lowe-lowc
+        blo     @lc
         andcc   #$AF
         puls    u,pc
+
+* the low code (step N5h), copied to LOWC by r_boot: position-independent, the kernel's addresses absolute (kern.inc).
+* LOWC+0, build's tail (src/kern/n1.asm): while a thing flies and the party turned or moved since the rules' last post
+* (src/rules/fly.c r_fpost), the post again (through rcall: the kernel's draw, not a rules' k_view, which posts first);
+* then the slot pass. LOWC+3, the slot pass's after the slot's door: its monsters (n1.asm monst), then
+* DrawSlotProjectiles' sprites (F_LIST) posted for the slot, if any of the slot is seen, as sprite commands clipped to
+* the view (region 5), their picture's entry in the window (mapped meanwhile); a picture not in memory (the cache
+* full) is not drawn
+lowc    bra     lhook
+        fcb     $12
+        bra     ldraw
+        fcb     $12
+        bra     lmask
+        fcb     $12
+* LOWC+6, the bursts' mask (through kserv, X the place in the draw order: src/rules/burst.c): the slot pass from
+* there (n1.asm slotsb, the things in flight posted with it), onto the hidden screen (bmap), which the rules cleared
+lmask   tfr     x,d
+        jsr     slotsb
+        jsr     bmap
+        lda     #$FF
+        sta     <$89
+        jmp     ovl
+lhook   tst     F_ANY
+        beq     @go
+        ldd     <$80                    the party's cell, its facing (n1.asm cell, dir)
+        cmpd    F_CELL
+        bne     @post
+        lda     <$82
+        cmpa    F_DIR
+        beq     @go
+@post   ldx     #R_FPOST
+        jsr     rcall
+        lda     #$FF                    (the block window holds nothing known: n1.asm curpg)
+        sta     <$89
+@go     jmp     slots
+ldraw   jsr     monst
+        ldb     F_N
+        beq     @r
+        pshs    b                       (the entries left, on the stack: the draw uses D)
+        ldx     #F_LIST
+@l      lda     ,x
+        cmpa    <$9F                    n1.asm oslot
+        bne     @n
+        tst     <$ED                    sdone: the slot's span
+        bne     @sp
+        pshs    x
+        ldb     <$9F
+        jsr     span
+        inc     <$ED
+        puls    x
+@sp     lda     <$EF                    sright, sleft: nothing of the slot seen
+        cmpa    <$EE
+        blt     @x
+        ldu     <$96                    optr
+        cmpu    #$0800-12               (OLIST_END)
+        bhs     @x
+        ldy     1,x
+        lda     ,y                      the picture's block, 0 none
+        beq     @n
+        sta     2,u
+        ldd     1,y
+        ora     3,x
+        std     ,u
+        ldd     4,x
+        std     3,u
+        ldd     6,x
+        std     5,u
+        ldd     #22                     the view's columns 0 to 21, its lines 0 to 119
+        std     7,u
+        ldd     #120
+        std     9,u
+        leau    11,u
+        stu     <$96
+@n      leax    8,x
+        dec     ,s
+        bne     @l
+@x      leas    1,s
+@r      rts
+lowe
+        IFGT    lowe-lowc-($0200-LOWC)
+        ERROR   the low code runs past $01FF
+        ENDC
+
+* k_clrview: the hidden screen's view (x 0 to 175, lines 0 to 119) cleared, its blocks in slots 1 and 2 meanwhile
+_k_clrview pshs u
+        lda     <$8D
+        ldb     #PHYS_SCRB
+        tsta
+        beq     @b
+        ldb     #PHYS_SCRA
+@b      stb     $FFA1
+        incb
+        stb     $FFA2
+        pshs    b
+        ldx     #$2000
+        lda     #102
+        bsr     @clr
+        puls    b
+        stb     $FFA1
+        incb
+        stb     $FFA2
+        ldx     #$2000+102*160-8192
+        lda     #18
+        bsr     @clr
+        ldd     #PHYS_LEVEL*256+PHYS_LEVEL+1
+        sta     $FFA1
+        stb     $FFA2
+        puls    u,pc
+@clr    ldu     #0
+@ln     ldb     #44
+@w      stu     ,x++
+        decb
+        bne     @w
+        leax    160-88,x
+        deca
+        bne     @ln
+        rts
+
+* k_mask(start): the slots from place `start` of the draw order onto the hidden screen (the low code's LOWC+6)
+_k_mask ldx     2,s
+        ldy     #LOWC+6
+        jmp     kserv
+
+* k_pointer_off, k_pointer_on: the pointer off the screen on view, and on it again (fx.asm's ops 2 and 3)
+_k_pointer_off ldx #fxoff
+        ldy     #kfx
+        jmp     kserv
+_k_pointer_on ldx #fxon
+        ldy     #kfx
+        jmp     kserv
+fxoff   fcb     2
+fxon    fcb     3
+
+* k_fx(blk) (step N5h): the effects' kernel page (src/kern/fx.asm fxserv, through n1.asm kfx): blk[0] the op, its
+* arguments after
+_k_fx   ldx     2,s
+        ldy     #kfx
+        jmp     kserv
 
 * k_spell_panel(buf), k_spell_unpanel (step N5f): the spell panel drawn from the rules' rows (src/rules/spellui.c post),
 * or the area under it put back: src/kern/n1.asm kspan, kspoff (the camp's page, menu.asm spanel, sclose), through kserv
