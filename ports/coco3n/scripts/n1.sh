@@ -82,7 +82,7 @@ case $what in
     "$PY" tools/nrules.py check $O/shots/rules.txt
     ;;
   play)
-    N1_SAVE=${SAVE:+$(realpath "$SAVE")} N1_CARRY=$CARRY       # SAVE: absolute, or from ports/coco3n
+    N1_SAVE=${SAVE:+$(realpath "$SAVE")} N1_CARRY=${CARRY:-}       # SAVE: absolute, or from ports/coco3n
     build
     exec xroar -m coco3 -rompath "$(rom_dir):$(rom_dir)/coco_fdc" -ram 512 -ram-init clear -tv-input rgb -joy-right mjoy0 \
       -cart mpi -mpi-load-cart 0=ide -mpi-load-cart 3=rsdos -mpi-slot 3 \
