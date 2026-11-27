@@ -121,6 +121,7 @@ u16 r_ptest(u16 *out)
     k += put(msg + k, s_hp);
     msg[k] = 0;
     k_msg(msg);
+    *K_UIDIRTY = 2;                             /* the blocks drawn again at the next view (src/kern/n1.asm blocks) */
     return (u16)(r_seed >> 16);
 }
 
@@ -166,9 +167,17 @@ void r_set_mouse_item(s16 item)
 
 /* EnterMapScreen (0ACD:0F72) after a saved game is read (gGameLoadState nonzero): the kernel's tables from the
    state (r_sync), the carried item shown (SetMouseItem(gMouseItem): not yet in the message window, so no message),
-   then the message window chosen (SetTextWindow(7)) */
+   then the message window chosen (SetTextWindow(7)). And (step N5c) the clock: at 1 (so the effects due at 0 run at
+   the first pass, as the PC's first pass after a load runs them: the food's first point among them), the effects'
+   table as the PC's data has it, the members' timers from the save's ticks left (AdvanceCharTimers) */
 void r_enter(void)
 {
+    *K_TICKS = 1;
+    *K_CLK = 2;                                 /* (the kernel's RAM there is not cleared at boot) */
+    *K_STEP = 0;
+    r_clock();
+    r_fx_init();
+    r_advance_timers();
     r_sync();
     r_set_mouse_item(G->hdr.mouseItem);
     r_level(*K_LEVEL);                          /* (LoadLevel: the cells' lists, step N5b6) */

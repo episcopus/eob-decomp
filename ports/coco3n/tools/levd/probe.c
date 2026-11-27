@@ -38,6 +38,18 @@
                                                  + 9 a cell) before and after
      R level HEADS STATE STATE' HEADS'           RebuildItemList (ovl3:0951): gCurLevel, the 1024 heads before
                                                  and after, the state before and after
+     T f who a b c d e panel region sel seed seed' TICKS EFX EFX' STATE STATE' TEXT ARG
+                                                 the clock's rules (step N5c): f is C RunCharEffects(who) (1414:07CA),
+                                                 F DecayMemberState (1414:0C82), V AdvanceCharTimers (ovl3:12F1), D
+                                                 DamageCharacter(who, a) (0DE8:09B9), Z ApplyStatusEffect(who, mask a,
+                                                 attack b, count c, kind d, skip e) (0DE8:101A; ARG its text, in hex) or
+                                                 G ApplyCharEffect(who, interval a, kind b, first_empty c) (1414:05ED);
+                                                 gPanelMode, gTextRegion, gInventoryMember (ds:A99A); rand's state;
+                                                 gGameTicks (ds:8492, hex) and gEffects' 16 entries (ds:5BA8, bytes 4 to
+                                                 15 of each: period, expiry, argument, its byte, armed) before and
+                                                 after; the state; what DrawText printed (- none); ARG - but for Z
+   Since step N5c the X records end with the clock as T has it, and the ticks after the call: TICKS EFX EFX' TICKS'
+   (FlashPartyMembers takes 16 ticks of the PC's clock inside ApplyItemEffect).
      N name calls kept                           at the end: the calls of each, and how many were written
    M, C, U and S keep one record a distinct call (the same arguments, answer and bytes).
    LEVD_OUT names the directory; each process writes <pid>.levd there. Without it the probe writes nothing. */
@@ -66,6 +78,12 @@ void REAL_UseSelectedItem(s16 slot);
 void REAL_EatFood(s16 index);
 s16 REAL_ClickFloorItem(farptr action);
 void REAL_RebuildItemList(void);
+void REAL_RunCharEffects(s16 who);
+void REAL_DecayMemberState(void);
+void REAL_AdvanceCharTimers(void);
+void REAL_DamageCharacter(s16 who, s16 amount);
+void REAL_ApplyStatusEffect(s16 who, s16 mask, farptr text, s16 attack, s16 count, s16 value, s16 skip);
+void REAL_ApplyCharEffect(s8 who, s32 interval, s8 value, s8 first_empty);
 
 #define RAND_SEED 0x8784u           /* port/runtime/tcdos.c, Borland's rand state */
 #define STATE_SIZE 0x21AD
@@ -81,14 +99,14 @@ static const struct { u16 off, size; } BLOCKS[] = {
 
 static FILE *out;
 static int opened;
-#define NFN 8
+#define NFN 9
 static long calls[NFN], kept[NFN];
 static long redraws;
 
 static void at_end(void)
 {
     static const char *names[NFN] = {"RollDice", "MemberIs", "HealCharacter", "ItemClassAllowed", "CanUseHand",
-                                     "ScanListItem", "SetMouseItem", "state rules"};
+                                     "ScanListItem", "SetMouseItem", "state rules", "clock rules"};
     int k;
 
     if (out == 0) {
@@ -393,6 +411,29 @@ void SetMouseItem(s16 item)
     }
 }
 
+/* (step N5c) gGameTicks and gEffects' 16 entries (bytes 4 to 15 of each), as a record's fields */
+static void efx(FILE *f)
+{
+    unsigned i;
+
+    fputc(' ', f);
+    for (i = 0; i < 16; i++) {
+        hex(f, TC_MKFP(tc_ds, (u16)(0x5BA8u + 16u * i + 4u)), 12);
+    }
+}
+
+static char *t_before(void)
+{
+    char *b = 0;
+    size_t n = 0;
+    FILE *mem = open_memstream(&b, &n);
+
+    fprintf(mem, " %08x", (unsigned)peek32(TC_MKFP(tc_ds, 0x8492)));
+    efx(mem);
+    fclose(mem);
+    return b;
+}
+
 /* a rule that changes the state: the state before (the caller's buffer), the call, the record */
 static char *x_before(void)
 {
@@ -405,7 +446,7 @@ static char *x_before(void)
     return b;
 }
 
-static void x_record(char f_, s16 who, s16 arg, char *before, unsigned start, u32 seed)
+static void x_record(char f_, s16 who, s16 arg, char *before, char *clock, unsigned start, u32 seed)
 {
     FILE *f = file();
     unsigned k;
@@ -422,9 +463,13 @@ static void x_record(char f_, s16 who, s16 arg, char *before, unsigned start, u3
         for (k = start; k < smi_n; k++) {
             fprintf(f, "%02x", (u8)smi_text[k]);
         }
+        fputs(clock, f);
+        efx(f);
+        fprintf(f, " %08x", (unsigned)peek32(TC_MKFP(tc_ds, 0x8492)));
         fputc('\n', f);
     }
     free(before);
+    free(clock);
     if (in_smi == 0) {
         smi_n = 0;
     }
@@ -432,6 +477,7 @@ static void x_record(char f_, s16 who, s16 arg, char *before, unsigned start, u3
 
 #define X_PROBE(F, CALL, WHO, ARG) do { \
         char *before_ = file() != 0 && kept[7] < CAP_H ? x_before() : 0; \
+        char *clock_ = before_ != 0 ? t_before() : 0; \
         unsigned start_ = smi_n; \
         u32 seed_ = peek32(TC_MKFP(tc_ds, RAND_SEED)); \
         calls[7]++; \
@@ -439,7 +485,7 @@ static void x_record(char f_, s16 who, s16 arg, char *before, unsigned start, u3
         CALL; \
         in_smi--; \
         if (before_ != 0) { \
-            x_record(F, WHO, ARG, before_, start_, seed_); \
+            x_record(F, WHO, ARG, before_, clock_, start_, seed_); \
         } \
     } while (0)
 
@@ -529,4 +575,76 @@ void RebuildItemList(void)
         free(before);
         free(hb);
     }
+}
+
+/* ---- the clock (step N5c): T records */
+static void t_record(char f_, s16 who, s32 a, s16 b, s16 c, s16 d, s16 e, char *before, char *clock, unsigned start,
+                     u32 seed, farptr text)
+{
+    FILE *f = file();
+    unsigned k;
+    u8 ch;
+
+    if (f != 0 && kept[8] < CAP_H) {
+        kept[8]++;
+        fprintf(f, "T %c %d %ld %d %d %d %d %d %d %d %08x %08x%s", f_, who, (long)a, b, c, d, e,
+                (s8)peek(TC_MKFP(tc_ds, 0xFB44)), peek16(0x811F), (s8)peek(TC_MKFP(tc_ds, 0xA99A)), (unsigned)seed,
+                (unsigned)peek32(TC_MKFP(tc_ds, RAND_SEED)), clock);
+        efx(f);
+        fputs(before, f);
+        state(f);
+        fputc(' ', f);
+        if (smi_n == start) {
+            fputc('-', f);
+        }
+        for (k = start; k < smi_n; k++) {
+            fprintf(f, "%02x", (u8)smi_text[k]);
+        }
+        fputc(' ', f);
+        if (f_ != 'Z') {
+            fputc('-', f);
+        } else {
+            for (k = 0; k < 60 && (ch = peek(tc_fp_add(text, (u16)k))) != 0; k++) {
+                fprintf(f, "%02x", ch);
+            }
+        }
+        fputc('\n', f);
+    }
+    free(before);
+    free(clock);
+    if (in_smi == 0) {
+        smi_n = 0;
+    }
+}
+
+#define T_PROBE(F, CALL, WHO, A, B, C, D, E, TEXT) do { \
+        char *before_ = file() != 0 && kept[8] < CAP_H ? x_before() : 0; \
+        char *clock_ = before_ != 0 ? t_before() : 0; \
+        unsigned start_ = smi_n; \
+        u32 seed_ = peek32(TC_MKFP(tc_ds, RAND_SEED)); \
+        calls[8]++; \
+        in_smi++; \
+        CALL; \
+        in_smi--; \
+        if (before_ != 0) { \
+            t_record(F, WHO, A, B, C, D, E, before_, clock_, start_, seed_, TEXT); \
+        } \
+    } while (0)
+
+void RunCharEffects(s16 who) { T_PROBE('C', REAL_RunCharEffects(who), who, 0, 0, 0, 0, 0, TC_MKFP(0, 0)); }
+void DecayMemberState(void) { T_PROBE('F', REAL_DecayMemberState(), 0, 0, 0, 0, 0, 0, TC_MKFP(0, 0)); }
+void AdvanceCharTimers(void) { T_PROBE('V', REAL_AdvanceCharTimers(), 0, 0, 0, 0, 0, 0, TC_MKFP(0, 0)); }
+void DamageCharacter(s16 who, s16 amount)
+{
+    T_PROBE('D', REAL_DamageCharacter(who, amount), who, amount, 0, 0, 0, 0, TC_MKFP(0, 0));
+}
+void ApplyStatusEffect(s16 who, s16 mask, farptr text, s16 attack, s16 count, s16 value, s16 skip)
+{
+    T_PROBE('Z', REAL_ApplyStatusEffect(who, mask, text, attack, count, value, skip), who, mask, attack, count, value,
+            skip, text);
+}
+void ApplyCharEffect(s8 who, s32 interval, s8 value, s8 first_empty)
+{
+    T_PROBE('G', REAL_ApplyCharEffect(who, interval, value, first_empty), who, interval, value, first_empty, 0, 0,
+            TC_MKFP(0, 0));
 }

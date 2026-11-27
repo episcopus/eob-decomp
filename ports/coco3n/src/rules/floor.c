@@ -67,6 +67,7 @@ void r_level(u8 n)
     struct ItemRecord *rec;
 
     G->hdr.curLevel = n;
+    *K_CLK |= 2;                                /* the load's time not the game's (LoadLevel stops the clock) */
     for (k = 0; k < 1024; k++) {
         r_heads[k] = 0;
     }

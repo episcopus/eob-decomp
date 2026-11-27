@@ -80,7 +80,9 @@ if os.getenv("N1_CAMPT") then
   end)
 end
 local tap9 = sp:install_write_tap(0x10F9, 0x10F9, "n1pnl", function(o, d, mk)
-  if d ~= 0 then pnlt = m.time:as_double() elseif pnlt then pnl[#pnl + 1] = m.time:as_double() - pnlt; pnlt = nil end
+  -- (the rules run once a pass since step N5c: a pass with nothing to draw, under 30 ms, is not counted)
+  if d ~= 0 then pnlt = m.time:as_double() elseif pnlt then
+    if m.time:as_double() - pnlt >= 0.03 then pnl[#pnl + 1] = m.time:as_double() - pnlt end; pnlt = nil end
 end)
 local function panelwait()
   local w0 = m.time:as_double()
@@ -121,6 +123,9 @@ while not (sp:read_u8(0xFE) == 0x4E and sp:read_u8(0xFF) == 0x31) do
   if m.time:as_double() - t0 > 90 then print("n1: the program did not start"); m.screens[":screen"]:snapshot(out .. "/fail.png"); m:exit(); return end
 end
 print(string.format("n1: the first view shown %.2f s after the LOADM", m.time:as_double() - t0))
+-- the game clock stopped (step N5c: K_CLK bit 0, src/rules/kern.c r_clock), so the shots do not depend on when they
+-- are taken; the first pass's effects (the food's first point) have run by now (the clock starts at 1)
+sp:write_u8(0x1EFA, sp:read_u8(0x1EFA) | 1)
 times = {}                                    -- Disk BASIC writes $F0 and $F1 too: only the program's draws count
 splitlog = assert(io.open(out .. "/n1-split.txt", "w"))
 print(string.format("n1: the screen is %d by %d", scr.width, scr.height))
@@ -438,6 +443,35 @@ end
 click_state = true
 for jx, jy, b in string.gmatch(os.getenv("N1_DROPS") or "", "(%d+),(%d+),(%d)") do
   click(tonumber(jx), tonumber(jy), tonumber(b))
+end
+-- N1_TIMED "STATE": the clock (step N5c), last, as it changes the party: (1) its rate, the clock running for 10 s
+-- of the machine's time; (2) the rules' check of the timed effects (src/rules/clock.c r_ttest, H_RUL 130) from the
+-- random state STATE: its words at $1A00 and the random state's high word at $1AFE, logged to timed.txt as
+-- "STATE word ... high", the clock's as "clock TICKS SECONDS" (tools/nrules.py check)
+for st in string.gmatch(os.getenv("N1_TIMED") or "", "(%x+)") do
+  local tf = assert(io.open(out .. "/timed.txt", "w"))
+  local function ticks() return (sp:read_u8(0x1EF6) << 24) | (sp:read_u8(0x1EF7) << 16) | (sp:read_u8(0x1EF8) << 8) | sp:read_u8(0x1EF9) end
+  local k0, w0 = ticks(), m.time:as_double()
+  sp:write_u8(0x1EFA, sp:read_u8(0x1EFA) & 0xFE)
+  emu.wait(10)
+  sp:write_u8(0x1EFA, sp:read_u8(0x1EFA) | 1)
+  local k1, w1 = ticks(), m.time:as_double()
+  tf:write(string.format("clock %d %.4f\n", k1 - k0, w1 - w0))
+  print(string.format("n1: the game clock: %d ticks in %.2f s (%.3f a second; the PC's 18.207)", k1 - k0, w1 - w0, (k1 - k0) / (w1 - w0)))
+  local v = tonumber(st, 16)
+  for i = 0, 3 do sp:write_u8(0x1A00 + i, (v >> (24 - 8 * i)) & 0xFF) end
+  sp:write_u8(0x10FB, 130)
+  w0 = m.time:as_double()
+  while sp:read_u8(0x10FB) ~= 0 and m.time:as_double() - w0 < 10 do emu.wait(0.02) end
+  local w = {}
+  for i = 0, 81 do w[#w + 1] = string.format("%04x", (sp:read_u8(0x1A00 + 2 * i) << 8) | sp:read_u8(0x1A01 + 2 * i)) end
+  w[#w + 1] = string.format("%04x", (sp:read_u8(0x1AFE) << 8) | sp:read_u8(0x1AFF))
+  tf:write(string.format("%s %s\n", st, table.concat(w, " ")))
+  tf:close()
+  print(string.format("n1: the rules' clock check from %s: %.1f ms", st, 1000 * (m.time:as_double() - w0)))
+  emu.wait(0.5)
+  n = n + 1
+  m.screens[":screen"]:snapshot(string.format("%s/%02d-TIMED.png", out, n))
 end
 log:close()
 if splitlog then splitlog:close() end

@@ -11,6 +11,9 @@
      rules-host sync STATE     r_sync (src/rules/sync.c) on the state (a file, the PC's order: tools/nsave.py host):
                                the kernel's party table, inventories and character information after, in hex
      rules-host names STATE    r_item_name (src/rules/names.c) of items 1 to 499 of the state, a line each
+     rules-host ttest STATE SAVE
+                               r_ttest (src/rules/clock.c, step N5c) from the random state on the game state of SAVE
+                               (tools/nsave.py host): its 82 words, the state's high word, then what it printed
      rules-host levd FILE...   level D: the calls tools/levd/probe.c recorded in the decomp's port, made again on
                                the states they had (tools/nlevd.py) */
 #define _POSIX_C_SOURCE 200809L
@@ -29,6 +32,27 @@ u8 k_imode, k_uimask, k_sel, k_dir, k_level, k_viewdirty;
 u16 k_cell;
 u8 k_maze[4096], k_flags[256];
 static u8 k_posted[POST_SIZE];
+/* (step N5c) the kernel's clock (src/rules/kern.c r_clock), and whether the game ended (k_end: on the CoCo it does
+   not come back) */
+u32 k_ticks;
+u16 k_frames, k_step;
+u8 k_clk;
+static int k_ended;
+
+void k_end(void)
+{
+    k_ended++;
+}
+
+/* FlashPartyMembers: the PC's took 16 ticks of its clock; the host's takes the clock to where the record says the
+   call ended (an X record's TICKS'), as the potion's timer is armed after it */
+static u32 lv_ticks_after;
+
+void k_flash(s8 who)
+{
+    (void)who;
+    k_ticks = lv_ticks_after;
+}
 
 void k_items(const u8 *lists)
 {
@@ -109,8 +133,8 @@ static s16 ref_roll(s8 count, s8 sides, s8 bonus)
 /* level D (tools/nlevd.py): the calls the probe recorded in the decomp's port (tools/levd/probe.c), each made
    again here on the state it had, the answers and the states after compared. One line of counts for each kind,
    "levd KIND same differ", then a line for each of the first differences, "x FILE:LINE KIND what" */
-#define LV_KINDS "DMHCUSPXQR"
-#define LV_N 10
+#define LV_KINDS "DMHCUSPXQRT"
+#define LV_N 11
 static long lv_same[LV_N], lv_bad[LV_N], lv_strays, lv_skipped;
 static int lv_shown;
 
@@ -125,6 +149,170 @@ static void lv_differ(const char *file, long line, int kind, const char *what)
 static int lv_state(const char *h, u8 *st)
 {
     return unhex(h, st, (int)sizeof(struct GameState));
+}
+
+/* (step N5c) the clock a record carries: gGameTicks (hex), then gEffects' 16 entries before and after the call, of
+   each its bytes 4 to 15 (period, expiry, the handler's argument, its byte, armed; the PC's order) */
+static u8 lv_efx_after[192];
+
+static u32 le32(const u8 *p)
+{
+    return (u32)p[0] | (u32)p[1] << 8 | (u32)p[2] << 16 | (u32)p[3] << 24;
+}
+
+static int lv_clock(const char *ticks, const char *efx, const char *efx2)
+{
+    u8 b[192];
+    unsigned t;
+    int i;
+
+    if (sscanf(ticks, "%x", &t) != 1 || !unhex(efx, b, 192) || !unhex(efx2, lv_efx_after, 192)) {
+        return 0;
+    }
+    k_ticks = (u32)t;
+    lv_ticks_after = (u32)t;
+    for (i = 0; i < 16; i++) {
+        r_fx[i].period = le32(b + 12 * i);
+        r_fx[i].expiry = le32(b + 12 * i + 4);
+        r_fx[i].arg = (s16)(b[12 * i + 8] | b[12 * i + 9] << 8);
+        r_fx[i].sub = (s8)b[12 * i + 10];
+        r_fx[i].active = b[12 * i + 11];
+    }
+    r_due = 0;
+    return 1;
+}
+
+static int lv_clock_same(char *what, size_t n, const char *name)
+{
+    int i;
+    const u8 *p;
+
+    for (i = 0; i < 16; i++) {
+        p = lv_efx_after + 12 * i;
+        if (r_fx[i].period != le32(p) || r_fx[i].expiry != le32(p + 4) || r_fx[i].arg != (s16)(p[8] | p[9] << 8)
+            || r_fx[i].sub != (s8)p[10] || r_fx[i].active != p[11]) {
+            snprintf(what, n, "%s: effect %d period %u expiry %u armed %d, the port's %u %u %d", name, i,
+                     (unsigned)r_fx[i].period, (unsigned)r_fx[i].expiry, r_fx[i].active, (unsigned)le32(p),
+                     (unsigned)le32(p + 4), p[11]);
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static void lv_differ(const char *file, long line, int kind, const char *what);
+static int lv_state(const char *h, u8 *st);
+static char *lv_next(char *s);
+
+/* T f who a b c d e panel region sel seed seed' TICKS EFX EFX' STATE STATE' TEXT ARG (step N5c, tools/levd/probe.c):
+   f C RunCharEffects(who), F DecayMemberState, V AdvanceCharTimers, D DamageCharacter(who, a), Z
+   ApplyStatusEffect(who, mask a, attack b, count c, kind d, skip e; its text ARG), G ApplyCharEffect(who, interval
+   a, kind b, first_empty c) */
+static void lv_timed(const char *file, long line, char *s, u8 *after)
+{
+    char f, what[240];
+    int who, b, c, d, e, panel, region, sel, n, k;
+    long a;
+    unsigned seed, seed2;
+    char *tk, *e1, *e2, *st, *st2, *tx, *arg;
+    static u8 msg[600], text[64];
+    struct CharRec *rec;
+
+    if (sscanf(s, "T %c %d %ld %d %d %d %d %d %d %d %x %x %n", &f, &who, &a, &b, &c, &d, &e, &panel, &region, &sel,
+               &seed, &seed2, &n) != 12 || who < 0 || who > 5) {
+        lv_differ(file, line, 10, "unreadable, or a member outside 0 to 5");
+        return;
+    }
+    tk = s + n;
+    e1 = lv_next(tk);
+    e2 = lv_next(e1);
+    st = lv_next(e2);
+    st2 = lv_next(st);
+    tx = lv_next(st2);
+    arg = lv_next(tx);
+    if (arg == 0 || !lv_clock(tk, e1, e2) || !lv_state(st, (u8 *)&g_state) || !lv_state(st2, after)) {
+        lv_differ(file, line, 10, "unreadable");
+        return;
+    }
+    n = strcmp(tx, "-") ? (int)strlen(tx) / 2 : 0;
+    if (n >= (int)sizeof msg || (n > 0 && !unhex(tx, msg, n))) {
+        lv_differ(file, line, 10, "unreadable text");
+        return;
+    }
+    msg[n] = 0;
+    n = strcmp(arg, "-") ? (int)strlen(arg) / 2 : 0;
+    if (n >= (int)sizeof text || (n > 0 && !unhex(arg, text, n))) {
+        lv_differ(file, line, 10, "unreadable argument");
+        return;
+    }
+    text[n] = 0;
+    k_imode = (u8)panel;
+    k_sel = (u8)sel;
+    r_textwin = region == 7 ? 7 : 0;
+    k_msgbuf[0] = 0;
+    k_uimask = 0;
+    k_ended = 0;
+    r_srand((u16)(seed >> 16), (u16)seed);
+    if (f == 'C') {
+        rec = &G->chars[who];
+        for (k = 0; k < 10; k++) {
+            if (rec->timers[k] != 0 && rec->timers[k] <= k_ticks && rec->mD5[k] < 0) {
+                lv_skipped++;           /* a spell's end: N5f */
+                return;
+            }
+        }
+        r_char_effects((u8)who);
+    } else if (f == 'F') {
+        r_decay();
+    } else if (f == 'V') {
+        r_advance_timers();
+    } else if (f == 'D') {
+        r_damage((u8)who, (s16)a);
+    } else if (f == 'Z') {
+        r_status_effect((u8)who, (u8)a, (const char *)text, (s8)b, (u8)c, (s8)d, (u8)e);
+    } else if (f == 'G') {
+        r_char_effect((u8)who, (u32)a, (s8)b, (u8)c);
+    } else {
+        lv_differ(file, line, 10, "an unknown rule");
+        return;
+    }
+    for (k = 0; k < (int)sizeof(struct GameState); k++) {
+        if (((u8 *)&g_state)[k] != after[k]) {
+            snprintf(what, sizeof what, "T %c(%d,%ld): the state's byte %04x is %02x, the port's %02x", f, who, a, k,
+                     ((u8 *)&g_state)[k], after[k]);
+            lv_differ(file, line, 10, what);
+            return;
+        }
+    }
+    if (r_seed != (u32)seed2) {
+        snprintf(what, sizeof what, "T %c(%d,%ld): rand's state after %08x, the port's %08x", f, who, a,
+                 (unsigned)r_seed, seed2);
+        lv_differ(file, line, 10, what);
+        return;
+    }
+    if (strcmp(k_msgbuf, (char *)msg)) {
+        snprintf(what, sizeof what, "T %c(%d,%ld): printed \"%.60s\", the port \"%.60s\"", f, who, a, k_msgbuf,
+                 (char *)msg);
+        lv_differ(file, line, 10, what);
+        return;
+    }
+    if (!lv_clock_same(what, sizeof what, "T")) {
+        lv_differ(file, line, 10, what);
+        return;
+    }
+    lv_same[10]++;
+}
+
+/* the token after s's first space, s cut there (0 when there is none) */
+static char *lv_next(char *s)
+{
+    char *p = s != 0 ? strchr(s, ' ') : 0;
+
+    if (p == 0) {
+        return 0;
+    }
+    *p = 0;
+    return p + 1;
 }
 
 static void lv_line(const char *file, long line, char *s)
@@ -196,7 +384,7 @@ static void lv_line(const char *file, long line, char *s)
             return;
         }
         memset(k_party, 0, sizeof k_party);
-        k_uidirty = 0;
+        k_uimask = 0;
         r_heal((u8)who, (s16)amount);
         for (k = 0; k < (int)sizeof after; k++) {
             if (((u8 *)&g_state)[k] != after[k]) {
@@ -206,15 +394,15 @@ static void lv_line(const char *file, long line, char *s)
                 return;
             }
         }
-        if ((k_uidirty != 0) != (redraws != 0)) {
-            snprintf(what, sizeof what, "HealCharacter(%d,%d): blocks redrawn %d, the port's RedrawMember %d times",
-                     who, amount, k_uidirty, redraws);
+        if (((k_uimask >> who) & 1) != (redraws != 0)) {
+            snprintf(what, sizeof what, "HealCharacter(%d,%d): block asked for %d, the port's RedrawMember %d times",
+                     who, amount, (k_uimask >> who) & 1, redraws);
             lv_differ(file, line, 2, what);
             return;
         }
         rec = &G->chars[who];
         p = k_party + who * 32;
-        if (k_uidirty && (p[K_P_STATUS] != rec->status || (s8)p[K_P_HP] != rec->hp || (s8)p[K_P_MAXHP] != rec->maxHp)) {
+        if (((k_uimask >> who) & 1) && (p[K_P_STATUS] != rec->status || (s8)p[K_P_HP] != rec->hp || (s8)p[K_P_MAXHP] != rec->maxHp)) {
             snprintf(what, sizeof what, "HealCharacter(%d,%d): the kernel's table not the state's", who, amount);
             lv_differ(file, line, 2, what);
             return;
@@ -319,7 +507,8 @@ static void lv_line(const char *file, long line, char *s)
         char f;
         int who, arg, panel, region, off, n, k;
         unsigned seed, seed2;
-        char *b, *a, *t;
+        char *b, *a, *t, *c1, *c2, *c3, *c4;
+        unsigned t2;
         static u8 msg[600];
 
         if (sscanf(s, "X %c %d %d %d %d %d %x %x %n", &f, &who, &arg, &panel, &region, &off, &seed, &seed2, &n) != 8
@@ -337,6 +526,15 @@ static void lv_line(const char *file, long line, char *s)
         }
         *a++ = 0;
         *t++ = 0;
+        c1 = lv_next(t);
+        c2 = lv_next(c1);
+        c3 = lv_next(c2);
+        c4 = lv_next(c3);
+        if (c4 == 0 || !lv_clock(c1, c2, c3) || sscanf(c4, "%x", &t2) != 1) {
+            lv_differ(file, line, 7, "unreadable clock");
+            return;
+        }
+        lv_ticks_after = (u32)t2;
         if (!lv_state(b, (u8 *)&g_state) || !lv_state(a, after)) {
             lv_differ(file, line, 7, "unreadable state");
             return;
@@ -361,10 +559,7 @@ static void lv_line(const char *file, long line, char *s)
         } else if (f == 'A') {
             r_armour_class((u8)who);
         } else if (f == 'E') {
-            if (r_apply_item((u8)who, (u8)arg)) {
-                lv_skipped++;           /* a potion of the timed effects: N5c */
-                return;
-            }
+            r_apply_item((u8)who, (u8)arg);
         } else if (f == 'I') {
             k_sel = (u8)who;
             r_click_slot((u8)arg);
@@ -400,7 +595,13 @@ static void lv_line(const char *file, long line, char *s)
             lv_differ(file, line, 7, what);
             return;
         }
+        if (!lv_clock_same(what, sizeof what, "X")) {
+            lv_differ(file, line, 7, what);
+            return;
+        }
         lv_same[7]++;
+    } else if (s[0] == 'T') {
+        lv_timed(file, line, s, after);
     } else if (s[0] == 'Q') {
         int slot, cell, dir, front, wall, flags, h0, h1, a0, a1, region, n, ahead, k;
         unsigned seed, seed2;
@@ -688,9 +889,33 @@ int main(int argc, char **argv)
         printf("\n");
         return 0;
     }
+    if (argc == 4 && !strcmp(argv[1], "ttest")) {
+        u16 out[128];
+        u32 st = (u32)strtoul(argv[2], 0, 16);
+        u16 hi;
+        int k;
+        FILE *f = fopen(argv[3], "rb");
+
+        if (f == 0 || fread(&g_state, 1, sizeof g_state, f) != sizeof g_state) {
+            return 2;
+        }
+        fclose(f);
+        r_srand((u16)(st >> 16), (u16)st);
+        hi = r_ttest(out);
+        for (k = 0; k < 82; k++) {
+            printf("%04x ", out[k]);
+        }
+        printf("%04x ", hi);
+        for (k = 0; k_msgbuf[k]; k++) {
+            printf("%02x", (u8)k_msgbuf[k]);
+        }
+        printf("\n");
+        return 0;
+    }
     if (argc >= 3 && !strcmp(argv[1], "levd")) {
         return levd(argc - 2, argv + 2);
     }
-    fprintf(stderr, "rules-host dice STATE N | ref COUNT | ptest STATE PARTY | sync STATE | names STATE | levd FILE...\n");
+    fprintf(stderr, "rules-host dice STATE N | ref COUNT | ptest STATE PARTY | sync STATE | names STATE | ttest STATE SAVE"
+                    " | levd FILE...\n");
     return 2;
 }

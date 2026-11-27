@@ -25,7 +25,7 @@
 
         SECTION menucode
         EXPORT  mcamp,mitems,mlsave
-        IMPORT  ptick,pshoff,pshon,uion,uband,solid,upanel,fillr,mpanel,ide_read
+        IMPORT  ptick,pshoff,pshon,uion,uband,solid,upanel,fillr,mpanel,ide_read,start
 
 FILL            EQU     $84             gPanelFillColour, gPanelHighlight, gPanelShadow (SetUiPalette)
 HILITE          EQU     $82
@@ -106,6 +106,9 @@ mcamp   lda     #1
         tst     c_on
         bne     @loop
         clr     H_CMP
+        lda     K_CLK                   the menu's time not the game's (step N5c: the PC's clock stops for
+        ora     #2                      the camp; src/rules/kern.c r_clock)
+        sta     K_CLK
         rts
 
 * mpass: one pass of the loop
@@ -630,7 +633,9 @@ mi_y            EQU     $1EF3           word: the list item
 * I_LISTS and its cell pointed at it; each picture a list names that the window has no block for (its entry's block
 * 0) read from the level's pack into the cache (mload); an item whose picture does not fit is not drawn (its place
 * 0FFh, which n1.asm's items passes). The caller (kserv) maps the rules' pages back after
-mitems  stx     mi_src
+mitems  cmpx    #0                      no lists: the end of the game (k_end)
+        lbeq    mend
+        stx     mi_src
         lda     <level                  a level not the cache's: the cache emptied
         cmpa    c_lvl
         beq     @lv
@@ -681,6 +686,22 @@ mitems  stx     mi_src
         bne     @it
         bra     @rec
 @x      rts
+
+* mend: the end of the game (src/rules/rcom.asm k_end, from CheckPartyWiped, step N5c): its message is in the
+* message window; once no key or button is down, then one is, the program from its start, the saved game read
+* again. (The PC clears the screen's lower part for the message and returns to DOS)
+mend    bsr     @any
+        bne     mend
+@w      bsr     @any
+        beq     @w
+        jmp     start
+@any    clr     $FF02                   every column: a key, or a button (rows 0 and 1 whatever the columns)
+        lda     $FF00
+        ldb     #$FF
+        stb     $FF02
+        coma
+        anda    #$7F
+        rts
 
 * mload: the picture whose entries are at mi_ent (I_PICS + 20 * p) read from the level's pack (I_PSRC + 3 * p: its
 * first sector from the pack's first and its count) into the cache at c_ptr, and its four entries made the cache's

@@ -54,6 +54,14 @@ PROBES = (
     ("EatFood", "E0ACD", "void EatFood(s16 index)"),
     ("ClickFloorItem", "E0ACD", "s16 ClickFloorItem(farptr action)"),
     ("RebuildItemList", "EOV3", "void RebuildItemList(void)"),
+    # the clock (step N5c)
+    ("RunCharEffects", "E1414", "void RunCharEffects(s16 who)"),
+    ("DecayMemberState", "E1414", "void DecayMemberState(void)"),
+    ("ApplyCharEffect", "E1414", "void ApplyCharEffect(s8 who, s32 interval, s8 value, s8 firstEmpty)"),
+    ("AdvanceCharTimers", "EOV3", "void AdvanceCharTimers(void)"),
+    ("DamageCharacter", "E0DE8", "void DamageCharacter(s16 who, s16 amount)"),
+    ("ApplyStatusEffect", "E0DE8",
+     "void ApplyStatusEffect(s16 who, s16 mask, farptr text, s16 attack, s16 count, s16 value, s16 skipIfSet)"),
 )
 # faults of the decomp's port that level D's copy corrects, until the decomp's own fix: (unit, the generated text,
 # what replaces it, why); a patch that finds nothing stops the build (fixed in the decomp: drop it). None now. The
@@ -142,13 +150,13 @@ def fresh(d: Path) -> Path:
     return d
 
 
-def heal_save(base: bytes) -> bytes:
+def heal_save(base: bytes, heal: dict = HEAL) -> bytes:
     import struct
 
     s = bytearray(base)
     free = [i for i in range(1, 500) if struct.unpack_from("<h", s, ITEMS + ITEM * i + 6)[0] == -1]
     tmpl = s[ITEMS + ITEM * POTION:ITEMS + ITEM * (POTION + 1)]
-    for who, (hp, values) in HEAL.items():
+    for who, (hp, values) in heal.items():
         s[CHAR * who + 0x1B] = hp
         for hand, value in enumerate(values):
             i = free.pop(0)
@@ -194,6 +202,21 @@ def eat_save(base: bytes) -> bytes:
     struct.pack_into("<h", s, 0x5B2 + 6, i)
     s[0x23] = 50
     return bytes(s)
+
+
+# "timed" (step N5c): potions of the timed effects in the hands (copies of item 95 with another value: 1 giant
+# strength, 4 poison, 8 cure poison, 3 extra healing), drunk over five minutes of the game's time: members 0 to 3 drink
+# the first hand's (giant strength, then three poisons, each with a saving throw), the poison works for 35 s, member 1
+# is cured (its second hand), 30 s more, member 2 drinks extra healing and member 3 giant strength, then 250 s: the
+# poison's ticks every 30 s (the dead among them), both strengths' ends, the food's points
+TIMED = {0: (24, (1, 4)), 1: (28, (4, 8)), 2: (17, (4, 3)), 3: (18, (4, 1))}
+
+
+def timed_clicks() -> str:
+    rc = lambda who, hand: "rclick %d %d\nwait 1500\n" % HANDS[who][hand]      # noqa: E731
+    return (rc(0, 0) + rc(0, 1) + rc(1, 0) + rc(2, 0) + rc(3, 0) + "shot drunk changed\n"
+            + "wait 35000\nshot poison changed\n" + rc(1, 1) + "wait 30000\nshot cured changed\n"
+            + rc(2, 1) + rc(3, 1) + "wait 250000\nshot after changed\n")
 
 
 def inventory_clicks() -> tuple[str, str]:
@@ -296,7 +319,8 @@ def scenes(replay) -> tuple[list, dict]:
     for name, save, clicks in (("heal", heal_save(base), heal), ("take", base, take),
                                ("take-ided", identified_save(base), take), ("use", use_save(base), heal),
                                ("inv", hostshots.inventory_save(base, 0), inv), ("eat", eat_save(base), eat),
-                               ("floor", floor_save(base), floor_clicks())):
+                               ("floor", floor_save(base), floor_clicks()),
+                               ("timed", heal_save(base, TIMED), timed_clicks())):
         sp = saves / (name + ".SAV")
         sp.write_bytes(save)
         dirs[name] = replay.game_dir(OUT / ("scene-%s-game" % name), sp)
@@ -378,7 +402,7 @@ def cmd_run() -> int:
 # the record kinds (src/rules/host/main.c levd) and the functions they are
 KINDS = (("D", "RollDice"), ("M", "MemberIs"), ("H", "HealCharacter"), ("C", "ItemClassAllowed"),
          ("U", "CanUseHand"), ("S", "ScanListItem"), ("P", "SetMouseItem"), ("X", "state rules"),
-         ("Q", "ClickFloorItem"), ("R", "RebuildItemList"))
+         ("Q", "ClickFloorItem"), ("R", "RebuildItemList"), ("T", "clock rules"))
 
 
 def cmd_check() -> int:
@@ -424,7 +448,7 @@ def cmd_check() -> int:
     print("(same/differ; the calls made: %s (the state rules', ClickFloorItem's and RebuildItemList's counted together); "
           "MemberIs, ItemClassAllowed, CanUseHand and ScanListItem one record a distinct call, %d of MemberIs's of "
           "members -1 or 6, outside the party; %d calls not compared: the mouse off (N5b7), a remapped icon (N5f), "
-          "uses of later steps: attacks, spells, the timed potions)"
+          "uses of later steps: attacks, spells, a spell's end)"
           % (", ".join("%s %d" % (n, c) for n, c in calls.items()), strays, skipped))
     for b in bad[:20]:
         print("nlevd: " + b.replace(str(RUNS) + "/", ""))

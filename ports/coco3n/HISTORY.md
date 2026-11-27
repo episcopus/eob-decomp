@@ -530,3 +530,14 @@ dropped on any level, but each level's pack holds only its own items' pictures, 
 them for every level and the program reads a missing one into the spare page the first time it lies on the floor.
 On the way the order a cell's items are drawn in turned out not to be item order but the order the PC's list walk
 gives, which matters once three items share a place.
+
+## N5c: the clock and the timed effects (2026-11-26)
+
+Time passes in the dungeon now. The PC counts 18.2 ticks a second and keeps a table of sixteen timed effects; the
+rules have the same table and run it from the CoCo's frames, so a member's food drops a point a minute, a poisoned
+member loses 5 hit points every 30 seconds with the damage shown for a moment, and giant strength wears off after a
+few minutes. The potions of giant strength, poison and cure poison can be drunk. The clock stops for the camp menu
+and a level's load, as on the PC. A small surprise from the comparison with the decomp: a potion's timer starts 16
+ticks after the click, because the PC flashes the member's block first and its clock keeps running meanwhile; the
+rules now count the flash's time too, ready for when the flash is drawn. The kernel calls the rules once a frame,
+which costs about 2 % of the processor, and the screen checks hold the clock still so they stay exact.

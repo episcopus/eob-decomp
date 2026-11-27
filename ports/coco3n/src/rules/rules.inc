@@ -38,6 +38,9 @@ R_CUR           EQU     $DFF0           the switched bank in slot 3
 R_BSP           EQU     $DFF2           farcall's stack pointer (word)
 * in the kernel's RAM, always mapped
 K_MBUF          EQU     $1FC0           a message from the rules (k_msg), 0-ended, to $1FFF
+K_TICKS         EQU     $1EF6           the game clock (step N5c): gGameTicks, 4 bytes (src/rules/kern.c r_clock)
+K_CLK           EQU     $1EFA           bit 0 the clock stopped (the harness's), bit 1 the frames since the last pass not counted
+K_STEP          EQU     $1EFB           word: ticks the harness adds at the next pass
 K_PARTY         EQU     $1700           the kernel's party table (src/kern/ui.asm PARTY): 32 bytes a member
 K_INV           EQU     $1910           its inventories (src/kern/inv.inc INV), 32 bytes a member
 K_INFO          EQU     $1F00           its character information (INFO), 26 bytes a member

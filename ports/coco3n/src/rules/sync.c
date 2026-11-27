@@ -26,8 +26,8 @@ static u8 icon(s16 item)
 
 /* a member's record in the party table (P_ fields): status, the name (10 letters at most, 0-ended), hit points,
    m1E, the last damage and actions, the hands' icons, CanUseHand for each hand, effectFlags' low word, mDF, mE0, the
-   portrait's slot; all 0 for a slot with no character. The blocks drawn again at the next frame (uidirty 2, as at a
-   level change: src/kern/n1.asm blocks) */
+   portrait's slot; all 0 for a slot with no character. The member's block asked for (uimask: src/kern/n1.asm hand
+   draws it after the rules' call) */
 void k_member(u8 who)
 {
     struct CharRec *rec;
@@ -60,12 +60,13 @@ void k_member(u8 who)
         p[K_P_ME0] = (u8)rec->mE0;
         p[K_P_PORT] = who;
     }
-    *K_UIDIRTY = 2;
     *K_UIMASK |= (u8)(1 << who);
 }
 
 /* a member's inventory (I_ fields): the 27 places' icons, the food, the quiver's count (ScanListItem of the quiver,
-   place 16, every item: 0BD2:0385 as RedrawMember case 1 calls it) */
+   place 16, every item: 0BD2:0385 as RedrawMember case 1 calls it). For the inventory's member (gInventoryMember),
+   the right part asked for (uimask bit 7: drawn again while the inventory or the information is up, as RedrawMember
+   draws it then only for that member) */
 void k_inv(u8 who)
 {
     struct CharRec *rec;
@@ -84,7 +85,18 @@ void k_inv(u8 who)
         p[K_I_FOOD] = rec->food;
         p[K_I_QUIV] = (u8)r_scan_list(rec->items[16], -1, -1, 1);
     }
-    *K_UIMASK |= 0x80;
+    if (who == *K_SEL) {
+        *K_UIMASK |= 0x80;
+    }
+}
+
+/* RedrawMember (1547:0991): what the member's block, inventory and information show, from the state; the block
+   asked for, and the right part for the inventory's member (k_member, k_inv) */
+void r_redraw(u8 who)
+{
+    k_member(who);
+    k_inv(who);
+    k_info(who);
 }
 
 /* a member's character information (INFO): the six stats, the strength's percentile, the armour class, the race,
@@ -120,7 +132,7 @@ void k_info(u8 who)
 }
 
 /* the kernel's tables from the state, all of them (at boot, after the save is read; src/kern/n1.asm): each
-   member's three records, then the party's flags: the spell flags' low byte, the bar graphs (option 2), the member
+   member's three records, the blocks drawn again as at a level change (uidirty 2), then the party's flags: the spell flags' low byte, the bar graphs (option 2), the member
    being moved (gMovingMember, none: InitGameTables sets 0FFh), the tunes (bit 0) and the sounds (bit 1) */
 void r_sync(void)
 {
@@ -132,6 +144,7 @@ void r_sync(void)
         k_inv(who);
         k_info(who);
     }
+    *K_UIDIRTY = 2;
     p = K_PARTY + 192;
     p[0] = (u8)G->hdr.spellFlags;
     p[1] = G->options[2];

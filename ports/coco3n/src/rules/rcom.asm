@@ -7,7 +7,7 @@
         INCLUDE kern.inc                the kernel's addresses (tools/nrules.py kinc, from build/n1/n1.map)
 
         SECTION com_code
-        EXPORT  farcall,_k_msg,_k_pointer,_k_items,MUL168
+        EXPORT  farcall,_k_msg,_k_pointer,_k_items,_k_end,MUL168
 
 * farcall: X = an entry of a switched bank's head, B = that bank (its physical block). On the stack, the caller's
 * return, then its arguments. The caller's bank and return go to farcall's own stack (R_BSTK), so the callee
@@ -56,6 +56,12 @@ _k_pointer ldx  2,s
 * k_items(lists): the view's item lists (src/rules/floor.c r_post) into the window, through kserv: src/kern/n1.asm
 * kitems, X the lists
 _k_items ldx    2,s
+        ldy     #kitems
+        jmp     kserv
+
+* k_end (step N5c, CheckPartyWiped): the end of the game, k_items' service with no lists (menu.asm mend): a key,
+* then the program again from the saved game. It does not come back
+_k_end  ldx     #0
         ldy     #kitems
         jmp     kserv
 

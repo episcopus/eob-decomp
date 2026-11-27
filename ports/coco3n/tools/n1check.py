@@ -97,6 +97,7 @@ def main(argv) -> int:
     monsters = {}
     screens = {}
     clicker = nui.Game(nb.Level(1), (nb.REPO / "eob" / "EOBDATA.SAV").read_bytes())   # gInventoryMember, MemberIs
+    nui.decay_food(clicker)                   # the first pass's effects (step N5c): the food's first point, as on the PC
     base_bars = clicker.bar_graphs_on
     clicks = 0
     tails = []                                # the frames' tails a close of the inventory left (step N4d)

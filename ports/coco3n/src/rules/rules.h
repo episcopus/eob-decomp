@@ -107,17 +107,60 @@ extern const s16 g_jitter[8];
 #include "glevel.h"
 #endif
 
-/* sync.c (bank 1): the kernel's tables from the state. k_member fills a member's record of the party table and has
-   the blocks drawn again; k_inv its inventory, k_info its character information; r_sync all of them */
+/* sync.c (bank 1): the kernel's tables from the state. k_member fills a member's record of the party table and asks
+   for its block (uimask); k_inv its inventory (and, for the inventory's member, the right part drawn again while it is
+   up), k_info its character information; r_redraw all three, RedrawMember (1547:0991); r_sync all of them for every
+   member, and the blocks drawn again as at a level change */
 void k_member(u8 who);
 void k_inv(u8 who);
 void k_info(u8 who);
+void r_redraw(u8 who);
 void r_sync(void);
+
+/* clock.c (bank 3, step N5c): the game clock and the timed effects. r_fx is gEffects (ds:5BA8: period, expiry, the
+   handler's argument and byte, armed), its handlers by their place; r_due the earliest expiry armed (the loop runs
+   r_effects only once the clock has passed it). The ticks are the kernel's (K_TICKS, kept by kern.c r_clock) */
+struct REffect {
+    u32 period;
+    u32 expiry;
+    s16 arg;
+    s8 sub;
+    u8 active;
+};
+extern struct REffect r_fx[16];
+extern u32 r_due;
+void r_fx_init(void);
+void r_arm(u8 idx, u8 active);
+void r_effects(void);
+void r_char_effect(u8 who, u32 interval, s8 value, u8 first_empty);
+void r_char_effects(u8 who);
+void r_rearm(void);
+void r_clear_slot(u8 who, s8 value);
+void r_clear_poison(u8 who);
+void r_decay(void);
+void r_damage(u8 who, s16 amount);
+void r_status_effect(u8 who, u8 mask, const char *text, s8 attack, u8 count, s8 value, u8 skip_if_set);
+void r_advance_timers(void);
+u16 r_ttest(u16 *out);
+
+/* items.c (bank 1, step N5c): RollMemberSave (0D1C:059B) and the saving throws' tables (gdata.c: the four tables
+   ds:337A to ds:3406 as one, where gSaveTables' far pointers point in it, gSaveMaxLevel, gSaveLevelStep,
+   gSaveRowLength, gConSaveBonus ds:54F6) */
+u8 r_member_save(u8 who, s8 attack);
+extern const s8 g_saves[140];
+extern const u8 g_save_at[6];
+extern const s8 g_save_max[6];
+extern const s8 g_save_step[6];
+extern const s8 g_save_row[6];
+extern const s8 g_con_save[20];
 
 /* kern.c and rcom.asm (the common bank): the kernel's services. k_msg prints a message (0-ended, at most 63
    bytes) in the message window on both screens (src/kern/ui.asm umsg, through src/kern/n1.asm kserv); k_pointer makes
    the pointer an item's icon (gItemIcons[icon], hot spot (8, 8)), or the arrow for 0 (src/kern/n1.asm kptr) */
 void r_press(u8 kind, u8 slot, u8 y, u8 button);
+void r_clock(void);
+void k_end(void);
+void k_flash(s8 who);
 u16 r_test(u8 code, u16 *buf);
 void k_msg(const char *s);
 void k_pointer(u8 icon);
@@ -184,6 +227,25 @@ extern u8 k_uidirty;
 #define K_INV ((u8 *)0x1910)
 #define K_INFO ((u8 *)0x1F00)
 #define K_UIDIRTY ((u8 *)0x10F0)
+#endif
+
+/* (step N5c) the clock: the game's ticks (gGameTicks, 18.2 a second: kern.c r_clock counts them from the frames,
+   K_FRAMES, the vertical borders irq counts), K_CLK's bit 0 the clock stopped (the harness's, lua/n1.lua), bit 1 the
+   frames since the last pass not counted (the camp menu's, a level's load: the PC's clock stops for them), K_STEP
+   ticks the harness adds at the next pass */
+#ifdef RULES_HOST
+extern u32 k_ticks;
+extern u16 k_frames, k_step;
+extern u8 k_clk;
+#define K_TICKS (&k_ticks)
+#define K_FRAMES (&k_frames)
+#define K_CLK (&k_clk)
+#define K_STEP (&k_step)
+#else
+#define K_TICKS ((u32 *)0x1EF6)
+#define K_FRAMES ((u16 *)0x00F6)
+#define K_CLK ((u8 *)0x1EFA)
+#define K_STEP ((u16 *)0x1EFB)
 #endif
 
 #endif

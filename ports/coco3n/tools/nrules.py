@@ -41,7 +41,7 @@ BANKS = (
     ("com", 0x1F, 0x8000, ("dice", "kern"), ("rcom",)),
     ("b1", 0x1E, 0x6000, ("party", "items", "sync", "gdata"), ()),
     ("b2", 0x1D, 0x6000, ("names", "gnames", "inv"), ()),
-    ("b3", 0x1C, 0x6000, ("floor", "gfloor"), ()),
+    ("b3", 0x1C, 0x6000, ("floor", "gfloor", "clock"), ()),
 )
 # the kernel's entries (src/rules/rules.inc R_, src/kern/n1.asm rcall), in their order at $8000
 ENTRIES = ("r_srand", "r_rand", "r_roll", "r_selftest", "r_ptest", "r_sync", "r_enter", "r_set_mouse_item",
@@ -55,6 +55,8 @@ CALLS = ("LBSR", "JSR")
 SPECS = ((0x00000001, 64), (0x12345678, 100), (0xDEADBEEF, 127), (0x00000000, 1), (0x7FFFFFFF, 40),
          (0xCAFEF01E, 128))   # a state that leaves 4 members below their maximum, 2 healed to it
 PTEST = 128
+# the clock's check (step N5c, lua/n1.lua N1_TIMED, src/rules/clock.c r_ttest): its random state
+TIMED = 0x0BADF00D
 
 
 def rules_inc() -> dict:
@@ -366,7 +368,27 @@ def gdata() -> str:
             + "const s8 g_armour_slots[5] = {%s};\n" % lst(nslots.sbytes(0x553E, 5))
             + "const u16 g_slot_mask[35] = {%s};\n" % lst(w & 0xFFFF for w in nslots.swords(0x1C8D, 35))
             + "const s16 g_hand_split[6] = {%s};\n" % lst(nslots.swords(0x36B0, 6))
-            + "const u8 g_feelings[%d] = {%s};\n" % (feel_end - 0x3893, lst(dg[0x3893:feel_end])))
+            + "const u8 g_feelings[%d] = {%s};\n" % (feel_end - 0x3893, lst(dg[0x3893:feel_end]))
+            + saves(dg, nslots, lst))
+
+
+def saves(dg: bytes, nslots, lst) -> str:
+    """(step N5c) the saving throws' tables: the four of ds:337A to ds:3406 as one (g_saves), where each of
+    gSaveTables' six far pointers (ds:3406) points in it, gSaveMaxLevel (ds:341E), gSaveLevelStep (ds:3424),
+    gSaveRowLength (ds:342A) and gConSaveBonus (ds:54F6, 20 bytes)"""
+    import struct
+    at = []
+    for k in range(6):
+        off, seg = struct.unpack_from("<HH", dg, 0x3406 + 4 * k)
+        if not 0x337A <= off < 0x3406:
+            raise SystemExit("nrules: gSaveTables[%d] points outside ds:337A to ds:3406" % k)
+        at.append(off - 0x337A)
+    return ("const s8 g_saves[140] = {%s};\n" % lst(nslots.sbytes(0x337A, 140))
+            + "const u8 g_save_at[6] = {%s};\n" % lst(at)
+            + "const s8 g_save_max[6] = {%s};\n" % lst(nslots.sbytes(0x341E, 6))
+            + "const s8 g_save_step[6] = {%s};\n" % lst(nslots.sbytes(0x3424, 6))
+            + "const s8 g_save_row[6] = {%s};\n" % lst(nslots.sbytes(0x342A, 6))
+            + "const s8 g_con_save[20] = {%s};\n" % lst(nslots.sbytes(0x54F6, 20)))
 
 
 def gnames() -> str:
@@ -556,7 +578,31 @@ def cmd_names() -> int:
     return 1 if bad else 0
 
 
-def cmd_check(path: str) -> int:
+def cmd_timed(path: str, fixture: Path) -> int:
+    """(step N5c) the clock on the CoCo: its rate (lua/n1.lua N1_TIMED: the ticks counted while it ran 10 s of the
+    machine's time, within a tick of 18.2065 a second) and r_ttest's words against the host build's"""
+    rows = [ln.split() for ln in Path(path).read_text().splitlines() if ln.strip()]
+    if len(rows) != 2 or rows[0][0] != "clock":
+        print("nrules: %s is not the clock's check" % path)
+        return 1
+    bad = 0
+    n, secs = int(rows[0][1]), float(rows[0][2])
+    if abs(n - 18.2065 * secs) > 1.5:
+        print("nrules: the CoCo's clock counted %d ticks in %.2f s, not %.1f" % (n, secs, 18.2065 * secs))
+        bad += 1
+    want = host("ttest", "%08x" % TIMED, fixture).split()[:83]
+    got = rows[1][1:]
+    if rows[1][0] != "%08x" % TIMED or got != want:
+        k = next((i for i, (a, b) in enumerate(zip(got, want)) if a != b), min(len(got), len(want)))
+        print("nrules: the clock's check: the CoCo's word %d is %s, the host's %s"
+              % (k, got[k] if k < len(got) else "missing", want[k] if k < len(want) else "missing"))
+        bad += 1
+    print("nrules: the CoCo's clock %d ticks in %.2f s (%.3f a second); its timed effects (%d words) %s the host "
+          "build's" % (n, secs, n / secs, len(got), "differ from" if bad else "the same as"))
+    return 1 if bad else 0
+
+
+def cmd_check(path: str, timed: str | None = None) -> int:
     sys.path.insert(0, str(ROOT / "tools"))
     import nsave
 
@@ -585,6 +631,8 @@ def cmd_check(path: str) -> int:
                   % (state, what, k, got[k] if k < len(got) else "missing", want[k] if k < len(want) else "missing"))
     print("nrules: %d checks on the CoCo (%d rolls of the dice; the party wounded and healed), %d differ from the "
           "host build" % (len(rows), rolls, bad))
+    if timed is not None:
+        bad += cmd_timed(timed, fixture)
     return 1 if bad else 0
 
 
@@ -614,8 +662,11 @@ def main(argv) -> int:
     if what == "specs":
         print(" ".join("%08x,%d" % s for s in SPECS))
         return 0
-    if what == "check" and len(argv) == 3:
-        return cmd_check(argv[2])
+    if what == "timed":
+        print("%08x" % TIMED)
+        return 0
+    if what == "check" and len(argv) in (3, 4):
+        return cmd_check(argv[2], argv[3] if len(argv) == 4 else None)
     print(__doc__)
     return 2
 

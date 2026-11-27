@@ -171,7 +171,7 @@ H_STARTED       EQU     $F0             a draw starts: the count
 H_DRAWN         EQU     $F1             a draw is on screen: the count
 H_CELL          EQU     $F2
 H_DIR           EQU     $F4
-H_FRAMES        EQU     $F6             word: vertical syncs seen
+H_FRAMES        EQU     $F6             word: vertical syncs seen (since N5c also the rules' clock: kern.c r_clock)
 H_MAGIC         EQU     $FE             "N1" once the first view is shown
 
 start   orcc    #$50
@@ -312,12 +312,10 @@ loop    lbsr    vsync
         ldx     #ptick                  the pointer moved, a press offered to the nodes: a move or a turn
         lbsr    bank
         clr     H_PT
-        tst     h_req                   a hand pressed: the rules' ClickHandSlot (step N5b3)
-        beq     @nh
-        pshs    a
-        lbsr    hand
+        pshs    a                       the rules: the clock and its effects, and a press (step N5c; a hand,
+        lbsr    hand                    ClickHandSlot, since N5b3)
         puls    a
-@nh     tst     i_req                   the inventory opened, stepped or closed: the right part again
+        tst     i_req                   the inventory opened, stepped or closed: the right part again
         beq     @nq
         pshs    a
         lbsr    panel
@@ -897,9 +895,11 @@ draw    inc     <H_STARTED
         lbsr    blocks
 @nd     inc     <H_DRAWN
         rts
-* hand: ClickHandSlot (src/rules/items.c r_click_hand: the slot, the press's line, its button); then the blocks
-* the rules changed drawn again on both screens, the pointer off the one on view meanwhile (the PC draws the block
-* on page 2 and copies it)
+* hand: once a pass, the rules' r_press (src/rules/kern.c): the clock, its effects once one is due (step N5c), and
+* the press pdisp left (h_req: a hand, ClickHandSlot; a place, the eat box, the floor; 0 none); then the view if it
+* changed, the inventory's right part if its member's table changed, else the blocks the rules changed drawn again
+* on both screens, the pointer off the one on view meanwhile (the PC draws the block on page 2 and copies it).
+* uidirty is the level change's (blocks): the rules leave it
 hand    lda     #1                      (for the harness: busy, as panel is)
         sta     H_PNL
         clr     uimask
@@ -933,7 +933,6 @@ hand    lda     #1                      (for the harness: busy, as panel is)
         lda     #1
         sta     i_req
 @z      clr     uimask
-        clr     uidirty
         bra     @x
 @bl     lda     uimask
         anda    #$3F
@@ -950,7 +949,6 @@ hand    lda     #1                      (for the harness: busy, as panel is)
         ldx     #pshon
         lbsr    bank
         clr     uimask
-        clr     uidirty
 @x      clr     H_PNL
         rts
 

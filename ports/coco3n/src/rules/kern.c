@@ -27,13 +27,59 @@ u8 k_num(char *d, s16 v)
     return n;
 }
 
-/* the kernel's two dispatching entries (src/kern/n1.asm), so its resident program stays small. r_press: a press
-   n1.asm's loop hands the rules (ptr.asm pdisp's kinds: 10 a hand, ClickHandSlot; 11 a place of the inventory,
-   ClickInventorySlot; 12 the eat box, FeedInventoryMember; 13 the floor, ClickFloorItem). r_test: the harness's checks (lua/n1.lua, H_RUL): 129
-   SetMouseItem of the buffer's first word; else the random state from its first two words, then 1 to 127 rolls of
-   r_selftest's dice or (128) r_ptest's party into the buffer; the random state's high word returned */
+/* (step N5c) the game clock from the frames: K_FRAMES counts the vertical borders (59.92 a second: 228 colour
+   clocks a line, 262 lines), the PC's tick is 18.2065 a second (the PIT's 1,193,182 Hz over 65,536), so each frame
+   adds 19,913/65,536 of a tick (0.30385; a tick every 3.29 frames, 18.207 a second). Not counted: the frames while
+   the clock is stopped (K_CLK bit 0, the harness's), and once (bit 1) the frames since the last pass, which a camp
+   menu or a level's load took. The harness's ticks (K_STEP) added */
+static u16 c_last, c_acc;
+
+void r_clock(void)
+{
+    u16 f, d, n;
+
+    f = *K_FRAMES;
+    d = f - c_last;
+    c_last = f;
+    if (*K_CLK & 3) {
+        *K_CLK &= 1;
+        d = 0;
+    }
+    while (d != 0) {
+        n = c_acc + 19913;
+        if (n < c_acc) {
+            (*K_TICKS)++;
+        }
+        c_acc = n;
+        d--;
+    }
+    if (*K_STEP != 0) {
+        *K_TICKS += *K_STEP;
+        *K_STEP = 0;
+    }
+}
+
+/* FlashPartyMembers (0EF3:0665): the member's block (or, for -1, the party's) flashed, eight frames of two ticks:
+   not drawn before N5e, so nothing here yet. The PC's clock runs meanwhile (a potion of giant strength starts its 30
+   seconds 16 ticks after the click): the rules call r_clock after it, so the time it takes is counted. The host
+   build's takes the time the PC's took (src/rules/host/main.c) */
+#ifndef RULES_HOST
+void k_flash(s8 who)
+{
+    (void)who;
+}
+#endif
+
+/* the kernel's two dispatching entries (src/kern/n1.asm), so its resident program stays small. r_press: once a pass
+   of n1.asm's loop: the clock, and the effects once one is due (step N5c); and a press it hands the rules (ptr.asm
+   pdisp's kinds: 10 a hand, ClickHandSlot; 11 a place of the inventory, ClickInventorySlot; 12 the eat box,
+   FeedInventoryMember; 13 the floor, ClickFloorItem; 0 none). The PC runs the effects after the press (RunMapLoop:
+   the input, then RunEffects). r_test: the harness's checks (lua/n1.lua, H_RUL): 129 SetMouseItem of the buffer's
+   first word; else the random state from its first two words, then 1 to 127 rolls of r_selftest's dice, (128)
+   r_ptest's party or (130) r_ttest's clock into the buffer; the random state's high word returned */
 void r_press(u8 kind, u8 slot, u8 y, u8 button)
 {
+    r_clock();
     if (kind == 10) {
         r_click_hand(slot, y, button);
     } else if (kind == 11) {
@@ -42,6 +88,9 @@ void r_press(u8 kind, u8 slot, u8 y, u8 button)
         r_eat();
     } else if (kind == 13) {
         r_click_floor(slot);
+    }
+    if (r_due < *K_TICKS) {
+        r_effects();
     }
 }
 
@@ -52,6 +101,9 @@ u16 r_test(u8 code, u16 *buf)
         return 0;
     }
     r_srand(buf[0], buf[1]);
+    if (code == 130) {
+        return r_ttest(buf);
+    }
     if (code & 0x80) {
         return r_ptest(buf);
     }

@@ -843,6 +843,52 @@ To try it: `make n1-play`, then a left click on the floor in front of the party 
 or right) takes an item lying there, another click puts the carried one down; walk a step to see it from the cell
 behind.
 
+**N5c, done (2026-11-26).** The clock and the timed effects. The PC's world runs on `gGameTicks`, 18.2 ticks a
+second, and the 16 timed effects of `gEffects` (ds:5BA8) that `RunEffects` (1414:04E7) walks on every pass of the map
+loop (whitepaper 3.1.2). The rules now have the table and its runner (`r_fx`, `r_effects`, `src/rules/clock.c`, bank
+3), with its data as the PC's (periods, first expiries, armed), and the handlers this step owns: the members' timers
+(`RunCharEffects` 1414:07CA, all ten kinds: a hand ready again, its rest after an attack, the damage shown cleared,
+giant strength's end, poison's ticks of 5 points every 30 s unless slowed, paralysis's end; a spell's end is N5f's),
+`ApplyCharEffect` (1414:05ED, its quirk at ten full places kept), `RearmCharEffects`, `ClearCharEffectSlot`,
+`AdvanceCharTimers` (at boot, from the save's ticks left), and the food (`DecayMemberState` 1414:0C82, a point a
+minute; the ring of sustenance does nothing, as on the PC). What the timers do: `DamageCharacter` (0DE8:09B9, death at
+-10, Armor's points, the armour class again, `CheckPartyWiped`), `ApplyStatusEffect` (0DE8:101A, with
+`RollMemberSave` 0D1C:059B and the saving throws' tables, generated into bank 1) and `ClearPoisonEffect` (0EF3:1CE8).
+The potions of timed effects are drunk now: giant strength, poison, cure poison (`ApplyItemEffect`'s kinds 1, 4, 8).
+The other handlers (the flights, the monsters, the blink, the door, the animated walls) are armed with the PC's
+periods and do nothing until their steps (N5d, N5e, N6).
+
+The clock. The kernel counts frames (irq, `H_FRAMES`); the rules make ticks of them (`src/rules/kern.c r_clock`):
+19,913/65,536 of a tick a frame (59.92 frames a second, the CoCo 3's 228 colour clocks a line and 262 lines, against
+the PIT's 18.2065). The ticks are kernel RAM (`K_TICKS` $1EF6) so the harness can read and set them. The PC's clock
+stops for the camp menu and a level's load: the camp's exit (`menu.asm`) and `r_level` set `K_CLK` bit 1, and the
+frames since the last pass are then not counted; bit 0 stops it (the harness's). The kernel's loop now calls the
+rules once a pass (`n1.asm hand`, with no press: kind 0), and the rules run `r_effects` only once the clock has passed
+`r_due`, the earliest armed expiry: about four times a second while the later steps' effects (the flights' period of
+3 ticks) stay armed, 4 to 5 ms each, so 2 % of the processor. The kernel's `uidirty` is now the level change's alone
+(`k_member` asks for its block through `uimask` only), so a pass that changes nothing draws nothing. A party wiped
+out ends the game as the PC does, but its message goes to the message window and a key starts the program again from
+the saved game (`k_end`, `menu.asm mend`; the PC clears the screen's lower part and returns to DOS). While the
+inventory is up, damage refreshes the party's table but not the portrait at once (the PC draws only the portrait
+then; the native kernel draws the whole right part or nothing). The program at $E000 has 32 bytes left.
+
+Proofs. Level D probes six more functions, the clock's (`T` records: `gGameTicks` and the whole `gEffects` table
+before and after, with the state, rand's state and the text): RunCharEffects, DecayMemberState, AdvanceCharTimers,
+DamageCharacter, ApplyStatusEffect and ApplyCharEffect, and every `X` record now carries the clock too. A new scene,
+"timed", drinks potions of giant strength, poison, cure poison and extra healing over five minutes of the game's
+time. 272 clock records (34 RunCharEffects, 160 DecayMemberState, 29 AdvanceCharTimers, 8 DamageCharacter, 4 ApplyStatusEffect, 37 ApplyCharEffect), and the potions now compared: 251,836 checkpoints in all, none different. The first run found one difference, 16 ticks in the timers of giant strength and cure poison: the PC flashes the member's block (FlashPartyMembers, eight frames of two ticks) before arming them, and its clock runs meanwhile; the rules now call the flash's place (`k_flash`, empty until N5e) and count the clock after it, and the X records carry the ticks after the call, which the host build's flash takes. On the CoCo, the MAME check stops the clock after the first pass (so its screens do not depend on
+when they are taken; the model takes the food's first point as the PC's first pass does) and ends with two checks of
+the clock: its rate (182 ticks in 10.00 s of the machine's time, the PC's 182.1) and r_ttest (the rules' timers on
+four members over 2,000 ticks: giant strength's end, two poisonings with their saving throws, one slowed, a cure,
+damage, the food), 83 words the same as the host build's.
+
+To try it: `make n1-play SAVE=build/levd/saves/timed.SAV` (written by `tools/nlevd.py run`): a right click on the
+first hand of the first member drinks giant strength (the character information shows strength 22 until it ends, 2.5
+to 4 minutes later, "<name> no longer has giant strength."), its second hand a potion of poison ("<name> is
+poisoned!", unless the saving throw holds: the name drawn in the poisoned colour, 5 hit points lost every 30 s with
+"<name> feels the effects of poison!" and the damage shown for a second); member 1's second hand cures it. The food
+bar in the inventory loses a point a minute.
+
 ## 5. How each piece is proven
 
 The project's rule holds here: evidence or it did not happen, and tools write the verdicts.
@@ -864,7 +910,7 @@ The project's rule holds here: evidence or it did not happen, and tools write th
 | N3 | monsters in the view: pictures pre-scaled and pre-mirrored, masked blits; their records and movement | views with monsters against the host's. Done (section 4.3) but the movement, which is the rules' (N5) |
 | M2 | the memory plan's view changes (`docs/MEMORY.md`): decorations as sprites, monsters mirrored while drawn, one window | done: every level at most 34 pages, the same proofs |
 | N4 | the interface: portraits, panels, text and fonts, the pointer (save-under on two screens), the mouse and joystick, the inventory and character screens | the playtests' menus and screens on the CoCo against the host's. Done so far: N4a, the party blocks; N4b, the message window; N4c, the pointer and the mouse; N4d, the inventory; N4e, the character information; N4f, the camp menu's frames and buttons (section 4.4) |
-| N5 | the rules: characters, items, combat, spells, monsters' turns, in native C, with the host build beside the decomp's port | level D passes on the goldens and playtests. First N5.0, the compiler bake-off (section 4.5): CMOC chosen, with its GPLv3 runtime. N5a: the banks (common and switched, farcall), the game state's pages, the kernel's services from C, the page budget; the dice and the first party rules; level D's tool (`tools/nlevd.py`), every checkpoint the same. N5a is done. N5b (section 4.5's table): N5b1 done, the saved game as the state and the kernel's tables from it; N5b2 done, the carried item; N5b3 done, the hands; N5b4 and N5b5 done, the inventory's places and the eat box; N5b6 done, the floor |
+| N5 | the rules: characters, items, combat, spells, monsters' turns, in native C, with the host build beside the decomp's port | level D passes on the goldens and playtests. First N5.0, the compiler bake-off (section 4.5): CMOC chosen, with its GPLv3 runtime. N5a: the banks (common and switched, farcall), the game state's pages, the kernel's services from C, the page budget; the dice and the first party rules; level D's tool (`tools/nlevd.py`), every checkpoint the same. N5a is done. N5b (section 4.5's table): N5b1 done, the saved game as the state and the kernel's tables from it; N5b2 done, the carried item; N5b3 done, the hands; N5b4 and N5b5 done, the inventory's places and the eat box; N5b6 done, the floor. N5c done: the clock and the timed effects |
 | N6 | the level scripts (Westwood's bytecode, 26 opcodes), timers, level state | the scripts' effects equal the decomp's on every level |
 | N7 | camp, rest, saves (native; a host tool imports a PC `EOBDATA.SAV`), character generation | a save from the PC loads and plays the same |
 | N8 | sound (the speaker effects on the DAC, `../coco3/docs/SOUND-STUDY.md`), the intro and the ending (cold, packed) | listened to by the host |

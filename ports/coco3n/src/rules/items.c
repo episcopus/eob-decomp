@@ -287,34 +287,50 @@ static const u8 *nth(const u8 *p, s8 n)
     return p;
 }
 
-/* ApplyItemEffect (0BD2:0D2D): a potion drunk from the place (its value the kind): 2 healing (2d4+2), 3 extra
-   healing (3d8+3), 5 food to 100, 6 nothing but the flash, 7 effect flag 4; then "<name> feels <the kind's word>!".
-   The PC flashes the member's block (FlashPartyMembers) and plays sound 0Ah: not drawn or played yet (N5e, N8).
-   Kinds 1 (giant strength), 4 (poison) and 8 (neutralize) arm or clear timed effects (N5c): until then such a
-   potion is not drunk. 1 for those (level D leaves them), else 0 */
+/* ApplyItemEffect (0BD2:0D2D): a potion drunk from the place (its value the kind): 1 giant strength (strength 22
+   for (1d4 + 4) times 30 s, a timer of kind 7: N5c), 2 healing (2d4+2), 3 extra healing (3d8+3), 4 poison (a
+   poisoning with a saving throw, not slowed: ApplyStatusEffect), 5 food to 100, 6 nothing but the flash, 7 effect
+   flag 4, 8 cure poison (ClearPoisonEffect); then "<name> feels <the kind's word>!", but not for poison once the
+   member is poisoned. The PC flashes the member's block (FlashPartyMembers) and plays sound 0Ah: not drawn or played
+   yet (N5e, N8): k_flash is the place it will be drawn, and the clock is counted after it, as the PC's runs through
+   it (16 ticks). The strength is only kept (k_info): the PC draws nothing for it. 0 (1 was for a potion of a later
+   step: none now) */
+static const char s_poisoned[] = "poisoned";
+
 u8 r_apply_item(u8 who, u8 slot)
 {
     struct CharRec *rec;
     s8 kind;
 
     rec = &G->chars[who];
-    kind = G->items[rec->items[slot]].value;
-    if (kind == 1 || kind == 4 || kind == 8) {
-        return 1;
-    }
     kind = take_item(who, (s8)slot);
-    if (kind == 2) {
+    if (kind != 4 && kind > 0 && kind < 9) {
+        k_flash((s8)who);
+        r_clock();
+    }
+    if (kind == 1) {
+        rec->strength = 0x16;
+        rec->strengthPct = 0;
+        k_info(who);
+        r_char_effect(who, (u32)(u16)(r_roll(1, 4, 0) + 4) * 0x222, 7, 1);
+    } else if (kind == 2) {
         r_heal(who, r_roll(2, 4, 2));
     } else if (kind == 3) {
         r_heal(who, r_roll(3, 8, 3));
+    } else if (kind == 4) {
+        r_status_effect(who, 2, s_poisoned, 0, 1, 8, 1);
+        rec->effectFlags &= ~0x80L;
     } else if (kind == 5) {
         rec->food = 100;
+        k_inv(who);
         if (*K_IMODE != 0) {
-            k_member(who);
+            r_redraw(who);
         }
     } else if (kind == 7) {
         rec->effectFlags |= 4;
-        k_member(who);
+        r_redraw(who);
+    } else if (kind == 8) {
+        r_clear_poison(who);
     }
     if (kind - 1 != 3 || (rec->status & 2) == 0) {
         say_name(who);
@@ -323,6 +339,46 @@ u8 r_apply_item(u8 who, u8 slot)
         k_msg(s_bang);
     }
     return 0;
+}
+
+/* ---- the saving throws (step N5c) */
+
+/* GetSavingThrowTarget (0A72:0006): the 1d20 to reach for class group `index` (0 also the monsters'), level or hit
+   dice `limit` and kind `offset`: the group's table at its level (at most gSaveMaxLevel, by gSaveLevelStep) in the
+   kind's row (gSaveRowLength). The PC's arithmetic is in signed bytes */
+static s8 save_target(u8 index, s8 limit, s8 offset)
+{
+    if (limit > g_save_max[index]) {
+        limit = g_save_max[index];
+    }
+    limit = (s8)(limit / g_save_step[index]);
+    limit = (s8)(limit + (s8)(g_save_row[index] * offset));
+    return g_saves[g_save_at[index] + (s16)limit];
+}
+
+/* RollMemberSave: the member's saving throw of kind `attack`: the target of its first class slot's group (a paladin
+   or ranger a fighter's), at its first level, a 1d20 at or above it. QUIRK 0D1C:0609: the constitution's bonus
+   (gConSaveBonus) is taken off for race * 2 being 3 or 5 (never: it is even, so the PC's test of those is left
+   out), or 4 (race 2) for kinds 4 and 1 */
+u8 r_member_save(u8 who, s8 attack)
+{
+    struct CharRec *rec;
+    s8 cls;
+    s16 value, level;
+
+    rec = &G->chars[who];
+    cls = g_class_slots[(u8)rec->classIndex * 4];
+    if (cls == 4 || cls == 5) {
+        cls = 0;
+    }
+    value = save_target((u8)cls, rec->levels[0], attack);
+    level = (s16)rec->race * 2;
+    if (level == 4) {
+        if (attack == 4 || attack == 1) {
+            value -= g_con_save[(u8)rec->constitution];
+        }
+    }
+    return r_roll(1, 20, 0) >= value;
 }
 
 static const char s_cannot[] = " can not use this item.\r";
