@@ -214,8 +214,11 @@ def main(argv) -> int:
             if move in ("UP", "DOWN", "LEFT", "RIGHT"):
                 tw.draw(nui.WALK_STEP if want[1] != pc else nui.WALK_BLOCKED)
                 ver += 1
-            for said in clicker.msgs:           # what the rules printed (step N5b3: a hand's item taken)
-                tw.draw(said)
+            for said in clicker.msgs:           # what the rules printed (step N5b3: a hand's item taken; None: the
+                if said is None:                # window cleared, step N5g's Rest Party)
+                    tw.clear()
+                else:
+                    tw.draw(said)
                 ver += 1
             clicker.msgs.clear()
             CARRY_ICON = nui.s8(clicker.items[clicker.mouse_item][3]) if clicker.mouse_item else 0

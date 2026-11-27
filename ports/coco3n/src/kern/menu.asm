@@ -8,9 +8,12 @@
 * (ptr.asm ptick, whose pdisp leaves a press here while c_on is set) and one pass of the PC's loop runs: the menu
 * asked for built; a press on a button flashes it and acts; else the selectable button under the pointer is the
 * one to light; then it is lit. The buttons that act: the Exits, Preferences, Game Options, and the tunes, the
-* sounds and the bar graphs (the blocks drawn again, n1.asm mpanel). The others (rest, spells, scrolls, load,
-* save, drop, quit: step N7; the mouse, which would leave keyboard play) are flashed and do nothing. On the way
-* out the option field goes back on both screens; n1.asm's camp then draws the view (DrawViewFrame).
+* sounds and the bar graphs (the blocks drawn again, n1.asm mpanel). The others (scrolls, load, save, drop, quit:
+* step N7; the mouse, which would leave keyboard play) are flashed and do nothing. On the way
+* out the option field goes back on both screens; n1.asm's camp then draws the view (DrawViewFrame). Since step
+* N5g Rest Party, Memorize Spells, Pray for Spells and the Camp menu's Exit are the rules' (src/rules/camp.c
+* r_camp, called through n1.asm mrules), and so is the camp's start (each member's last damage cleared); the rules
+* draw their screens through mserv, below.
 *
 * This code lives in the camp's page (PHYS_MENU) at $5400, above its data (M_ symbols, tools/nui.py menu_bake),
 * mapped at $4000 by n1.asm's camp; it calls the primitives of ui.asm (which leave $4000 alone) and the pointer's
@@ -24,8 +27,9 @@
         INCLUDE rules.inc               ST_BASE, R_BSS (mlsave)
 
         SECTION menucode
-        EXPORT  mcamp,mitems,mlsave,spanel,sclose
+        EXPORT  mcamp,mitems,mlsave,spanel,sclose,mserv,mlrd
         IMPORT  ptick,pshoff,pshon,uion,uband,solid,upanel,fillr,mpanel,ide_read,start,utext,vline,uioff
+        IMPORT  mrules,ushape,hline
 
 FILL            EQU     $84             gPanelFillColour, gPanelHighlight, gPanelShadow (SetUiPalette)
 HILITE          EQU     $82
@@ -48,6 +52,7 @@ u_pa            EQU     $104F
 u_pb            EQU     $1050
 u_pf            EQU     $1051
 u_pnf           EQU     $1052
+u_solid         EQU     $104E           ushape: 1 through the solid tables
 * the camp's scratch
 m_i             EQU     $1FB0           a button
 m_n             EQU     $1FB1           a count
@@ -79,6 +84,8 @@ m_par           EQU     $1FCF           and the pixel's place: 0 the high nibble
 mcamp   lda     #1
         sta     c_on
         clr     c_prs
+        lda     #$FE                    (step N5g) the start's: the members' last damage and actions cleared
+        lbsr    mr
         lbsr    pshoff                  SaveOptionField, from the screen on view (pshoff maps it)
         ldx     #$6000+120*160
         ldu     #M_SAVE
@@ -197,7 +204,14 @@ flash   lda     #1
 
 * act: what button m_i does (RunCampMenu's switch)
 act     lda     m_i
-        cmpa    #6                      the Exits: from the Camp, out; from the others, the Camp
+        cmpa    #3                      (step N5g) Rest Party, Memorize Spells, Pray for Spells: the rules'
+        bhs     @nr
+        bsr     mr
+        clr     c_next                  nextMenu MENU_CAMP
+        tstb                            CampLoop's 1 (monsters near): out of the camp
+        bne     @out
+        rts
+@nr     cmpa    #6                      the Exits: from the Camp, out; from the others, the Camp
         beq     @ex
         cmpa    #11
         beq     @ex
@@ -230,9 +244,10 @@ act     lda     m_i
         sta     c_next
         rts
 @ex     tst     c_cur
-        beq     @out
+        beq     @ec
         clr     c_next
         rts
+@ec     bsr     mr                      (step N5g) the Camp's Exit: the rules' box while the party needs rest
 @out    lda     #1                      out of the camp: the option field back on both screens
         sta     H_CMP
         lbsr    pshoff
@@ -241,6 +256,16 @@ act     lda     m_i
         lbsr    mhid
         lbsr    frest
         clr     c_on
+        rts
+* mr (step N5g): r_camp(A) (src/rules/camp.c) through n1.asm mrules; B its answer
+mr      tfr     a,b
+        lda     #1                      busy for the harness until a screen waits for a press (mserv sinput)
+        sta     H_CMP
+        clra
+        pshs    d
+        ldx     #R_CAMP
+        jsr     mrules
+        leas    2,s
         rts
 frest   ldx     #$6000+120*160          DrawOptionField: M_SAVE to lines 120 to 143 of the screen mapped
         ldu     #M_SAVE
@@ -334,16 +359,32 @@ build   sta     m_m
         lda     #1
         sta     H_CMP
         lbsr    mhid
+        lda     m_m                     the menu's window (M_MWIN: x, y, w, h)
+        lsla
+        lsla
+        ldx     #M_MWIN
+        leax    a,x
+        stx     m_wp
         lda     #FILL
         sta     u_col
-        ldx     #0
-        ldy     #175
+        ldb     ,x                      fillr(x, x + w - 1, y, y + h - 1)
         clra
-        ldb     #143
+        addb    2,x
+        adca    #0
+        subd    #1
+        tfr     d,y
+        ldb     ,x
+        clra
+        pshs    d
+        lda     1,x
+        ldb     1,x
+        addb    3,x
+        decb
+        puls    x
         lbsr    fillr
         clr     m_f
         clr     m_s
-        ldx     #M_WIN
+        ldx     m_wp
         lbsr    framed
         lda     m_m
         lbsr    mrec
@@ -368,47 +409,79 @@ build   sta     m_m
         inc     m_i
         dec     m_n
         bne     @b
-        lbsr    pshoff                  copied, 8 lines at a time through M_BUF
-        clr     m_r
-@ch     lbsr    mhid
-        lbsr    @ln
+        ldx     m_wp                    the window copied to the screen on view
+        lda     ,x
+        lsra
+        sta     m_cc
+        lda     1,x
+        sta     m_cy
+        lda     2,x
+        lsra
+        sta     m_cw
+        lda     3,x
+        sta     m_ch
+        clr     m_dir
+
+* mcopy: CopyRegion: bytes m_cc to m_cc + m_cw - 1 of lines m_cy to m_cy + m_ch - 1, m_dir 0 from the hidden screen
+* to the one on view (the PC's page 2 to 0), 1 the other way; 8 lines at a time through M_BUF, the pointer off
+mcopy   lbsr    pshoff
+@ch     lda     m_ch
+        beq     @x
+        cmpa    #8
+        bls     @n
+        lda     #8
+@n      sta     m_cn
+        lda     m_dir
+        bsr     @src
+        bsr     @adr
         ldu     #M_BUF
-        lbsr    @rd
-        lbsr    mshw
-        lbsr    @ln
+        lda     m_cn
+        sta     m_k
+@rl     ldb     m_cw
+        pshs    x
+@rb     lda     ,x+
+        sta     ,u+
+        decb
+        bne     @rb
+        puls    x
+        leax    160,x
+        dec     m_k
+        bne     @rl
+        lda     m_dir
+        eora    #1
+        bsr     @src
+        bsr     @adr
         ldu     #M_BUF
-        lbsr    @wr
-        lda     m_r
-        adda    #8
-        sta     m_r
-        cmpa    #144
-        blo     @ch
-        lbra    pshon
-@ln     lda     m_r
+        lda     m_cn
+        sta     m_k
+@wl     ldb     m_cw
+        pshs    x
+@wb     lda     ,u+
+        sta     ,x+
+        decb
+        bne     @wb
+        puls    x
+        leax    160,x
+        dec     m_k
+        bne     @wl
+        lda     m_cy
+        adda    m_cn
+        sta     m_cy
+        lda     m_ch
+        suba    m_cn
+        sta     m_ch
+        bra     @ch
+@x      lbra    pshon
+@src    tsta                            0 the hidden screen, 1 the one on view, mapped
+        lbeq    mhid
+        lbra    mshw
+@adr    lda     m_cy
         ldb     #160
         mul
         addd    #$6000
+        addb    m_cc
+        adca    #0
         tfr     d,x
-        lda     #8
-        sta     m_k
-        rts
-@rd     ldb     #44
-@r      ldy     ,x++
-        sty     ,u++
-        decb
-        bne     @r
-        leax    72,x
-        dec     m_k
-        bne     @rd
-        rts
-@wr     ldb     #44
-@v      ldy     ,u++
-        sty     ,x++
-        decb
-        bne     @v
-        leax    72,x
-        dec     m_k
-        bne     @wr
         rts
 
 * nodes: DrawListNode(A, B bit 2 first, bit 1 highlight, bit 0 second) on the screen mapped; A $FF nothing
@@ -517,8 +590,8 @@ framed  stx     m_fr
         ldb     m_y2
         lbra    upanel
 
-* mshad: DrawShadowText(m_str, u_x, u_y, u_col, 0) in the 8 by 8 font: the shadow in 0Ch at (x - 1, y),
-* (x - 1, y + 1) and (x, y + 1), then the text
+* mshad: DrawShadowText(m_str, u_x, u_y, u_col, m_sbg) in the 8 by 8 font: the shadow in 0Ch at (x - 1, y) on m_sbg
+* (step N5g; 0 none), (x - 1, y + 1) and (x, y + 1), then the text
 mshad   lda     u_col
         pshs    a
         lda     #DARK
@@ -526,7 +599,10 @@ mshad   lda     u_col
         ldd     u_x
         subd    #1
         std     u_x
+        lda     m_sbg
+        sta     m_bg
         lbsr    mtext
+        clr     m_bg
         inc     u_y
         lbsr    mtext
         ldd     u_x
@@ -537,18 +613,29 @@ mshad   lda     u_col
         puls    a
         sta     u_col
 
-* mtext: the string m_str at (u_x, u_y) in u_col, the 8 by 8 font (M_FONT: a byte a line), set pixels only
-* (gDrawText with no background), each line's colour by its solid table (ui.asm uband, solid). A glyph's blank
-* lines are skipped, and a line ends at its last set pixel
+* mtext: the string m_str at (u_x, u_y) in u_col, the 8 by 8 font (M_FONT: a byte a line), set pixels only, or
+* (m_bg not 0, step N5g) the others in m_bg (gDrawText, DrawGlyph's back), each line's colour by its solid table
+* (ui.asm uband, solid); a CR (0Dh) back to u_x and 8 lines down (step N5g). Without a background a glyph's blank
+* lines are skipped
 mtext   ldx     m_str
         stx     m_p
         ldd     u_x
         std     m_cx
+        lda     u_y
+        sta     m_ly
 @ch     ldx     m_p
         ldb     ,x+
         lbeq    @x
         stx     m_p
-        andb    #$7F
+        cmpb    #$0D
+        bne     @gl
+        ldd     u_x
+        std     m_cx
+        lda     m_ly
+        adda    #8
+        sta     m_ly
+        bra     @ch
+@gl     andb    #$7F
         lda     #8
         mul
         addd    #M_FONT
@@ -557,9 +644,11 @@ mtext   ldx     m_str
 @row    ldx     m_g
         ldb     m_k
         lda     b,x
-        beq     @nl                     a blank line
-        sta     m_bits
-        ldb     u_y
+        bne     @hv
+        tst     m_bg
+        lbeq    @nl                     a blank line
+@hv     sta     m_bits
+        ldb     m_ly
         addb    m_k
         stb     m_yy
         lbsr    uband
@@ -571,7 +660,16 @@ mtext   ldx     m_str
         lsla
         lsla
         sta     m_hi
-        ldb     m_yy
+        ldb     m_bg
+        beq     @nb
+        lbsr    solid
+        sta     m_b1
+        lsla
+        lsla
+        lsla
+        lsla
+        sta     m_bhi
+@nb     ldb     m_yy
         lda     #160
         mul
         addd    #$6000
@@ -587,8 +685,10 @@ mtext   ldx     m_str
         bcc     @ev
         com     m_par
 @ev     ldb     m_bits
+        lda     #8
+        sta     m_pn
 @px     lslb
-        bcc     @nx
+        bcc     @off
         tst     m_par
         bne     @lo
         lda     ,u
@@ -600,15 +700,33 @@ mtext   ldx     m_str
         anda    #$F0
         ora     m_s1
         sta     ,u
+        bra     @nx
+@off    tst     m_bg                    a clear pixel: the background, when there is one
+        beq     @nx
+        tst     m_par
+        bne     @lb
+        lda     ,u
+        anda    #$0F
+        ora     m_bhi
+        sta     ,u
+        bra     @nx
+@lb     lda     ,u
+        anda    #$F0
+        ora     m_b1
+        sta     ,u
 @nx     com     m_par
         bne     @np
         leau    1,u
-@np     tstb
+@np     tst     m_bg
+        bne     @cn
+        tstb                            no background: the line ends at its last set pixel
+        beq     @nl
+@cn     dec     m_pn
         bne     @px
 @nl     inc     m_k
         lda     m_k
         cmpa    #8
-        blo     @row
+        lblo    @row
         ldd     m_cx
         addd    #8
         std     m_cx
@@ -830,6 +948,42 @@ mlsave  clr     <ide_lba
         bsr     mbank
         bcs     mfail
         rts
+* mlrd (step N5g): the rules' k_mread (n1.asm kmrd, through kserv): X = their buffer, its first byte the level: the
+* level's sector of LEVMON.BIN (the card's eighth file: a sector a level, its 30 monster records and speed pairs)
+* into CBUF, 436 bytes of it into the buffer
+ml_d    FDB     0
+ml_n    FCB     0
+mlrd    stx     ml_d
+        lda     ,x
+        sta     ml_n
+        clr     <ide_lba
+        clr     <ide_lba+1
+        lda     #1
+        sta     <ide_lba+2
+        ldx     #CBUF
+        ldb     #1
+        lbsr    ide_read
+        bcs     @x
+        ldb     ml_n
+        decb
+        clra
+        addd    CBUF+224+14
+        std     <ide_lba+1
+        lda     CBUF+224+13
+        adca    #0
+        sta     <ide_lba
+        ldx     #CBUF
+        ldb     #1
+        lbsr    ide_read
+        bcs     @x
+        ldx     #CBUF
+        ldu     ml_d
+        ldy     #436
+@c      lda     ,x+
+        sta     ,u+
+        leay    -1,y
+        bne     @c
+@x      rts
 * mbank: A = a physical block: 16 sectors from ide_lba into it, through slot 3 (put back after); carry on a fault
 mbank   ldb     $FFA3
         pshs    b
@@ -1059,3 +1213,233 @@ sclose  lbsr    uion
         cmpa    #18
         lblo    @sec
 @x      rts
+
+* ---- the camp's screens (step N5g): the rules' drawing (src/rules/kern.c c_build and the others, through rcom.asm
+* k_camp and n1.asm kcamp, which maps this page at $4000). X = the rules' block, copied into M_ARG first (the rules'
+* pages are mapped until a screen is); its first byte the service: 1 BuildMenuButtons, 2 DrawListNode, 3 a string
+* (DrawShadowText or gDrawText), 4 gFillRect, 5 CopyRegion, 6 DrawFramedPanel, 7 the disabled icons, 8 DrawBox, 9 the
+* input, 10 the message window cleared. A page 0 is the screen on view (the pointer off it meanwhile), 2 the hidden one
+m_ly    FCB     0                       mtext's line
+m_bg    FCB     0                       mtext's background (0 none)
+m_sbg   FCB     0                       mshad's first pass's background
+m_b1    FCB     0                       the background's slot, low and high
+m_bhi   FCB     0
+m_pn    FCB     0                       the glyph line's pixels left
+m_wp    FDB     0                       build's window
+m_cc    FCB     0                       mcopy's first byte, line, bytes, lines, direction, lines this pass
+m_cy    FCB     0
+m_cw    FCB     0
+m_ch    FCB     0
+m_dir   FCB     0
+m_cn    FCB     0
+m_pg    FCB     0                       the page drawn on
+m_lf    FDB     0                       the frame the pointer last moved at
+m_n2    FCB     0
+mblky   FCB     2,$36,$6A               gMemberBoxTop: the members' blocks' first lines, by row
+
+mserv   ldu     #M_ARG
+        ldb     #100
+@c      lda     ,x+
+        sta     ,u+
+        decb
+        bne     @c
+        lbsr    uion
+        lda     M_ARG
+        cmpa    #9
+        lbeq    sinput
+        ldb     #1
+        stb     H_CMP
+        cmpa    #1
+        lbne     @o2
+        lda     M_ARG+1                 BuildMenuButtons(menu), the header M_ARG+3
+        lbra    build
+@o2     cmpa    #2
+        lbne     @o3
+        lda     M_ARG+3                 DrawListNode(button, mode) on the page
+        lbsr     spage
+        lda     M_ARG+1
+        ldb     M_ARG+2
+        lbsr    nodes
+        lbra     sdone
+@o3     cmpa    #3
+        lbne     @o4
+        lda     M_ARG+1                 the string M_ARG+8 at (x, y) in the colour, with its shadow or plain, on the
+        lbsr     spage                   background given (0 none)
+        ldd     M_ARG+5
+        std     u_x
+        lda     M_ARG+7
+        sta     u_y
+        lda     M_ARG+3
+        sta     u_col
+        ldx     #M_ARG+8
+        stx     m_str
+        lda     M_ARG+4
+        tst     M_ARG+2
+        beq     @pl
+        sta     m_sbg
+        lbsr    mshad
+        clr     m_sbg
+        lbra     sdone
+@pl     sta     m_bg
+        lbsr    mtext
+        clr     m_bg
+        lbra     sdone
+@o4     cmpa    #4
+        lbne     @o5
+        lda     M_ARG+1                 gFillRect(x1, y1, x2, y2, colour) on the page
+        lbsr     spage
+        lda     M_ARG+2
+        sta     u_col
+        ldx     M_ARG+3
+        ldy     M_ARG+6
+        lda     M_ARG+5
+        ldb     M_ARG+8
+        lbsr    fillr
+        lbra     sdone
+@o5     cmpa    #5
+        lbne     @o6
+        lda     M_ARG+1                 CopyRegion(col, y, cols, h): 8-pixel columns, 4 bytes each
+        sta     m_dir
+        lda     M_ARG+2
+        lsla
+        lsla
+        sta     m_cc
+        lda     M_ARG+3
+        sta     m_cy
+        lda     M_ARG+4
+        lsla
+        lsla
+        sta     m_cw
+        lda     M_ARG+5
+        sta     m_ch
+        lbra    mcopy
+@o6     cmpa    #6
+        lbne     @o7
+        lda     M_ARG+1                 DrawFramedPanel(x, y, w, h, first, second) on the page
+        lbsr     spage
+        lda     M_ARG+2
+        sta     m_f
+        lda     M_ARG+3
+        sta     m_s
+        ldx     #M_ARG+4
+        lbsr    framed
+        lbra     sdone
+@o7     cmpa    #7
+        lbeq    sdis
+        cmpa    #8
+        lbeq    sbox
+        cmpa    #10
+        lbeq    smclr
+        rts
+
+* spage: A = the page: 0 the screen on view, mapped with the pointer off it; 2 the hidden one. sdone: the pointer
+* back on the one on view
+spage   sta     m_pg
+        tsta
+        lbne    mhid
+        lbsr    pshoff
+        lbra    mshw
+sdone   tst     m_pg
+        lbeq    pshon
+        rts
+
+* sinput: a frame waited (wait 1 or 2) and the pointer moved once a frame (ptr.asm ptick, whose pdisp leaves a press
+* in c_prs while the camp is up); B the press (1 the left button, 2 the right, 0 none), taken unless wait is 2. Wait 1
+* is a screen's wait for a press: the camp is idle (H_CMP 0) for the harness; the others (the rest's and a message
+* box's polling) are busy
+sinput  lda     M_ARG+1
+        cmpa    #1
+        bne     @bz
+        clr     H_CMP
+        bra     @wt
+@bz     lda     #1
+        sta     H_CMP
+@wt     tst     M_ARG+1
+        beq     @nw
+        ldd     <H_FRAMES
+@w      cmpd    <H_FRAMES
+        beq     @w
+@nw     ldd     <H_FRAMES
+        cmpd    m_lf
+        beq     @p
+        std     m_lf
+        lbsr    ptick
+@p      clra
+        ldb     c_prs
+        lda     M_ARG+1
+        cmpa    #2
+        beq     @k
+        clr     c_prs
+@k      clra
+        rts
+
+* sdis: SelectPartyMember's four gDisabledMemberIcon (M_DIS, 16 by 8) over member M_ARG+1's block, at
+* gMemberBoxColumn * 8 + 16 k, gMemberBoxTop, on the screen on view
+sdis    clra
+        lbsr     spage
+        clr     u_solid
+        lda     M_ARG+1
+        lsra
+        ldx     #mblky
+        lda     a,x
+        sta     u_y
+        ldb     M_ARG+1
+        bitb    #1
+        bne     @o
+        ldd     #184
+        lbra     @x
+@o      ldd     #256
+@x      std     u_x
+        lda     #4
+        sta     m_n2
+@i      ldx     #M_DISR
+        lbsr    ushape
+        ldd     u_x
+        addd    #16
+        std     u_x
+        dec     m_n2
+        bne     @i
+        lbra     sdone
+
+* sbox: DrawBox(x1, y1, x2, y2, colour): top, bottom, left, right, on the screen on view
+sbox    clra
+        lbsr    spage
+        lda     M_ARG+1
+        sta     u_col
+        ldx     M_ARG+2
+        ldy     M_ARG+5
+        lda     M_ARG+4
+        lbsr    hline
+        ldx     M_ARG+2
+        ldy     M_ARG+5
+        lda     M_ARG+7
+        lbsr    hline
+        ldx     M_ARG+2
+        lda     M_ARG+4
+        ldb     M_ARG+7
+        lbsr    vline
+        ldx     M_ARG+5
+        lda     M_ARG+4
+        ldb     M_ARG+7
+        lbsr    vline
+        lbra    sdone
+
+* smclr: SetTextWindowAndClear(7): the message window (x 8 to 279, lines 179 to 196) filled in gTextAttr2 (0Ch) on
+* both screens, its cursor at the start (text.asm t_col, t_row)
+smclr   clra
+        lbsr    spage
+        lbsr     @f
+        lbsr    sdone
+        lda     #2
+        lbsr    spage
+        lbsr     @f
+        clr     $1800
+        clr     $1801
+        rts
+@f      lda     #$0C
+        sta     u_col
+        ldx     #8
+        ldy     #279
+        lda     #179
+        ldb     #196
+        lbra    fillr

@@ -35,6 +35,7 @@ R_PRESS         EQU     $8021           r_press(kind, slot, y, button): a press 
 R_TEST          EQU     $8024           r_test(code, buffer): the harness's checks (H_RUL)
 R_LEVEL         EQU     $8027           r_level(n): a level entered: its cells' lists, the view's (src/rules/floor.c)
 R_BOOT          EQU     $802A           r_boot(): the last of the kernel's boot (src/rules/rcom.asm, step N5e)
+R_CAMP          EQU     $802D           r_camp(button): the camp menu's buttons that are the rules' (src/rules/camp.c, step N5g)
 * the game state's blocks (src/rules/state.h struct GameState), then the rules' own
 ST_BASE         EQU     $A000           the characters, the header, the items, the options, the spell items
 ST_MONS         EQU     $C1B0           the saved game's monsters of its level (step N5d: 840 bytes, state.h)

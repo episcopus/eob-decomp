@@ -137,3 +137,16 @@ const u8 *r_spell_label(u8 k)
 {
     return spell(k);
 }
+
+/* (step N5g) a spell's name as r_spell_label gives it, copied (for a bank that may not read this one's constants) */
+void r_spell_copy(u8 k, char *buf)
+{
+    const u8 *s;
+    u8 n;
+
+    s = spell(k);
+    for (n = 0; s != 0 && s[n] != 0 && n < 30; n++) {
+        buf[n] = (char)s[n];
+    }
+    buf[n] = 0;
+}

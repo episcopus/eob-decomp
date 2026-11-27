@@ -192,3 +192,125 @@ u16 r_test(u8 code, u16 *buf)
     }
     return r_selftest(buf, code);
 }
+
+/* (step N5g) the camp's drawing, packed for the kernel (src/kern/menu.asm mserv: the block copied into the camp's page
+   before it maps a screen, so a string may be in the caller's bank); the host build's k_camp draws nothing */
+static u8 cb[100];
+
+static u8 put_str(u8 at, const u8 *s)
+{
+    while (*s != 0 && at < 98) {
+        cb[at++] = *s++;
+    }
+    cb[at] = 0;
+    return at;
+}
+
+void c_build(u8 menu, u8 colour, const u8 *head)
+{
+    cb[0] = 1;
+    cb[1] = menu;
+    cb[2] = colour;
+    put_str(3, head);
+    k_camp(cb);
+}
+
+void c_node(u8 button, u8 mode, u8 page)
+{
+    cb[0] = 2;
+    cb[1] = button;
+    cb[2] = mode;
+    cb[3] = page;
+    k_camp(cb);
+}
+
+void c_text(u8 page, u8 shadow, u8 colour, u8 back, s16 x, u8 y, const u8 *s)
+{
+    cb[0] = 3;
+    cb[1] = page;
+    cb[2] = shadow;
+    cb[3] = colour;
+    cb[4] = back;
+    cb[5] = (u8)((u16)x >> 8);
+    cb[6] = (u8)x;
+    cb[7] = y;
+    put_str(8, s);
+    k_camp(cb);
+}
+
+void c_fill(u8 page, u8 colour, s16 x1, u8 y1, s16 x2, u8 y2)
+{
+    cb[0] = 4;
+    cb[1] = page;
+    cb[2] = colour;
+    cb[3] = (u8)((u16)x1 >> 8);
+    cb[4] = (u8)x1;
+    cb[5] = y1;
+    cb[6] = (u8)((u16)x2 >> 8);
+    cb[7] = (u8)x2;
+    cb[8] = y2;
+    k_camp(cb);
+}
+
+/* CopyRegion: dir 0 the hidden screen to the one on view (the PC's page 2 to 0), 1 the other way; in 8-pixel columns */
+void c_copy(u8 dir, u8 col, u8 y, u8 cols, u8 h)
+{
+    cb[0] = 5;
+    cb[1] = dir;
+    cb[2] = col;
+    cb[3] = y;
+    cb[4] = cols;
+    cb[5] = h;
+    k_camp(cb);
+}
+
+void c_frame(u8 page, u8 x, u8 y, u8 w, u8 h, u8 first, u8 second)
+{
+    cb[0] = 6;
+    cb[1] = page;
+    cb[2] = first;
+    cb[3] = second;
+    cb[4] = x;
+    cb[5] = y;
+    cb[6] = w;
+    cb[7] = h;
+    k_camp(cb);
+}
+
+/* SelectPartyMember's four gDisabledMemberIcon over the member's block, on the screen on view */
+void c_disable(u8 who)
+{
+    cb[0] = 7;
+    cb[1] = who;
+    k_camp(cb);
+}
+
+/* DrawBox: the rectangle's four sides, on the screen on view */
+void c_box(u8 colour, s16 x1, s16 y1, s16 x2, s16 y2)
+{
+    cb[0] = 8;
+    cb[1] = colour;
+    cb[2] = (u8)((u16)x1 >> 8);
+    cb[3] = (u8)x1;
+    cb[4] = (u8)y1;
+    cb[5] = (u8)((u16)x2 >> 8);
+    cb[6] = (u8)x2;
+    cb[7] = (u8)y2;
+    k_camp(cb);
+}
+
+/* the pointer moved (once a frame: wait 1 waits for the next frame; 2 the same, the press left for the next call) and
+   the press since the last call (1 the left button, 2 the right, 0 none) */
+u8 c_input(u8 wait)
+{
+    cb[0] = 9;
+    cb[1] = wait;
+    return k_camp(cb);
+}
+
+/* SetTextWindowAndClear(7): the message window cleared on both screens, its cursor at the start */
+void c_msgclear(void)
+{
+    cb[0] = 10;
+    k_camp(cb);
+}

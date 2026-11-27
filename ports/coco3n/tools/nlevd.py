@@ -78,6 +78,13 @@ PROBES = (
     ("CastSpellOnTarget", "E0EF3", "s16 CastSpellOnTarget(farptr rec)"),
     ("TurnUndead", "E0D1C", "void TurnUndead(void)"),
     ("UseWandItem", "E0BD2", "void UseWandItem(s16 who, s16 slot)"),
+    # the camp's screens (step N5g), and the input they read
+    ("SelectPartyMember", "EOV1", "s16 SelectPartyMember(s16 message)"),
+    ("SpellSlotScreen", "EOV1", "void SpellSlotScreen(s16 who, s16 pray)"),
+    ("CampLoop", "EOV6", "s16 CampLoop(void)"),
+    ("SortSpellSlots", "E0EF3", "void SortSpellSlots(s16 who)"),
+    ("DispatchKeyWait", "E16A5", "s16 DispatchKeyWait(farptr head)"),
+    ("ReadKey", "port/asm/E1AAD", "/*@ 1AAD:038E */ s16 ReadKey(void)"),
 )
 # faults of the decomp's port that level D's copy corrects, until the decomp's own fix: (unit, the generated text,
 # what replaces it, why); a patch that finds nothing stops the build (fixed in the decomp: drop it). None now. The
@@ -120,7 +127,7 @@ def cmd_build() -> int:
     replaced = []
     texts = {}                                  # a unit's text, with every probed function of it renamed
     for name, unit, line in PROBES:
-        src = REPO / "build" / "port" / "gen" / (unit + ".c")
+        src = REPO / (unit + ".c") if "/" in unit else REPO / "build" / "port" / "gen" / (unit + ".c")
         text = texts.get(unit) or src.read_text()
         n = len(re.findall(r"^%s$" % re.escape(line), text, re.M))
         if n != 1:
@@ -139,18 +146,18 @@ def cmd_build() -> int:
         replaced.append(unit)
         print("nlevd: %s patched %d times: %s" % (unit, n, why))
     for unit, text in texts.items():
-        dst = gen / (unit + ".c")
+        dst = gen / (Path(unit).name + ".c")
         if not dst.exists() or dst.read_text() != text:
             dst.write_text(text)
-    keep = [o for o in objs if not any(o.endswith("/gen/%s.o" % u) for u in replaced)]
+    keep = [o for o in objs if not any(o.endswith(("/%s.o" % u) if "/" in u else ("/gen/%s.o" % u)) for u in replaced)]
     if len(keep) != len(objs) - len(set(replaced)):
         print("nlevd: the port's objects have no %s" % ", ".join(replaced))
         return 1
     new = []
-    for c in sorted(set(gen / (u + ".c") for u in replaced)) + [PROBE]:
+    for c in sorted(set(gen / (Path(u).name + ".c") for u in replaced)) + [PROBE]:
         o = OUT / "obj" / (c.stem + ".o")
         o.parent.mkdir(parents=True, exist_ok=True)
-        extra = ["-Wno-unused-parameter"] if c != PROBE else []
+        extra = ["-Wno-unused-parameter", "-Iport/asm"] if c != PROBE else []
         subprocess.run(["cc"] + CFLAGS + extra + ["-c", "-o", str(o), str(c)], cwd=REPO, check=True)
         new.append(str(o))
     subprocess.run(["cc", "-o", str(EXE)] + keep + new + ["build/port/obj/port/platform/null.o",
@@ -390,6 +397,72 @@ def spells_clicks(hands) -> str:
     return out + "shot after\n"
 
 
+# (step N5g) the camp's scenes: the camp opened (its icon), its buttons, the member picker's blocks, the spell screen's
+# tabs, rows, Clear and Exit, and the yes and no of AskYesNo (tools/nui.py's places)
+CAMP = (300, 185)
+C_REST, C_MEM, C_PRAY, C_EXIT = (60, 27), (60, 44), (60, 61), (148, 129)
+BLOCK = {0: (210, 25), 1: (280, 25), 2: (210, 75), 3: (280, 75)}
+TAB = {k: (20 + 32 * k, 25) for k in range(5)}
+CLEAR, S_EXIT, YES, NO = (30, 132), (148, 132), (32, 64), (144, 64)
+
+
+def row(r: int) -> tuple:
+    return (40, 54 + 9 * r)
+
+
+def clicks(*places, wait=1500) -> str:
+    return "".join("click %d %d\nwait %d\n" % (x, y, wait) for x, y in places)
+
+
+def camp_save(base: bytes, kind: str) -> bytes:
+    """the camp's scenes' saves: "camp-mage" the fixture; "camp-cleric" members 0, 2 and 3 wounded (10 of 24, 5 of
+    17, 9 of 18 hit points); "camp-poison" member 2 poisoned, 1 wounded, 3 starving; "camp-none" member 1 a paladin of
+    level 3, member 2's spell book another item; "camp-dead" the mages dead and the clerics starving"""
+    s = bytearray(base)
+    if kind == "camp-cleric":
+        for who, hp in ((0, 10), (2, 5), (3, 9)):
+            s[CHAR * who + 0x1B] = hp
+    elif kind == "camp-poison":
+        s[CHAR * 2 + 1] |= 2
+        s[CHAR * 1 + 0x1B] = 12
+        s[CHAR * 3 + 0x23] = 0
+    elif kind == "camp-none":
+        s[CHAR * 1 + 0x20] = 2
+        s[CHAR * 1 + 0x24] = 3
+        book = s[CHAR * 2 + 0x77 + 2] | s[CHAR * 2 + 0x77 + 3] << 8
+        s[ITEMS + ITEM * book + 4] = 28
+    elif kind == "camp-dead":
+        for who in (2, 3):
+            s[CHAR * who + 0x1B] = 0
+        for who in (0, 1):
+            s[CHAR * who + 0x23] = 0
+    return bytes(s)
+
+
+def camp_clicks(kind: str) -> str:
+    if kind == "camp-mage":
+        return (clicks(CAMP, C_MEM, BLOCK[3]) + clicks(row(0), row(1), row(0), TAB[1], row(0), TAB[2], TAB[4], TAB[0],
+                                                       CLEAR, row(2), row(3), (40, 110), S_EXIT)
+                + clicks(C_MEM, BLOCK[2]) + clicks(row(0), row(0), row(3), S_EXIT)
+                + clicks(C_EXIT, wait=4000) + clicks(CAMP, C_REST, wait=2000) + "wait 20000\n"
+                + clicks(C_EXIT) + "shot after changed\n")
+    if kind == "camp-cleric":
+        return (clicks(CAMP, C_PRAY, BLOCK[0]) + clicks(row(1), row(1), row(1), row(0), row(2), TAB[1], TAB[0], S_EXIT)
+                + clicks(C_PRAY, BLOCK[1]) + clicks(row(1), row(1), row(1), row(1), S_EXIT)
+                + clicks(C_REST, YES, wait=2000) + "wait 30000\n" + clicks(C_EXIT) + "shot after changed\n")
+    if kind == "camp-poison":
+        return (clicks(CAMP, C_REST, NO, C_REST, YES, wait=2000) + clicks(NO, wait=2000) + clicks(YES, wait=2000)
+                + "wait 20000\n" + clicks(NO, wait=3000) + clicks(C_EXIT) + "shot after changed\n")
+    if kind == "camp-none":
+        return (clicks(CAMP, C_MEM, BLOCK[2], wait=2000) + "wait 3000\n" + clicks(C_PRAY, BLOCK[1], wait=2000)
+                + "wait 3000\n" + clicks(C_EXIT) + "shot after changed\n")
+    return (clicks(CAMP, C_MEM, wait=2000) + "wait 3000\n" + clicks(C_PRAY, wait=2000) + "wait 3000\n"
+            + clicks(C_EXIT) + "shot after changed\n")
+
+
+CAMP_SCENES = ("camp-mage", "camp-cleric", "camp-poison", "camp-none", "camp-dead")
+
+
 def fresh_save(base: bytes) -> bytes:
     """(step N5d) the fixture save with no level saved (gSavedLevels 0): LoadLevel makes level 1's monsters from its
     file (InitMonster), as a new game's"""
@@ -506,7 +579,8 @@ def scenes(replay) -> tuple[list, dict]:
                                                                  "shot after changed\n"),
                                ("fresh", fresh_save(base), "wait 20000\nshot after\n"),
                                ("melee", melee_save(base), melee_clicks())) + tuple(
-                               (name, spells_save(base, hands), spells_clicks(hands)) for name, hands in spell_scenes()):
+                               (name, spells_save(base, hands), spells_clicks(hands)) for name, hands in spell_scenes()) + tuple(
+                               (k, camp_save(base, k), camp_clicks(k)) for k in CAMP_SCENES):
         sp = saves / (name + ".SAV")
         sp.write_bytes(save)
         dirs[name] = replay.game_dir(OUT / ("scene-%s-game" % name), sp)

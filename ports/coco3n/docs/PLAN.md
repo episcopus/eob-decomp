@@ -1014,6 +1014,38 @@ check moved from bank 1 (full) to bank 3 (`enter.c`). Not done: the lists 2a and
 the character information up), the camp's memorizing and praying (the fixture's members have no spell memorized, so
 nothing can be cast from the panel yet), and the panel's own check in MAME (the model does not draw it).
 
+**N5g, the camp's spells and rest (2026-11-27).** The camp menu's Rest Party, Memorize Spells and Pray for Spells,
+and its Exit's "Your party needs to rest to gain spells.", are the rules' now: the kernel's camp loop (`menu.asm`)
+calls `r_camp` (`src/rules/camp.c`) through a resident trampoline (`n1.asm mrules`, which maps the camp's page back
+after), and the rules run the PC's screens as its loops do, drawing through new services of the camp's page (`mserv`:
+BuildMenuButtons for menus 3 to 5, DrawListNode, DrawShadowText and gDrawText with line breaks and a background,
+gFillRect, CopyRegion both ways, DrawFramedPanel, the disabled marks, DrawBox, the message window cleared, the input
+once a frame). SelectPartyMember (`select.c`) marks the members who cannot be picked and takes a press on a
+candidate's block; SpellSlotScreen (`slots.c`, with BuildSpellSlots and SpendSpellSlot on eov1's globals kept in the
+PC's order, `r_cs`, and its tables as one) shows the five levels' tabs, the spells the book or the prayer offers with
+their copies, "%d of %d Remaining.", the row under the pointer lit, the frame round the member (DrawRowList), and
+takes, clears and leaves as the PC's; CampLoop (`rest.c`) rests: the hours, the spells gained and memorized in the
+message window, the healers' Cure Light Wounds on the most wounded (after AskYesNo), the poisoned's damage, the
+starving's, "Someone is still injured", "Poisoned party members will die!", "You can't rest here, monsters are
+near.", "All characters are fully rested." (ShowMessageBox). The camp's start clears each member's last damage and
+actions; after a screen every block is drawn again (once) and every member's slots sorted (SortSpellSlots). Room: the
+level files' monster records went to the card (`docs/MEMORY.md` section 10).
+
+Proofs. Level D probes SelectPartyMember, SpellSlotScreen, CampLoop and SortSpellSlots as W records with eov1's
+globals before and after and the input each read (DispatchKeyWait's answers with the pointer, ReadKey's, each run of
+the same counted: the host build's `r_key` and `r_readkey` give them back; a PC loop's pass with no key is the same
+pass again, so the CoCo's pass a frame does what the PC's spinning passes do). Five scenes work them (`nlevd.py`
+CAMP_SCENES): a mage memorizing at three levels (rows taken, a level full, Clear, an empty level, a press below the
+list), both clerics praying, a rest with the healers healing, a poisoned and starving party (both questions answered
+yes and no), a paladin too low, a mage without a book, and no mage or cleric able; every record is the PC's (level D in
+all: 346,981 checkpoints, none different). In MAME
+the camp tour's Rest Party now rests (the model clears the message window, `nui.py camp_rest`); a tour of the new
+screens (memorize, Clear, tabs, pray, the needs-rest box, a rest of 16 hours) was looked at by hand: the screens are
+the PC's, but the model does not draw them yet, so the check does not cover them (388 snapshots, 198 clicks, all
+the model's). A rest takes the CoCo about as long
+as its passes' monster updates (two each, as on the PC): 16 hours in 12 seconds. Not done: Scribe Scrolls, Drop
+Character, Load, Save and Quit (N7); the keys (N5b7).
+
 ## 5. How each piece is proven
 
 The project's rule holds here: evidence or it did not happen, and tools write the verdicts.
@@ -1035,7 +1067,7 @@ The project's rule holds here: evidence or it did not happen, and tools write th
 | N3 | monsters in the view: pictures pre-scaled and pre-mirrored, masked blits; their records and movement | views with monsters against the host's. Done (section 4.3) but the movement, which is the rules' (N5) |
 | M2 | the memory plan's view changes (`docs/MEMORY.md`): decorations as sprites, monsters mirrored while drawn, one window | done: every level at most 34 pages, the same proofs |
 | N4 | the interface: portraits, panels, text and fonts, the pointer (save-under on two screens), the mouse and joystick, the inventory and character screens | the playtests' menus and screens on the CoCo against the host's. Done so far: N4a, the party blocks; N4b, the message window; N4c, the pointer and the mouse; N4d, the inventory; N4e, the character information; N4f, the camp menu's frames and buttons (section 4.4) |
-| N5 | the rules: characters, items, combat, spells, monsters' turns, in native C, with the host build beside the decomp's port | level D passes on the goldens and playtests. First N5.0, the compiler bake-off (section 4.5): CMOC chosen, with its GPLv3 runtime. N5a: the banks (common and switched, farcall), the game state's pages, the kernel's services from C, the page budget; the dice and the first party rules; level D's tool (`tools/nlevd.py`), every checkpoint the same. N5a is done. N5b (section 4.5's table): N5b1 done, the saved game as the state and the kernel's tables from it; N5b2 done, the carried item; N5b3 done, the hands; N5b4 and N5b5 done, the inventory's places and the eat box; N5b6 done, the floor. N5c done: the clock and the timed effects. N5d done: the monsters' turns. N5e's rules done: the party's blows, things in flight (not yet drawn while they fly). N5f's rules done: the spells (their interface and drawing to come) |
+| N5 | the rules: characters, items, combat, spells, monsters' turns, in native C, with the host build beside the decomp's port | level D passes on the goldens and playtests. First N5.0, the compiler bake-off (section 4.5): CMOC chosen, with its GPLv3 runtime. N5a: the banks (common and switched, farcall), the game state's pages, the kernel's services from C, the page budget; the dice and the first party rules; level D's tool (`tools/nlevd.py`), every checkpoint the same. N5a is done. N5b (section 4.5's table): N5b1 done, the saved game as the state and the kernel's tables from it; N5b2 done, the carried item; N5b3 done, the hands; N5b4 and N5b5 done, the inventory's places and the eat box; N5b6 done, the floor. N5c done: the clock and the timed effects. N5d done: the monsters' turns. N5e's rules done: the party's blows, things in flight (not yet drawn while they fly). N5f's rules done: the spells; the spell panel done. N5g done: the camp's memorizing, praying and resting. Still to come: the drawing of things in flight, bursts and flashes; keyboard play (N5b7) |
 | N6 | the level scripts (Westwood's bytecode, 26 opcodes), timers, level state | the scripts' effects equal the decomp's on every level |
 | N7 | camp, rest, saves (native; a host tool imports a PC `EOBDATA.SAV`), character generation | a save from the PC loads and plays the same |
 | N8 | sound (the speaker effects on the DAC, `../coco3/docs/SOUND-STUDY.md`), the intro and the ending (cold, packed) | listened to by the host |

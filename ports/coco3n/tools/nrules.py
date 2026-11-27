@@ -38,26 +38,27 @@ PAGE = 0x2000
 # the banks: name, physical block (src/rules/rules.inc), CPU address, C files, assembly files (src/rules/). The
 # first is the common bank, mapped in slot 4 whenever the rules run; the others are switched in slot 3
 BANKS = (
-    ("com", 0x1F, 0x8000, ("dice", "kern"), ("rcom",)),
+    ("com", 0x1F, 0x8000, ("dice", "kern", "campc", "gcampc"), ("rcom",)),
     ("b1", 0x1E, 0x6000, ("party", "items", "sync", "gdata"), ()),
-    ("b2", 0x1D, 0x6000, ("names", "gnames", "inv", "spellui"), ()),
+    ("b2", 0x1D, 0x6000, ("names", "gnames", "inv", "spellui", "camp", "gcamp"), ()),
     ("b3", 0x1C, 0x6000, ("floor", "gfloor", "clock", "enter"), ()),
     ("b4", 0x1B, 0x6000, ("monst", "gmons"), ()),
-    ("b5", 0x27, 0x6000, ("mlevel", "glevels"), ()),
+    ("b5", 0x27, 0x6000, ("mlevel", "slots", "gslots", "rest"), ()),
     ("b6", 0x3B, 0x6000, ("combat", "flight", "gcombat"), ()),
     ("b7", 0x3C, 0x6000, ("spells", "gspell"), ()),
-    ("b8", 0x3D, 0x6000, ("spellhit", "gspell2"), ()),
+    ("b8", 0x3D, 0x6000, ("spellhit", "gspell2", "select"), ()),
 )
 # (step N5e) the banks in pages boot1 runs in ($39 to $3E: docs/MEMORY.md section 9), which START.IMG cannot carry: read
 # from the card after the boot (src/kern/menu.asm mlsave, the card's fifth file, RULES3B.BIN: the page flat)
 CARD_BANKS = (0x3B, 0x3C, 0x3D)
 # the kernel's entries (src/rules/rules.inc R_, src/kern/n1.asm rcall), in their order at $8000
 ENTRIES = ("r_srand", "r_rand", "r_roll", "r_selftest", "r_ptest", "r_sync", "r_enter", "r_set_mouse_item",
-           "r_click_hand", "r_click_slot", "r_eat", "r_press", "r_test", "r_level", "r_boot")
+           "r_click_hand", "r_click_slot", "r_eat", "r_press", "r_test", "r_level", "r_boot", "r_camp")
 # a C file written by the build from the game's files, not kept in src/rules/ (cmd_gdata)
-GENERATED = ("gdata", "gnames", "gfloor", "gmons", "glevels", "gcombat", "gspell", "gspell2")
+GENERATED = ("gdata", "gnames", "gfloor", "gmons", "glevels", "gcombat", "gspell", "gspell2", "gcamp", "gcampc",
+             "gslots")
 # the kernel's addresses the rules' assembly uses (src/rules/rcom.asm)
-KERNEL = ("kserv", "umsg", "kptr", "kitems", "draw", "irq", "firq", "kspan", "kspoff")
+KERNEL = ("kserv", "umsg", "kptr", "kitems", "draw", "irq", "firq", "kspan", "kspoff", "kcamp", "kblk", "kmrd")
 SECTIONS = ("code", "rodata", "rwdata", "initgl")
 CALLS = ("LBSR", "JSR")
 SPECS = ((0x00000001, 64), (0x12345678, 100), (0xDEADBEEF, 127), (0x00000000, 1), (0x7FFFFFFF, 40),
@@ -493,6 +494,26 @@ def glevels() -> str:
             + "const u8 g_minit[12][420] = {\n%s\n};\n" % "\n".join(mi))
 
 
+def cmd_levmon(o: str) -> int:
+    """(step N5g) LEVMON.BIN, the card's eighth file: a sector a level, its 30 monster records of 14 bytes then its
+    speed pairs (16 bytes), as glevels() has them (src/rules/mlevel.c reads them at the level's entry)"""
+    sys.path.insert(0, str(ROOT / "tools"))
+    import nbake
+    import nslots
+
+    out = b""
+    for n in range(1, 13):
+        pairs, raw = nslots.Monsters.inf_raw(nbake.Level(n))
+        sec = b"".join(raw) + pairs + bytes(16 - len(pairs))
+        if len(sec) != 436:
+            raise SystemExit("nrules: level %d's monsters are %d bytes, not 436" % (n, len(sec)))
+        out += sec.ljust(512, b"\0")
+    f = Path(o) / "LEVMON.BIN"
+    if not f.exists() or f.read_bytes() != out:
+        f.write_bytes(out)
+    return 0
+
+
 def gcombat() -> str:
     """(step N5e) gcombat.c (bank 6): what the party's blows read (rules.h): copies of ITEMTYPE.DAT's records and of
     gMonsterTypes, and the character tables of src/E0A72.C and its neighbours, each as long as the PC reads it"""
@@ -614,6 +635,64 @@ def gspell_split() -> tuple[str, str]:
     return head % "gspell.c" + "".join(b7), head % "gspell2.c" + "".join(b8)
 
 
+# (step N5g) the gCampStrings messages the camp's screens show (src/rules/camp.c r_box, r_ask, r_build): the member's
+# prompts (17h, 1Ah), the boxes (18h, 19h, 1Bh, 1Ch, 2Bh, 2Ch), the rest's questions (28h, 29h, 2Fh, 3Bh) and title
+# (2Ah), the spells' header (25h)
+CAMP_MSGS = (0x17, 0x18, 0x19, 0x1A, 0x1B, 0x1C, 0x25, 0x28, 0x29, 0x2A, 0x2B, 0x2C, 0x2F, 0x3B)
+
+
+def gcamp() -> tuple[str, str]:
+    """(step N5g) gcamp.c (bank 2, src/rules/camp.c): the messages CAMP_MSGS of gCampStrings (2003:0000, by number:
+    g_camp_at, 0 the empty string for the others); and gcampc.c (the common bank, src/rules/campc.c and every camp
+    file): gClassBaseBits (ds:1231), the boxes of the buttons of menus 3 to 5 (gButtonDefs 17 to 33, 208E:0000: x and
+    width in pixels, y, height, flags), gSelectFrameRects' six of the members (ds:5482) and gSelectFrameColours
+    (ds:1CE7)"""
+    import struct
+    sys.path.insert(0, str(ROOT / "tools"))
+    import nslots
+    import nui
+
+    menus, defs, strings = nui.camp_tables()
+    dg = nslots.dg()
+    blob, at = b"\0", []
+    for k in range(0x3C):
+        if k in CAMP_MSGS:
+            at.append(len(blob))
+            blob += strings[k] + b"\0"
+        else:
+            at.append(0)
+    lst = lambda v: ", ".join(str(x) for x in v)      # noqa: E731
+    first, last = menus[3][2], menus[5][2] + menus[5][3]
+    rects = [struct.unpack_from("<4h", dg, 0x5482 + 8 * i) for i in range(6)]
+    return ("/* gcamp.c: written by tools/nrules.py gdata from the game's files (do not edit, never commit) */\n"
+            '#include "rules.h"\n\n'
+            + "const u8 g_camp_msg[%d] = {%s};\n" % (len(blob), lst(blob))
+            + "const u16 g_camp_at[60] = {%s};\n" % lst(at),
+            "/* gcampc.c: written by tools/nrules.py gdata from the game's files (do not edit, never commit) */\n"
+            '#include "rules.h"\n\n'
+            + "const s8 g_cbits[15] = {%s};\n" % lst(nslots.sbytes(0x1231, 15))
+            + "const s16 g_bx[%d] = {%s};\n" % (last - first, lst(defs[i].x for i in range(first, last)))
+            + "const s16 g_bw[%d] = {%s};\n" % (last - first, lst(defs[i].w for i in range(first, last)))
+            + "const u8 g_by[%d] = {%s};\n" % (last - first, lst(defs[i].y for i in range(first, last)))
+            + "const u8 g_bh[%d] = {%s};\n" % (last - first, lst(defs[i].h for i in range(first, last)))
+            + "const u8 g_bf[%d] = {%s};\n" % (last - first, lst(defs[i].flags & 0xFF for i in range(first, last)))
+            + "const s16 g_frame[24] = {%s};\n" % lst(v for r in rects for v in r)
+            + "const s8 g_frame_col[32] = {%s};\n" % lst(nslots.sbytes(0x1CE7, 32)))
+
+
+def gslots() -> str:
+    """(step N5g) gslots.c (bank 5, src/rules/slots.c): eov1's spell tables as one, ds:62AF to ds:63CB
+    (gMageSpellLevels, gClericSpellLevels, gMemberBoxes, gMemberBoxColumn, gMemberBoxTop, gClericSpellsPerLevel,
+    gClericWisdomBonus, gPaladinSpellsPerLevel, gMageSpellsPerLevel), read past each table's end as the PC does"""
+    sys.path.insert(0, str(ROOT / "tools"))
+    import nslots
+
+    lst = lambda v: ", ".join(str(x) for x in v)      # noqa: E731
+    return ("/* gslots.c: written by tools/nrules.py gdata from the game's files (do not edit, never commit) */\n"
+            '#include "rules.h"\n\n'
+            + "const s8 g_stab[%d] = {%s};\n" % (0x63CB - 0x62AF, lst(nslots.sbytes(0x62AF, 0x63CB - 0x62AF))))
+
+
 def glevel(o: Path) -> str:
     """glevel.h (the CoCo build): the level's addresses the rules read, from the baker's O/level.inc (every level
     has its tables at level 1's places)"""
@@ -634,6 +713,7 @@ def cmd_gdata(o: str) -> int:
     rd.mkdir(parents=True, exist_ok=True)
     gen = [("gdata.c", gdata()), ("gnames.c", gnames()), ("gfloor.c", gfloor()), ("gmons.c", gmons()),
            ("glevels.c", glevels()), ("gcombat.c", gcombat())] + list(zip(("gspell.c", "gspell2.c"), gspell_split()))
+    gen += list(zip(("gcamp.c", "gcampc.c"), gcamp())) + [("gslots.c", gslots())]
     if (Path(o) / "level.inc").exists():
         gen.append(("glevel.h", glevel(Path(o))))
     for name, text in gen:
@@ -846,6 +926,8 @@ def main(argv) -> int:
         return 0
     if what == "gdata" and len(argv) == 3:
         return cmd_gdata(argv[2])
+    if what == "levmon" and len(argv) == 3:
+        return cmd_levmon(argv[2])
     if what == "host":
         return cmd_host()
     if what == "sync":

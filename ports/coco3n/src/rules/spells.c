@@ -61,6 +61,12 @@ static void spell_name(s8 spell, char *buf)
 }
 
 
+/* (step N5g) the same for the other banks (rest.c's messages) */
+void r_sname(s8 spell, char *buf)
+{
+    spell_name(spell, buf);
+}
+
 #define CUR (&G->chars[(u8)r_cur_member])
 #define SPELL_OFF(t, s) (g_spell_##t[(u8)(s)])
 

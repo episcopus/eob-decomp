@@ -68,6 +68,10 @@
                                                  item lists (gMazeItems, 1024 words) before (= the last W record's),
                                                  the maze, the flights and the lists after (= this record's before),
                                                  gCurMember (ds:DCFA), gGameTicks after (hex)
+   (step N5g) W's f may also be K SelectPartyMember(message; a[10] its answer), M SpellSlotScreen(who, pray), R
+   CampLoop (a[10] its answer) or Q SortSpellSlots(who); those records end with CS CS' IN mouse: eov1's globals ds:FD9A
+   to ds:FE2D before and after, the input the call read (DispatchKeyWait's answers and the pointer, ReadKey's; runs
+   of the same counted) and gMouseDisabled (ds:814A).
    Since step N5c the X records end with the clock as T has it, and the ticks after the call: TICKS EFX EFX' TICKS'
    (FlashPartyMembers takes 16 ticks of the PC's clock inside ApplyItemEffect).
      N name calls kept                           at the end: the calls of each, and how many were written
@@ -116,6 +120,12 @@ void REAL_CastSpell(s16 action, s16 kind);
 s16 REAL_CastSpellOnTarget(farptr rec);
 void REAL_TurnUndead(void);
 void REAL_UseWandItem(s16 who, s16 slot);
+s16 REAL_SelectPartyMember(s16 message);
+void REAL_SpellSlotScreen(s16 who, s16 pray);
+s16 REAL_CampLoop(void);
+void REAL_SortSpellSlots(s16 who);
+s16 REAL_DispatchKeyWait(farptr head);
+s16 REAL_ReadKey(void);
 
 #define RAND_SEED 0x8784u           /* port/runtime/tcdos.c, Borland's rand state */
 #define STATE_SIZE 0x21AD
@@ -390,7 +400,7 @@ s16 ScanListItem(farptr head, s16 target, s16 type, s16 count)
 
 /* DrawText's text while a probed rule runs (the rules nest: each record takes what was printed since it began) */
 static int in_smi;
-static char smi_text[1024];
+static char smi_text[8000];               /* (8000: the rest's messages, step N5g) */
 static unsigned smi_n;
 
 void DrawText(farptr text)
@@ -782,9 +792,37 @@ static void spell_globals(char *b, size_t n)
              peek16(0xF518));
 }
 
+/* (step N5g) the input a camp screen read: DispatchKeyWait's answers with the pointer (gCursorX ds:8138, gCursorY
+   ds:813A) as K<key>,<x>,<y>, ReadKey's as R<key>, each run of the same written once with its count (*n), '/' between */
+static int in_camp;
+static char in_buf[1 << 20];
+static size_t in_n;
+static char in_last[48];
+static long in_cnt;
+
+static void in_flush(void)
+{
+    if (in_cnt != 0 && in_n + 64 < sizeof in_buf) {
+        in_n += (size_t)snprintf(in_buf + in_n, sizeof in_buf - in_n, "%s%s*%ld", in_n ? "/" : "", in_last, in_cnt);
+    }
+    in_cnt = 0;
+}
+
+static void in_add(const char *tok)
+{
+    if (in_cnt != 0 && strcmp(tok, in_last) == 0) {
+        in_cnt++;
+        return;
+    }
+    in_flush();
+    snprintf(in_last, sizeof in_last, "%s", tok);
+    in_cnt = 1;
+}
+
 struct wbefore {
     u8 maze[4096], flags[256], mons[840], state[STATE_SIZE], fl[180], heads[2048];
     char sg[96];
+    u8 cs[0x94];
     char *clock;
     u32 seed;
     int vd, cnt;
@@ -811,6 +849,7 @@ static struct wbefore *w_take(void)
     w->cnt = counts();
     w->start = smi_n;
     spell_globals(w->sg, sizeof w->sg);
+    grab(w->cs, 0xFD9A, 0x94);
     return w;
 }
 
@@ -900,6 +939,14 @@ static void w_record(struct wbefore *w, char f_, const s16 *a)
 
         spell_globals(sg, sizeof sg);
         fprintf(f, " %s %s", w->sg, sg);
+    }
+    if (strchr("KMRQ", f_)) {                  /* (step N5g) the camp's globals before and after, the input, the mouse */
+        u8 cs[0x94];
+
+        put_hex(f, w->cs, 0x94);
+        grab(cs, 0xFD9A, 0x94);
+        put_hex(f, cs, 0x94);
+        fprintf(f, " %s %d", in_n ? in_buf : "-", peek16(0x814A));
     }
     fputc('\n', f);
     free(w->clock);
@@ -1003,4 +1050,77 @@ void UseWandItem(s16 who, s16 slot)
 
     a[0] = who, a[1] = slot;
     W_PROBE('W', REAL_UseWandItem(who, slot), a);
+}
+
+/* (step N5g) the camp's screens: K SelectPartyMember(a message; a[10] its answer), M SpellSlotScreen(a who, b pray), R
+   CampLoop (a[10] its answer), Q SortSpellSlots(a who); the input they read recorded meanwhile */
+#define C_PROBE(F, CALL, A) do { \
+        struct wbefore *w_ = w_take(); \
+        calls[9]++; \
+        in_smi++; \
+        in_camp = 1; \
+        in_n = 0; \
+        in_cnt = 0; \
+        CALL; \
+        in_flush(); \
+        in_camp = 0; \
+        in_smi--; \
+        w_record(w_, F, A); \
+    } while (0)
+
+s16 DispatchKeyWait(farptr head)
+{
+    s16 k = REAL_DispatchKeyWait(head);
+    char t[48];
+
+    if (in_camp) {
+        snprintf(t, sizeof t, "K%x,%d,%d", (u16)k, peek16(0x8138), peek16(0x813A));
+        in_add(t);
+    }
+    return k;
+}
+
+s16 ReadKey(void)
+{
+    s16 k = REAL_ReadKey();
+    char t[48];
+
+    if (in_camp) {
+        snprintf(t, sizeof t, "R%x", (u16)k);
+        in_add(t);
+    }
+    return k;
+}
+
+s16 SelectPartyMember(s16 message)
+{
+    s16 a[11] = {0};
+
+    a[0] = message;
+    C_PROBE('K', a[10] = REAL_SelectPartyMember(message), a);
+    return a[10];
+}
+
+void SpellSlotScreen(s16 who, s16 pray)
+{
+    s16 a[11] = {0};
+
+    a[0] = who, a[1] = pray;
+    C_PROBE('M', REAL_SpellSlotScreen(who, pray), a);
+}
+
+s16 CampLoop(void)
+{
+    s16 a[11] = {0};
+
+    C_PROBE('R', a[10] = REAL_CampLoop(), a);
+    return a[10];
+}
+
+void SortSpellSlots(s16 who)
+{
+    s16 a[11] = {0};
+
+    a[0] = who;
+    C_PROBE('Q', REAL_SortSpellSlots(who), a);
 }

@@ -110,14 +110,17 @@ local function panelwait()
 end
 -- the camp menu (src/kern/menu.asm, step N4f): asked for ($1FA0) or up ($1FA1), until it is neither asked for nor
 -- drawing ($10FA) for a tenth of a second. (A wait made every click, camp or not, crashed this MAME in the inventory's
--- clicks: it waits only while the camp is concerned)
+-- clicks: it waits only while the camp is concerned.) At most 120 s (step N5g: a rest is busy all along); the waits
+-- longer than 2 s are logged
+local camplong = {}
 local function campwait()
   if sp:read_u8(0x1FA0) == 0 and sp:read_u8(0x1FA1) == 0 then return end
   local w0 = m.time:as_double()
   repeat
-    while (sp:read_u8(0x1FA0) ~= 0 or sp:read_u8(0x10FA) ~= 0) and m.time:as_double() - w0 < 5 do emu.wait(0.01) end
+    while (sp:read_u8(0x1FA0) ~= 0 or sp:read_u8(0x10FA) ~= 0) and m.time:as_double() - w0 < 120 do emu.wait(0.01) end
     emu.wait(0.1)
-  until (sp:read_u8(0x1FA0) == 0 and sp:read_u8(0x10FA) == 0) or m.time:as_double() - w0 >= 5
+  until (sp:read_u8(0x1FA0) == 0 and sp:read_u8(0x10FA) == 0) or m.time:as_double() - w0 >= 120
+  if m.time:as_double() - w0 > 2 then camplong[#camplong + 1] = string.format("%.1f", m.time:as_double() - w0) end
 end
 local tap7 = sp:install_write_tap(0x10F7, 0x10F7, "n1ptr", function(o, d, mk)
   if d ~= 0 then ptt = m.time:as_double() elseif ptt then pts[#pts + 1] = m.time:as_double() - ptt; ptt = nil end
@@ -565,6 +568,9 @@ if #cmp > 0 then
   local l = {}
   for _, t in ipairs(cmp) do l[#l + 1] = string.format("%.0f", 1000 * t) end
   print("n1: the camp's drawing, ms: " .. table.concat(l, " "))
+end
+if #camplong > 0 then
+  print("n1: the camp's long waits (a rest, a message box), s: " .. table.concat(camplong, " "))
 end
 if #pnl > 0 then
   local l = {}

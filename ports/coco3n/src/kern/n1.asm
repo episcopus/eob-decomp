@@ -19,7 +19,8 @@
 *   $1910-$19EE  the party's inventories and the inventory's state (inv.inc, inv.asm)
 *   $1A00-$1AFF  the harness's message (H_TBUF); $1B00-$1ED2 the pointer's state (ptr.asm)
 *   $1F00-$1F9B  the party's character information (inv.inc INFO); $1FA0-$1FA6 the camp menu's (menu.inc)
-*   $1FC0-$1FFF  a message from the rules (src/rules/rules.inc K_MBUF, k_msg); $1FA7 to $1FBF free
+*   $1FA7-$1FA8  mrules' return (step N5g); $1FC0-$1FFF  a message from the rules (src/rules/rules.inc K_MBUF,
+*                k_msg); $1FA9 to $1FAF free
 *   $2000-$5FFF  the level's tables (physical $20, $21); while the interface draws, $2000 the interface's
 *                data page (PHYS_UI) with its banked code at $3800 (text.asm, ptr.asm), $4000 the
 *                inventory's page (PHYS_UIC, $29: inv.asm and its data, mapped by bank) or a shape's page
@@ -57,7 +58,8 @@
         IMPORT  ide_read
         IMPORT  uion,uioff,uilevel,uiinit,uparty,ucopyp,umsg,m_block,m_step,umask
         IMPORT  pinit,ptick,pnew,pold,pshoff,pshon,pcut,mitems,mlsave
-        IMPORT  mcamp,spanel,sclose
+        IMPORT  mcamp,spanel,sclose,mserv,mlrd
+        EXPORT  mrules
         EXPORT  mpanel
         IMPORT  iinit,idraw,irest,itails
 u_scr           EQU     $103D           ui.asm's: the screen the interface draws on
@@ -77,6 +79,7 @@ BUF             EQU     $0400           a sector: the card's directory, LEVELS.P
 OLIST           EQU     $0200           what the slots draw this frame, in order: sprite commands of 11 bytes
 *                                       (spr); an address of 0 ends
 OLIST_END       EQU     $0800           (139 commands; BUF is used only while a level loads)
+M_RET           EQU     $1FA7           (step N5g) mrules: the camp's return (word)
 SWAP            EQU     $1100           256 bytes: at SWAP+128+b (b signed), b's two pixels the other way round
 BWIN            EQU     $6000
 BWINREG         EQU     $FFA3
@@ -712,6 +715,25 @@ kspoff  lda     #PHYS_MENU
         sta     $FFA2
         jmp     sclose
 
+* kcamp (step N5g): the rules' k_camp (src/rules/rcom.asm, through kserv): X = their block, drawn by menu.asm mserv
+* (the camp's page at $4000). mrules: rcall from the camp's page: X = an entry, its arguments above the caller's
+* return; the interface and the camp's page mapped again after (rcall maps the level's tables there), D kept
+kcamp   lda     #PHYS_MENU
+        sta     $FFA2
+        jmp     mserv
+kmrd    lda     #PHYS_MENU              (step N5g) the rules' k_mread: menu.asm mlrd
+        sta     $FFA2
+        jmp     mlrd
+mrules  ldd     ,s++
+        std     M_RET
+        lbsr    rcall
+        pshs    d
+        lbsr    uion
+        lda     #PHYS_MENU
+        sta     $FFA2
+        puls    d
+        jmp     [M_RET]
+
 * kptr: the rules' k_pointer (src/rules/rcom.asm, through kserv): X = an item icon, the pointer's shape (0 the arrow;
 * ptr.asm p_icn), cut and drawn again on the screen on view once the pointer is up (p_live), else only kept
 kptr    tfr     x,d
@@ -896,7 +918,13 @@ hand    lda     #1                      (for the harness: busy, as panel is)
         sta     i_req
 @z      clr     uimask
         bra     @x
-@bl     lda     uimask
+@bl     bsr     kblk
+@x      clr     H_PNL
+        rts
+
+* kblk: the blocks the rules changed (uimask, src/rules/sync.c k_member) drawn again on both screens, the pointer off
+* the one on view meanwhile; also the rules' k_blocks (step N5g, through kserv)
+kblk    lda     uimask
         anda    #$3F
         beq     @z
         ldx     #pshoff
@@ -910,8 +938,7 @@ hand    lda     #1                      (for the harness: busy, as panel is)
         lbsr    umask
         ldx     #pshon
         lbsr    bank
-        clr     uimask
-@x      clr     H_PNL
+@z      clr     uimask
         rts
 
 * panel: the screen's right part drawn again (i_req, set by ptr.asm pdisp: the inventory opened, another

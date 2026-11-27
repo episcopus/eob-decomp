@@ -184,6 +184,7 @@ void r_monster_offsets(void);
 void r_init_monster(u8 index, s8 kind, s16 id, s8 frame, s8 orient, s8 b0, s8 m07, s8 type, s8 timer, s16 m12,
                     s16 m14);
 void r_mlevel(u8 n, u8 saved);
+void k_mread(u8 *buf);
 extern u8 r_mons_saved;
 void r_monster_spell(struct Monster *obj, s8 mode);
 void r_monster_throw(struct Monster *obj);
@@ -338,6 +339,69 @@ void k_burst(u8 mode);
 void k_spell_draw(u8 what);
 void k_spell_ui(u8 what);
 u16 r_mtest(u16 *out);
+void r_sname(s8 spell, char *buf);
+void r_spell_copy(u8 k, char *buf);
+
+/* (step N5g) the camp's screens: camp.c (bank 2: the camp menu's entry r_camp, SelectPartyMember, AskYesNo,
+   ShowMessageBox, DrawRowList, SortSpellSlots), slots.c (bank 5: SpellSlotScreen, BuildSpellSlots, SpendSpellSlot)
+   and rest.c (bank 3: CampLoop). r_cs is eov1's globals ds:FD9A to ds:FE2D in the PC's order, so that every index the
+   PC computes past one of them lands where it does there: gSpellLevels (32 bytes), gLevelSpellLists (five lists of
+   9: a count, then the spells), gSpellsTakenByTab (10; gSpellsTakenByLevel is the byte before), gSpellCopyPairs (two
+   counters a spell: all the copies, the ready ones; gSpellCopies is two bytes before, gSpellCopiesReady one), then
+   gNeedsRest (a word, the PC's order) */
+#define CS_LEVELS 0x00
+#define CS_LISTS 0x20
+#define CS_TAKEN 0x4D
+#define CS_PAIRS 0x52
+#define CS_REST 0x92
+#define CS_SIZE 0x94
+#define CAMP_FILL 0x84                          /* gPanelFillColour (SetUiPalette) */
+extern u8 r_cs[CS_SIZE];
+extern u8 r_marked, r_mouse_off;
+extern s16 r_cx, r_cy;
+extern const u8 g_camp_msg[];
+extern const u16 g_camp_at[60];
+extern const s8 g_cbits[15];
+extern const s16 g_bx[17];
+extern const s16 g_bw[17];
+extern const u8 g_by[17];
+extern const u8 g_bh[17];
+extern const u8 g_bf[17];
+extern const s16 g_frame[24];
+extern const s8 g_frame_col[32];
+extern const s8 g_stab[284];
+u8 r_camp(u8 button);
+s8 r_select_member(u8 message);
+u8 r_ask(u8 message);
+void r_box(u8 message);
+void r_msg_text(u8 page, u8 colour, s16 x, u8 y, u8 message);
+void r_build(u8 menu, u8 message);
+void r_row_list(s8 index);
+void r_sort_spells(u8 who);
+s8 r_find_carried(u8 who, s8 type, s8 value);
+u8 r_wearing(u8 who, s8 value);
+void r_spell_screen(s8 who, u8 pray);
+u8 r_rest(void);
+/* the input, as DispatchKeyWait answers it for one of menus 3 to 5 (the key, or 8000h and the node's key for a left
+   press on a node; r_cx, r_cy the pointer then), ReadKey (nonzero: a press waits) and WaitFrames(1): the kernel's on
+   the CoCo (camp.c), the PC's recorded calls in the host build (level D) */
+s16 r_key(u8 menu);
+u8 r_readkey(void);
+void r_wait1(void);
+/* the kernel's services for them (src/kern/menu.asm mserv, through rcom.asm k_camp; kern.c packs each): page 0 the
+   screen on view, 2 the hidden one (the PC's pages 0 and 2); colours are VGA's */
+u8 k_camp(const u8 *blk);
+void k_blocks(void);
+void c_build(u8 menu, u8 colour, const u8 *head);
+void c_node(u8 button, u8 mode, u8 page);
+void c_text(u8 page, u8 shadow, u8 colour, u8 back, s16 x, u8 y, const u8 *s);
+void c_fill(u8 page, u8 colour, s16 x1, u8 y1, s16 x2, u8 y2);
+void c_copy(u8 dir, u8 col, u8 y, u8 cols, u8 h);
+void c_frame(u8 page, u8 x, u8 y, u8 w, u8 h, u8 first, u8 second);
+void c_disable(u8 who);
+void c_box(u8 colour, s16 x1, s16 y1, s16 x2, s16 y2);
+u8 c_input(u8 wait);
+void c_msgclear(void);
 
 /* kern.c and rcom.asm (the common bank): the kernel's services. k_msg prints a message (0-ended, at most 63
    bytes) in the message window on both screens (src/kern/ui.asm umsg, through src/kern/n1.asm kserv); k_pointer makes
@@ -399,6 +463,8 @@ extern u8 k_maze[4096], k_flags[256];
 #define K_IMODE ((u8 *)0x19D0)
 #define K_UIMASK ((u8 *)0x10F1)
 #define K_SEL ((u8 *)0x1B08)
+#define K_PX ((u16 *)0x1B00)                    /* (step N5g) the pointer: ptr.asm p_x, p_y */
+#define K_PY ((u8 *)0x1B02)
 #define K_CELL ((u16 *)0x0080)
 #define K_DIR ((u8 *)0x0082)
 #define K_LEVEL ((u8 *)0x0091)

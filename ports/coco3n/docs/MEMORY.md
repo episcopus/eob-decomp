@@ -231,3 +231,26 @@ any level, a level's pack holds only its own items' (all 37 at four sizes would 
 and 6 have none to spare), so every level's pack ends with all 37 as blobs in its own dither on the card, and the
 program reads a picture its pack lacks into $3E the first time it is on the floor (about 1 KB; up to 8 KB of them a
 level, the cache emptied at a level change). The pages left with no use: none.
+
+## 10. N5g: room for the camp's screens (2026-11-27)
+
+The camp's spell screens and the rest (step N5g) are 10.6 KB of the rules' code and tables, more than any bank had
+free. Bank 5 held the twelve level files' monster records (5.2 KB, `glevels.c`), which the rules read only when a
+level is entered: they moved to the card, an eighth file `LEVMON.BIN` (a 512-byte sector a level: its 30 records and
+its speed pairs; `tools/nrules.py levmon`), read into the rules' buffer at the level's entry (`k_mread`, the camp
+page's `mlrd`, as the level's pack itself is read then). That left bank 5 room for the spell screen and the rest. The
+rest of the camp's code went where it fits:
+
+| Bank | Free before | What N5g put there | Free after |
+|---|---:|---|---:|
+| com ($1F) | 4,706 | the camp's helpers every bank calls (input, FindCarriedSlot, IsWearingRing, SortSpellSlots, DrawRowList), their tables, the drawing's packers (`campc.c`, `gcampc.c`, `kern.c`) | 2,822 |
+| b2 ($1D) | 2,572 | AskYesNo, ShowMessageBox, the camp menu's entry, the camp's messages (`camp.c`, `gcamp.c`) | 646 |
+| b5 ($27) | 2,533 | the monster records out; SpellSlotScreen with its tables, CampLoop (`slots.c`, `gslots.c`, `rest.c`) | 978 |
+| b8 ($3D) | 1,701 | SelectPartyMember (`select.c`) | 778 |
+
+The camp menu's page ($28) has 27 bytes left (its code drew the new screens: windows, CopyRegion, text with line
+breaks and a background, the disabled icons, DrawBox, the input, `LEVMON.BIN`'s reader) and the resident program 37.
+What is still to come in N5 (the drawing of things in flight, bursts and flashes; keyboard play) and N6 to N8 has
+to find room by the same means: data read only at a level's entry or a screen's opening goes to the card, and the
+rarely run code to M3's overlay, which now has no page of its own. Bank 3 (1,932 bytes free), bank 1 (695) and bank 4
+(512) are what is left.

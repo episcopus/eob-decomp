@@ -318,6 +318,7 @@ class Member:
         self.dexterity = s8(raw[0x15])
         self.last_damage = s8(raw[0xE7])
         self.last_action = [s8(b) for b in raw[0xE8:0xF3]]
+        self.spells = [s8(b) for b in raw[0x37:0x73]]        # (step N5g) the mage's and the cleric's 30 slots each
 
 
 class Game:
@@ -1161,6 +1162,12 @@ class TextWindow:
             if self.width * 8 - fw < fw * self.col:
                 self.col, self.row = 0, self.row + 1
 
+    def clear(self):
+        """ClearTextRegion (1DE7:0344): the window filled in its second attribute, the cursor at the start"""
+        fill(self.pg, self.left * 8, self.top, (self.left + self.width) * 8 - 1, self.top + self.height - 1,
+             self.attr2)
+        self.col = self.row = 0
+
     def draw(self, s: bytes):
         """DrawText: word wrap, the control codes 0Dh (end of line), 02h and 06h (the next byte the fill or
         the text colour), 09h (the next a column), 13h (the next a column to pad to), and bit 7 (the last
@@ -1433,6 +1440,7 @@ def dispatch_click(nodes, g: Game, x: int, y: int, button: int, handler: int = 0
 MENU_CAMP, MENU_OPTIONS, MENU_PREFS = 0, 1, 2
 CAMP_HEADERS = {MENU_CAMP: 0x38, MENU_OPTIONS: 0x0D, MENU_PREFS: 0x39}   # MSG_CAMP, MSG_GAME_OPTIONS, MSG_PREFERENCES
 CAMP_WINDOW = (0, 0, 176, 144)     # gRegions[10] (whitepaper 5.10.5): the view and the option field under it
+MSG_BOX = (8, 20, 160, 56)         # gRegions[11]: the message boxes (ShowMessageBox) and AskYesNo
 BUTTON_COLOUR, BUTTON_LIT = 0xF, 6  # DrawListNode: 0Fh (VGA), 6 the highlight
 CAMP_EXITS = {6: MENU_CAMP, 11: MENU_OPTIONS, 16: MENU_PREFS}    # BTN_EXIT, BTN_OPTIONS_EXIT, BTN_PREFERENCES_EXIT
 _CAMP = None
@@ -1547,11 +1555,28 @@ def build_menu(g: Game, m: int):
 
 
 def camp_open(g: Game):
-    """RunCampMenu's start: the inventory closed first (RestorePortraitPanel), then the Camp menu"""
+    """RunCampMenu's start: the inventory closed first (RestorePortraitPanel), each member's last damage and actions
+    cleared (step N5g, src/rules/camp.c r_camp), then the Camp menu"""
     if g.panel_mode:
         g.panel_mode, g.cursor_slot = 0, 0
         g.tails = tailed(g)
+    for m in g.members:
+        if m.status & 1:
+            m.last_damage = 0
+            m.last_action[0] = m.last_action[1] = 0
     g.camp = Camp()
+
+
+def camp_rest(g: Game):
+    """(step N5g) Rest Party (CampLoop, src/rules/rest.c) when there is nothing to rest for: no member below its hit
+    points, no spell to regain, no member poisoned: the message window cleared (SetTextWindowAndClear(7)), the hours
+    panel, then "All characters are fully rested." for two seconds (or a press); the Camp menu built again. The
+    monsters' update (AreMonstersNear) is the rules' (the check reads their records); a party with anything to rest
+    for is not modelled"""
+    for m in g.members:
+        if m.status & 1 and (m.hp < m.max_hp or m.status & 2 or any(v < 0 for v in m.spells)):
+            raise SystemExit("nui: Rest Party with something to rest for is not modelled")
+    g.msgs.append(None)
 
 
 def camp_pass(g: Game, x: int, y: int, press: bool = False):
@@ -1559,8 +1584,9 @@ def camp_pass(g: Game, x: int, y: int, press: bool = False):
     pressed: the menu asked for built (the first button to light when the menu is another); a press on a
     button flashes it and acts; else the selectable button under the pointer is the one to light; then it is
     lit (the one lit before let go, plainly). The buttons that act here: the menus' Exits, Preferences, Game
-    Options, and the Preferences' tunes, sounds and bar graphs. The others (rest, spells, scrolls, load, save,
-    drop, quit: step N7; the mouse, which would leave keyboard play, not yet done) are flashed and do nothing"""
+    Options, and the Preferences' tunes, sounds and bar graphs; (step N5g) Rest Party when there is nothing to rest for
+    (camp_rest). Memorize and Pray (the rules' screens, src/rules/slots.c) are not modelled; the others (scrolls, load,
+    save, drop, quit: step N7; the mouse, which would leave keyboard play, not yet done) are flashed and do nothing"""
     c = g.camp
     if c.next != -1:
         build_menu(g, c.next)
@@ -1579,6 +1605,9 @@ def camp_pass(g: Game, x: int, y: int, press: bool = False):
             if c.cur == MENU_CAMP:
                 g.camp = None
                 return
+            c.next = MENU_CAMP
+        elif hit == 0:
+            camp_rest(g)
             c.next = MENU_CAMP
         elif hit == 4:
             c.next = MENU_PREFS
@@ -1917,7 +1946,7 @@ def ui_bake(lv, save: bytes, top, bottom, view, play: bytes, screen: bytes):
     if at > CODE_AT - UI_BASE:
         raise SystemExit("nui: the interface's data page is %d bytes; its code starts at $%04X" % (at, CODE_AT))
     out = [(PHYS_UI, bytes(data))] + [(phys[k], bytes(pg).ljust(8192, b"\0")) for k, pg in enumerate(pages)]
-    mp, ms = menu_bake(g)
+    mp, ms = menu_bake(g, lv)
     sym.update(ms)
     return out + [(PHYS_MENU, mp)], sym
 
@@ -1932,12 +1961,15 @@ def prefs_byte(g: Game) -> int:
     return (1 if g.tunes_on else 0) | (2 if g.sound_on else 0)
 
 
-def menu_bake(g: Game):
+def menu_bake(g: Game, lv=None):
     """the camp menu's page (step N4f), from MENU_BASE: the 8 by 8 font (128 glyphs of 8 lines, a byte a line),
-    menus 0 to 2 (first button, count, the header's colour and its string), their 17 buttons (box, flags, the
-    Preferences setting the label shows, the label's place, the label: for a setting, its ON and OFF forms),
-    the strings; then two buffers, the option field's (24 lines of 88 bytes, under the camp's window) and a copy's
-    (8 lines of 88). The code follows at MENU_CODE"""
+    menus 0 to 5 (first button, count, the header's colour and its string: for menus 3 to 5 (step N5g) the one the
+    rules pass, in M_ARG), their 34 buttons (box, flags, the Preferences setting the label shows, the label's place,
+    the label: for a setting, its ON and OFF forms), the strings, each menu's window (M_MWIN: x, y, w, h; menu 5's is
+    text window 11, the others' 10); then two buffers, the option field's (24 lines of 88 bytes, under the camp's
+    window) and a copy's (8 lines of 88); (step N5g) the rules' block (M_ARG, 100 bytes: src/kern/menu.asm mserv) and
+    gDisabledMemberIcon (DECORATE's (72, 88), 16 by 8: M_DIS, its directory entry M_DISR). The code follows at
+    MENU_CODE"""
     menus, defs, _ = camp_tables()
     f = font8()
     if (f.w, f.h) != (8, 8):
@@ -1954,9 +1986,9 @@ def menu_bake(g: Game):
         at += len(b)
 
     put("M_FONT", b"".join(r[0:1] for c in range(128) for r in f.rows(c)))
-    nbtn = menus[2][2] + menus[2][3]
+    nbtn = menus[5][2] + menus[5][3]
     strings = bytearray()
-    sbase = at + 5 * 3 + 12 * nbtn
+    sbase = at + 5 * 6 + 12 * nbtn
 
     def sref(t: bytes) -> int:
         if t not in strs:
@@ -1964,9 +1996,11 @@ def menu_bake(g: Game):
             strings.extend(t + b"\0")
         return strs[t]
 
+    arg = MENU_CODE - MENU_BASE - 100 - (16 * 8 + 2) - 3  # M_ARG, then M_DIS and M_DISR, below the code
     rec = b""
-    for m in range(3):
-        rec += bytes([menus[m][2], menus[m][3], menus[m][4]]) + struct.pack(">H", sref(camp_label(g, CAMP_HEADERS[m])))
+    for m in range(6):
+        head = sref(camp_label(g, CAMP_HEADERS[m])) if m < 3 else MENU_BASE + arg + 3
+        rec += bytes([menus[m][2], menus[m][3], menus[m][4]]) + struct.pack(">H", head)
     put("M_MENUS", rec)
     rec = b""
     for i in range(nbtn):
@@ -1993,17 +2027,28 @@ def menu_bake(g: Game):
                 lx, ly = int((d.w - len(t) * 8) / 2) + 1, int((d.h - 7) / 2)
             else:
                 lx, ly = 4, 3
+        if d.x + d.w > 256:                     # (step N5g) menu 3's blocks of the right column: no frame, no label,
+            if d.flags & 1 or d.message:        # so nothing of them is drawn (the rules test their boxes)
+                raise SystemExit("nui: button %d is drawn past x 255" % i)
+            rec += bytes(8) + struct.pack(">HH", 0, 0)
+            continue
         rec += bytes([d.x, d.y, d.w, d.h, d.flags & 0xFF, pref, d.x + lx, d.y + ly]) + struct.pack(">HH", on, off)
     put("M_DEFS", rec)
     put("M_STR", bytes(strings))
     put("M_WIN", bytes(CAMP_WINDOW))
+    put("M_MWIN", b"".join(bytes(CAMP_WINDOW if menus[m][1] == 10 else MSG_BOX) for m in range(6)))
     sym["M_SAVE"] = MENU_BASE + at
     at += 24 * 88
     sym["M_BUF"] = MENU_BASE + at
     at += 8 * 88
     sym["M_SIZE"] = at
-    if MENU_BASE + at > MENU_CODE:
+    if at > arg:
         raise SystemExit("nui: the camp menu's data is %d bytes; its code starts at $%04X" % (at, MENU_CODE))
+    dis = nslots.Shape(picture("DECORATE", lv), 9, 0x58, 2, 8)
+    at = arg
+    put("M_ARG", bytes(100))
+    put("M_DIS", shape_bytes(dis))
+    put("M_DISR", struct.pack(">BH", PHYS_MENU, sym["M_DIS"]))
     return bytes(data).ljust(8192, b"\0"), sym
 
 

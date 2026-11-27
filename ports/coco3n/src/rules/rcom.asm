@@ -9,6 +9,7 @@
 
         SECTION com_code
         EXPORT  farcall,_k_msg,_k_pointer,_k_items,_k_end,_k_view_now,_r_boot,_k_spell_panel,_k_spell_unpanel,MUL168
+        EXPORT  _k_camp,_k_blocks,_k_mread
 
 * farcall: X = an entry of a switched bank's head, B = that bank (its physical block). On the stack, the caller's
 * return, then its arguments. The caller's bank and return go to farcall's own stack (R_BSTK), so the callee
@@ -122,6 +123,21 @@ _k_spell_panel ldx 2,s
         ldy     #kspan
         jmp     kserv
 _k_spell_unpanel ldy #kspoff
+        jmp     kserv
+
+* k_camp(blk), k_blocks (step N5g): the camp's drawing from the rules' block (src/rules/kern.c c_build and the others:
+* src/kern/n1.asm kcamp, the camp's page's mserv), its answer in B; the members' blocks k_member asked for drawn on
+* both screens now (n1.asm kblk), through kserv
+_k_camp ldx     2,s
+        ldy     #kcamp
+        jmp     kserv
+_k_blocks ldy   #kblk
+        jmp     kserv
+
+* k_mread(buf) (step N5g): level buf[0]'s monster records and speed pairs (436 bytes) from the card into buf
+* (src/kern/menu.asm mlrd, through n1.asm kmrd)
+_k_mread ldx    2,s
+        ldy     #kmrd
         jmp     kserv
 
 * MUL168: D = X times B, the low 16 bits (X and U kept). CMOC 0.1.100's arrayIndexMul calls it for an array whose

@@ -585,3 +585,16 @@ and the member's memorized spells, as on the PC; a click on a spell casts it, an
 portrait. Closing the panel brings back what was under it: since the CoCo has no spare memory for a copy, the kernel
 reads those lines of the play screen back from the card. The camp's screens to memorize and pray for spells are next,
 since the saved party has none memorized yet.
+
+## N5g: memorizing, praying and resting (2026-11-27)
+
+The camp's spell screens work. Memorize Spells asks which mage (the others' names are crossed out, as on the PC), then
+shows the five spell levels' tabs, the spells in the mage's book with the copies taken, and how many remain; a click
+takes a copy, Clear gives the level's back, and leaving writes the choices into the mage's slots, spent until the
+party rests. Pray for Spells does the same for a cleric or a paladin. Rest Party then passes the hours: the message
+window tells who gained or memorized which spell, a cleric with Cure Light Wounds heals the most wounded when the
+party says yes, poison and hunger take their toll, and the game asks the PC's questions ("Poisoned party members will
+die! Rest anyway?", "Someone is still injured. Rest until healed?"). The comparison with the decomp passed on every
+screen and rest of five new scenes, each replaying the PC's own clicks. Memory was the hard part: the screens are
+10.6 KB of code and text and no page was free, so the twelve levels' monster lists, which are read only when a level
+is entered, moved to the card, as the levels themselves are. A rest of 16 hours takes the CoCo about 12 seconds.

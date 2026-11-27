@@ -129,7 +129,7 @@ void k_items(const u8 *lists)
 {
     memcpy(k_posted, lists, sizeof k_posted);
 }
-static char k_msgbuf[600];
+static char k_msgbuf[8192];
 /* the two bytes MemberIs reads of a member outside the party (src/rules/party.c r_stray): the port's, from the
    record level D is making again */
 static u8 lv_stray[0x1C];
@@ -147,6 +147,78 @@ void k_msg(const char *s)
 
     strncpy(k_msgbuf + n, s, sizeof k_msgbuf - 1 - n);
     k_msgbuf[sizeof k_msgbuf - 1] = 0;
+}
+
+/* (step N5g) the camp's drawing (none here) and its input: the PC's, recorded with the call (tools/levd/probe.c: K<key>,
+   <x>,<y> for DispatchKeyWait, R<key> for ReadKey, *n a run of n), given back one call at a time. Past the record's end
+   (the native read more than the PC did) an Exit, so the screen ends; in_bad says why it differs */
+u8 k_camp(const u8 *blk)
+{
+    (void)blk;
+    return 0;
+}
+
+void k_blocks(void)
+{
+}
+
+static const char *in_s;
+static char in_kind;
+static int in_key, in_x, in_y, in_bad;
+static long in_left;
+
+static void in_start(const char *s)
+{
+    in_s = strcmp(s, "-") ? s : "";
+    in_left = 0;
+    in_bad = 0;
+}
+
+static int in_next(char want)
+{
+    int n = 0;
+
+    if (in_left == 0) {
+        if (*in_s == '/') {
+            in_s++;
+        }
+        in_kind = *in_s;
+        if (in_kind == 'K' && sscanf(in_s + 1, "%x,%d,%d*%ld%n", (unsigned *)&in_key, &in_x, &in_y, &in_left, &n) == 4) {
+            in_s += 1 + n;
+        } else if (in_kind == 'R' && sscanf(in_s + 1, "%x*%ld%n", (unsigned *)&in_key, &in_left, &n) == 2) {
+            in_s += 1 + n;
+        } else {
+            in_bad = in_bad ? in_bad : 1;
+            return 0;
+        }
+    }
+    if (in_kind != want) {
+        in_bad = in_bad ? in_bad : 2;
+    }
+    in_left--;
+    return 1;
+}
+
+s16 r_key(u8 menu)
+{
+    if (!in_next('K')) {
+        return (s16)(menu == 3 ? 0x8012 : (menu == 4 ? 0x801A : 0x8022));
+    }
+    r_cx = (s16)in_x;
+    r_cy = (s16)in_y;
+    return (s16)in_key;
+}
+
+u8 r_readkey(void)
+{
+    if (!in_next('R')) {
+        return 1;
+    }
+    return in_key != 0;
+}
+
+void r_wait1(void)
+{
 }
 
 /* the pointer's icon k_pointer was last given, and how many times it was */
@@ -425,7 +497,10 @@ static void lv_monsters(const char *file, long line, char *s)
     int a[11], cell, dir, panel, region, sel, vd, vd2, cnt, cnt2, n, k, i;
     unsigned seed, seed2;
     char *vc, *mz, *fl, *mo, *st, *tk, *e1, *mo2, *st2, *e2, *tx, *ff, *hd, *mz2, *ff2, *hd2, *cm;
-    static u8 msg[600], mons2[840], st_after[sizeof(struct GameState)], maze2[4096], fl2[180], heads2[2048];
+    static u8 cs1[CS_SIZE], cs2[CS_SIZE];
+    char *inp = 0;
+    int mouse = 0, ans = 0;
+    static u8 msg[8192], mons2[840], st_after[sizeof(struct GameState)], maze2[4096], fl2[180], heads2[2048];
     struct Monster *obj;
 
     if (w_file != file) {
@@ -467,6 +542,21 @@ static void lv_monsters(const char *file, long line, char *s)
             lv_differ(file, line, 11, "no TICKS' or spells' globals");
             return;
         }
+    }
+    if (strchr("KMRQ", f)) {                   /* (step N5g) the camp's globals before and after, the input, the mouse */
+        char *g2 = cm + strlen(cm) + 1;        /* (past TICKS' and the spells' globals before, cut above) */
+
+        g2 += strlen(g2) + 1;
+        g2 += strlen(g2) + 1;
+        char *c1 = g2 ? lv_next(g2) : 0, *c2 = c1 ? lv_next(c1) : 0, *ip = c2 ? lv_next(c2) : 0;
+        char *mo_ = ip ? lv_next(ip) : 0;
+
+        if (mo_ == 0 || !unhex(c1, cs1, CS_SIZE) || !unhex(c2, cs2, CS_SIZE)) {
+            lv_differ(file, line, 11, "unreadable camp fields");
+            return;
+        }
+        inp = ip;
+        mouse = atoi(mo_);
     }
     if (cm == 0 || !w_field(ff, w_fl, 180) || !w_field(hd, w_heads, 2048)) {
         lv_differ(file, line, 11, "unreadable flights or lists");
@@ -574,6 +664,47 @@ static void lv_monsters(const char *file, long line, char *s)
         r_turn_undead();
     } else if (f == 'W') {
         r_use_wand((u8)a[0], (u8)a[1]);
+    } else if (strchr("KMRQ", f)) {
+        memcpy(r_cs, cs1, CS_SIZE);
+        r_mouse_off = (u8)mouse;
+        in_start(inp);
+        if (f == 'K') {
+            ans = r_select_member((u8)a[0]);
+        } else if (f == 'M') {
+            r_spell_screen((s8)a[0], (u8)a[1]);
+        } else if (f == 'R') {
+            ans = r_rest();
+        } else {
+            r_sort_spells((u8)a[0]);
+        }
+        if (in_bad == 0 && (in_left != 0 || *in_s != 0)) {
+            in_bad = 3;
+        }
+        if (in_bad) {
+            snprintf(what, sizeof what, "%c(%d): the input read otherwise than the PC's (%s)", f, a[0],
+                     in_bad == 1 ? "more of it" : in_bad == 2 ? "a key where a ReadKey was, or the other way" : "less");
+            lv_differ(file, line, 11, what);
+            return;
+        }
+        if ((f == 'K' || f == 'R') && ans != a[10]) {
+            snprintf(what, sizeof what, "%c(%d): answered %d, the port %d", f, a[0], ans, a[10]);
+            lv_differ(file, line, 11, what);
+            return;
+        }
+        for (k = 0; k < CS_SIZE; k++) {
+            if (r_cs[k] != cs2[k]) {
+                snprintf(what, sizeof what, "%c(%d): the camp's global ds:%04X is %02x, the port's %02x", f, a[0],
+                         0xFD9A + k, r_cs[k], cs2[k]);
+                lv_differ(file, line, 11, what);
+                return;
+            }
+        }
+        if (k_ticks != (u32)w_t2) {
+            snprintf(what, sizeof what, "%c(%d): the clock after %08x, the port's %08x", f, a[0], (unsigned)k_ticks,
+                     w_t2);
+            lv_differ(file, line, 11, what);
+            return;
+        }
     } else {
         lv_differ(file, line, 11, "an unknown rule");
         return;
@@ -601,7 +732,14 @@ static void lv_monsters(const char *file, long line, char *s)
         return;
     }
     if (strcmp(k_msgbuf, (char *)msg)) {
-        snprintf(what, sizeof what, "W %c(%d): printed \"%.60s\", the port \"%.60s\"", f, a[0], k_msgbuf, (char *)msg);
+        size_t at = 0;
+
+        while (k_msgbuf[at] != 0 && k_msgbuf[at] == (char)msg[at]) {
+            at++;
+        }
+        at = at > 20 ? at - 20 : 0;
+        snprintf(what, sizeof what, "W %c(%d): printed \"%.60s\", the port \"%.60s\" (from byte %u)", f, a[0],
+                 k_msgbuf + at, (char *)msg + at, (unsigned)at);
         lv_differ(file, line, 11, what);
         return;
     }
