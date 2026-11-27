@@ -431,8 +431,8 @@ arrive  lda     L_INFO
         sta     <dir
         rts
 
-* lsave: the saved game into the state's pages (menu.asm mlsave, in the camp's page, mapped at $4000 for it)
-lsave   lda     #PHYS_MENU
+* lsave: the saved game into the state's pages (fx.asm mlsave, in the effects' page, mapped at $4000 for it)
+lsave   lda     #PHYS_FX
         sta     $FFA2
         jmp     mlsave
 
@@ -701,8 +701,8 @@ kserv   lda     R_CUR
         puls    u,pc
 
 * kitems: the rules' k_items (src/rules/rcom.asm, through kserv): X = the view's item lists (src/rules/floor.c
-* r_post), copied into the window by menu.asm mitems (in the camp's page, mapped at $4000 for it)
-kitems  lda     #PHYS_MENU
+* r_post), copied into the window by fx.asm mitems (in the effects' page, mapped at $4000 for it)
+kitems  lda     #PHYS_FX
         sta     $FFA2
         jmp     mitems
 
@@ -721,7 +721,7 @@ kspoff  lda     #PHYS_MENU
 kcamp   lda     #PHYS_MENU
         sta     $FFA2
         jmp     mserv
-kmrd    lda     #PHYS_MENU              (step N5g) the rules' k_mread: menu.asm mlrd
+kmrd    lda     #PHYS_FX                (step N5g) the rules' k_mread: fx.asm mlrd
         sta     $FFA2
         jmp     mlrd
 mrules  ldd     ,s++

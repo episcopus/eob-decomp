@@ -1704,6 +1704,8 @@ MEMBER = 32                  # a member's record in the program's party table (s
 NO_ITEM = 0xFF
 PHYS_UIC = 0x29              # the inventory's page (step N4d): its code at $4000 (src/kern/inv.asm), its data from INV_DATA
 INV_DATA = 0x4900            # (the window's eighth block, which no level uses: tools/nbake.py WIN_MAX is 5)
+FX_PAGE = 4                  # (step N5h) the last shape page (PHYS_UI + 5, $2F) holds the effects' code (src/kern/fx.asm)
+FX_CODE, FX_END = 0x4900, 0x5000   # at $4900 to $4FFF, which no shape takes (tools/bank.py puts the code there)
 INV_REC = 32                 # a member's inventory in the program's table (src/kern/inv.asm I_ fields)
 PANEL_LINES = 168            # the inventory's area: x 176 to 319, lines 0 to 167 (RedrawMember case 1's CopyRegion)
 
@@ -1869,6 +1871,10 @@ def ui_bake(lv, save: bytes, top, bottom, view, play: bytes, screen: bytes):
     def place(sh, *ks):
         b = shape_bytes(sh)
         for k in ks:
+            if k == FX_PAGE and len(pages[k]) < FX_CODE - SHAPE_BASE < len(pages[k]) + len(b):
+                pages[k] += bytes(FX_END - SHAPE_BASE - len(pages[k]))   # (step N5h) the effects' code's place
+            if k == FX_PAGE and FX_CODE - SHAPE_BASE <= len(pages[k]) < FX_END - SHAPE_BASE:
+                pages[k] += bytes(FX_END - SHAPE_BASE - len(pages[k]))
             if len(pages[k]) + len(b) <= 8192:
                 addr = SHAPE_BASE + len(pages[k])
                 pages[k] += b
@@ -1912,6 +1918,7 @@ def ui_bake(lv, save: bytes, top, bottom, view, play: bytes, screen: bytes):
     sym["I_SIZE"] = len(pages[5]) - (INV_DATA - SHAPE_BASE)
     raw(2, "I_PF", enc["I_PF"], UI_BASE)
     sym["PHYS_UIC"], sym["I_PFPG"] = PHYS_UIC, phys[2]
+    sym["PHYS_FX"] = phys[FX_PAGE]
     put("U_ICONS", b"".join(place(sh, 0, 1, 2, 5, 4) if sh else b"\0\0\0" for sh in pics.items))
     small = [pics.dead, pics.unconscious, pics.hand_shade, pics.thrown3, pics.thrown4]
     put("U_SMALL", b"".join(place(sh, 3) for sh in small))

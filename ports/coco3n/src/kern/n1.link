@@ -2,5 +2,6 @@ section code load E000
 section uitext load 3800
 section uicode load 4000
 section menucode load 5400
+section fxcode load 4900
 section bss,bss
 entry start

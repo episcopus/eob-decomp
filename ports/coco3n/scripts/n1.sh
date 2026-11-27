@@ -37,7 +37,8 @@ build() {
     lwasm --6809 -fobj -I$O -Isrc/kern -o $O/pcut.o --list=$O/pcut.lst --symbols src/kern/pcut.asm
     lwasm --6809 -fobj -I$O -Isrc/kern -o $O/inv.o --list=$O/inv.lst --symbols src/kern/inv.asm
     lwasm --6809 -fobj -I$O -Isrc/kern -Isrc/rules -o $O/menu.o --list=$O/menu.lst --symbols src/kern/menu.asm
-    lwlink --format=decb --script=src/kern/n1.link --map=$O/n1.map -o $O/GAME.BIN $O/n1.o $O/ui.o $O/text.o $O/ptr.o $O/inv.o $O/menu.o $O/ide.o $O/pcut.o
+    lwasm --6809 -fobj -I$O -Isrc/kern -Isrc/rules -o $O/fx.o --list=$O/fx.lst --symbols src/kern/fx.asm
+    lwlink --format=decb --script=src/kern/n1.link --map=$O/n1.map -o $O/GAME.BIN $O/n1.o $O/ui.o $O/text.o $O/ptr.o $O/inv.o $O/menu.o $O/fx.o $O/ide.o $O/pcut.o
     (cd $O/rules && for c in $RULES_C; do s=/work/src/rules/\$c.c; [ -f \$s ] || s=\$c.c; cmoc --void-target $CMOC_FLAGS -I/work/src/rules -I. -S \$s; done)
     lwasm --6809 -fobj -Isrc/kern -o $O/boot1.o src/boot/boot1.asm
     lwlink --format=decb --script=src/boot/boot1.link --map=$O/boot1.map -o $O/BOOT1.BIN $O/boot1.o $O/ide.o
