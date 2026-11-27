@@ -740,7 +740,7 @@ RESERVED = {
     0x1B: "rules' code", 0x1C: "rules' code", 0x1D: "rules' code", 0x1E: "rules' code", 0x1F: "rules' common bank",
     0x27: "rules' code",
     _RI["PHYS_STATE"]: "game state", _RI["PHYS_STATE"] + 1: "game state",
-    0x3B: "rules' code (N5e; was the overlay area's, M3)", 0x3C: "overlay area (cold code, M3)", 0x3D: "sound (N8)", 0x3E: "the floor pictures' cache (N5b6)",
+    0x3B: "rules' code (N5e; was the overlay area's, M3)", 0x3C: "rules' code (N5f; was the overlay area's, M3)", 0x3D: "rules' code (N5f; was kept for sound, N8)", 0x3E: "the floor pictures' cache (N5b6)",
 }
 # the physical blocks a level's native blocks and sprites may take, in order: below the tables (but the rules'), then
 # the window's that it leaves, from the last down

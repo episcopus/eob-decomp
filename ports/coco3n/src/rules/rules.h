@@ -28,6 +28,7 @@ extern u32 r_seed;
 void r_srand(u16 hi, u16 lo);
 s16 r_rand(void);
 s16 r_roll(s8 count, s8 sides, s8 bonus);
+u16 r_range(u16 lo, u16 hi);
 u16 r_selftest(u16 *out, u8 n);
 
 /* party.c (bank 1) */
@@ -201,6 +202,7 @@ void r_damage_monster(u8 index, s16 damage);
 extern s8 r_cur_member;
 void r_use_item(u8 who, u8 slot, s16 field);
 u8 r_roll_to_hit(u8 who, u8 obj, s16 slot, u8 use_strength);
+const u8 *r_ctype(s8 type);
 s16 r_attack_damage(s8 who, s8 obj, s16 slot, s8 type, u8 use_strength);
 void r_party_xp(s16 amount);
 s16 r_type_xp(s8 type);
@@ -257,6 +259,67 @@ extern struct Flight r_flights[10];
 u8 r_add_flight(s8 who, s16 item, s16 cell, s8 kind, s8 page, s8 type);
 void r_move_flights(void);
 void r_update_flights(void);
+
+/* spells.c (bank 7, step N5f: block 3Ch, read from the card as bank 6) and gspell.c (tools/nrules.py gdata): gSpells'
+   flag bytes (+04, +12h) and its far pointers (apply, ddFn, remove: their offsets in 0EF3 pick the handler), each
+   spell's name's place in the mage and cleric lists (names.c), gEffectModes (ds:56E7), gInFrontRank (ds:5717: and the
+   bytes after, which members 4 and 5 read), gNeighbourCellDeltas (ds:5733), gConeOfColdCells' seven deltas a facing
+   (ds:5763), gProjectileHitOrder (ds:32C3), gNearPosPair (ds:32BB), gTurnUndeadTable (ds:3618), gWandSpells (ds:38FA),
+   and copies of the item types, the monster types, gClassSlotBaseClass, gViewRelativePos and gViewToCellPos */
+extern s16 r_cur_spell;
+extern s8 r_panel_member, r_item_cast_hand, r_caster_pos, r_cleric_mode, r_expiring, r_sp_level, r_sp_slot;
+s8 r_caster_level(s8 who);
+s8 r_cleric_level(s8 who);
+u8 r_spell_hit(struct Flight *rec);
+void r_start_effect(s8 who, u8 mode, s16 cell, s8 m06, s8 m07);
+void r_spell_remove(s8 spell, struct CharRec *rec);
+void r_expire_spell(s8 spell, u8 who);
+void r_cast_spell(s16 action, u8 kind);
+void r_cast_on_target(s8 who);
+void r_item_cast(s8 who, s16 action, u8 kind);
+void r_turn_undead(void);
+void r_use_wand(u8 who, u8 slot);
+void r_spell_burst(struct Flight *rec);
+s8 r_class_slot(s8 base, s8 cls);
+void r_sp_fear(void);
+void r_sp_cone(s8 level);
+void r_sp_touch(s8 count, s8 sides, s8 bonus);
+void r_sp_near_row(s16 key, s8 count, s8 sides, s8 bonus, u8 flag);
+void spells_saved(s8 member, s8 cleric);
+void spells_saved_get(s8 *member, s8 *cleric);
+extern const u8 g_spell_flags[53];
+extern const u8 g_spell_m12[53];
+extern const u16 g_spell_apply[53];
+extern const u32 g_spell_dd[53];
+extern const u16 g_spell_remove[53];
+extern const u8 g_sname[];
+extern const u16 g_sname_at[53];
+extern const s8 g_emodes[12][4];
+extern const s8 g_front_rank[10];
+extern const s8 g_neighbour[4];
+extern const s8 g_cone[28];
+extern const s8 g_hit_order[64];
+extern const s8 g_near_pair[8];
+extern const s8 g_turn[150];
+extern const s8 g_wand_spells[7];
+extern const u8 g_smtypes[22][27];
+extern const s8 g_sclass_slots[60];
+extern const s8 g_s_view_rel[16];
+extern const s8 g_s_view_to_cell[16];
+extern const s8 g_slot_row[18];
+/* and their helpers in other banks */
+s16 r_ac_base(s8 dex);
+s8 r_save_target(u8 index, s8 limit, s8 offset);
+u8 r_holds_symbol(u8 who);
+void r_use_item_row(u8 who, u8 slot);
+s8 r_melee_target(u8 who, s16 cell);
+void r_make_flee(struct Monster *obj);
+/* what the spells draw (N5f's drawing step; nothing yet): k_burst, a missile's burst (AnimateEffect, its mode);
+   k_spell_draw: 1 Burning Hands' flames, 2 the view's red flash (FlashViewDamage), 3 the cone of cold; k_spell_ui:
+   the interface's nodes after a cast (0 the panel mode's, 1 the spell panel closed, 5 the portraits: the target) */
+void k_burst(u8 mode);
+void k_spell_draw(u8 what);
+void k_spell_ui(u8 what);
 u16 r_mtest(u16 *out);
 
 /* kern.c and rcom.asm (the common bank): the kernel's services. k_msg prints a message (0-ended, at most 63

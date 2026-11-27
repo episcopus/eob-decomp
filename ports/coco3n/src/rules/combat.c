@@ -11,8 +11,17 @@
 s8 r_cur_member;                                /* gCurMember (ds:DCFA): the spells' member, EndInvisibility's */
 static s8 hit_target;                           /* gHpMaxOrAttackTarget (ds:DCA4) */
 
-#define IT(type, off) (g_ctypes[(u8)(type)][off])
+#define IT(type, off) (r_ctype(type)[off])
 #define MTC(i, off) (g_cmtypes[(u8)r_mons[i].typeIndex][off])
+
+/* an item type's record (the spell-made types 33h to 38h: the state's gSpellItemTypes, step N5f) */
+const u8 *r_ctype(s8 type)
+{
+    if (type >= 0x33 && type <= 0x38) {
+        return G->spellItemTypes[(u8)(type - 0x33)];
+    }
+    return g_ctypes[(u8)type];
+}
 
 /* the item's type's use kind (+0E, its low seven bits) */
 static u8 kind_of(s16 item)
@@ -101,7 +110,7 @@ s16 r_attack_damage(s8 who, s8 obj, s16 slot, s8 type, u8 use_strength)
 
 /* FindMeleeTarget (08E6:15B4): the monster in the cell's centre, else the first of four places in the near half
    first, the member's side first (gTargetPosOrder); -1 none */
-static s8 melee_target(u8 who, s16 cell)
+s8 r_melee_target(u8 who, s16 cell)
 {
     s8 list[6];
     u8 i;
@@ -140,7 +149,7 @@ static s16 melee(u8 who, s16 slot)
         return -3;
     }
     row = r_step_cell((s16)*K_CELL, (u8)(*K_DIR & 3));
-    target = melee_target(who, row);
+    target = r_melee_target(who, row);
     if (target == -1) {
         front = (u8)((*K_DIR + 2) & 3);
         w = &K_MAZE[(u16)row * 4];

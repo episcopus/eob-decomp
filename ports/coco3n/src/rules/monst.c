@@ -130,6 +130,17 @@ u8 r_direction(s16 p, s16 c)
     return g_dir_mask[m];
 }
 
+/* (step N5f) MakeMonsterFlee (08E6:000B): not in modes 7, 8 or 10: hunting, facing away from the party, fleeing */
+void r_make_flee(struct Monster *obj)
+{
+    if (obj->mode == 7 || obj->mode == 8 || obj->mode == 10) {
+        return;
+    }
+    obj->mode = 0;
+    obj->orient = (s8)((r_direction(obj->cell, r_party_cell) ^ 4) >> 1);
+    obj->flags |= 8;
+}
+
 /* AlertMode8Monsters (08E6:0055): the sleeping group woken to hunt the party; the last one woken, of type 7 or 12,
    sets game flag 18 or 27. Both callers have found a sleeping one first */
 static void alert_sleepers(void)
@@ -880,11 +891,6 @@ void r_damage_monster(u8 index, s16 damage)
 
 /* the ranged attacks' spells and missiles: LaunchMonsterSpell (08E6:073F, StartCellEffect: N5f) and the drider's
    throw (an item made from template 3Ch, AddDDEffect: N5e; refused, so the item is freed as when the PC's is) */
-void r_monster_spell(struct Monster *obj, s8 mode)
-{
-    (void)obj;
-    (void)mode;
-}
 
 /* MoveParty's (122E:0001) monsters, once the kernel has moved the party (the pass after): the monsters alerted with
    the party in its old cell, then in its new one (UpdateDDEffects after: N5e) */

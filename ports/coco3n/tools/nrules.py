@@ -45,15 +45,17 @@ BANKS = (
     ("b4", 0x1B, 0x6000, ("monst", "gmons"), ()),
     ("b5", 0x27, 0x6000, ("mlevel", "glevels"), ()),
     ("b6", 0x3B, 0x6000, ("combat", "flight", "gcombat"), ()),
+    ("b7", 0x3C, 0x6000, ("spells", "gspell"), ()),
+    ("b8", 0x3D, 0x6000, ("spellhit", "gspell2"), ()),
 )
 # (step N5e) the banks in pages boot1 runs in ($39 to $3E: docs/MEMORY.md section 9), which START.IMG cannot carry: read
 # from the card after the boot (src/kern/menu.asm mlsave, the card's fifth file, RULES3B.BIN: the page flat)
-CARD_BANKS = (0x3B,)
+CARD_BANKS = (0x3B, 0x3C, 0x3D)
 # the kernel's entries (src/rules/rules.inc R_, src/kern/n1.asm rcall), in their order at $8000
 ENTRIES = ("r_srand", "r_rand", "r_roll", "r_selftest", "r_ptest", "r_sync", "r_enter", "r_set_mouse_item",
            "r_click_hand", "r_click_slot", "r_eat", "r_press", "r_test", "r_level", "r_boot")
 # a C file written by the build from the game's files, not kept in src/rules/ (cmd_gdata)
-GENERATED = ("gdata", "gnames", "gfloor", "gmons", "glevels", "gcombat")
+GENERATED = ("gdata", "gnames", "gfloor", "gmons", "glevels", "gcombat", "gspell", "gspell2")
 # the kernel's addresses the rules' assembly uses (src/rules/rcom.asm)
 KERNEL = ("kserv", "umsg", "kptr", "kitems", "draw", "irq", "firq")
 SECTIONS = ("code", "rodata", "rwdata", "initgl")
@@ -544,6 +546,74 @@ def gcombat() -> str:
             + "const s8 g_ammo[8] = {%s};\n" % lst(nslots.sbytes(0x5536, 8)))
 
 
+def gspell() -> str:
+    """(step N5f) gspell.c (bank 7): gSpells' records (ds:1344, 53 of 19 bytes: the flag bytes, the far pointers),
+    each one's name (its far pointer's string: "armor", "burning hands", ...), and the
+    spell unit's tables, with copies of the item types, the monster types, gClassSlotBaseClass, gViewRelativePos and
+    gViewToCellPos"""
+    import struct
+    sys.path.insert(0, str(ROOT / "tools"))
+    import nslots
+
+    class L1:
+        n = 1
+
+    it = nslots.find("ITEMTYPE.DAT", L1)
+    n = struct.unpack_from("<H", it, 0)[0]
+    dg = nslots.dg()
+    flags, m12, ap, dd, rm, nidx = [], [], [], [], [], []
+    for k in range(53):
+        r = dg[0x1344 + 19 * k:0x1344 + 19 * (k + 1)]
+        off = struct.unpack_from("<H", r, 0)[0]
+        e = dg.index(b"\0", off) if off else off
+        nidx.append(dg[off:e] if off and k else b"")
+        flags.append(r[4])
+        m12.append(r[0x12])
+        ap.append(struct.unpack_from("<L", r, 5)[0])
+        dd.append(struct.unpack_from("<L", r, 9)[0])
+        rm.append(struct.unpack_from("<L", r, 13)[0])
+    cone = []
+    for d in range(4):
+        off = struct.unpack_from("<H", dg, 0x5763 + 4 * d)[0]
+        cone += list(nslots.sbytes(off, 7))
+    lst = lambda v: ", ".join(str(x) for x in v)      # noqa: E731
+    rows = lambda b, w, k: "\n".join("    {%s}," % lst(b[w * i:w * (i + 1)]) for i in range(k))   # noqa: E731
+    return ("const u8 g_spell_flags[53] = {%s};\n" % lst(flags)
+            + "const u8 g_spell_m12[53] = {%s};\n" % lst(m12)
+            + "const u16 g_spell_apply[53] = {%s};\n" % lst("0x%04X" % (v & 0xFFFF) for v in ap)
+            + "const u32 g_spell_dd[53] = {%s};\n" % lst("0x%08XUL" % v for v in dd)
+            + "const u16 g_spell_remove[53] = {%s};\n" % lst("0x%04X" % (v & 0xFFFF) for v in rm)
+            + "const u8 g_sname[%d] = {%s};\n" % (sum(len(x) + 1 for x in nidx), lst(b"".join(x + b"\0" for x in nidx)))
+            + "const u16 g_sname_at[53] = {%s};\n" % lst([sum(len(x) + 1 for x in nidx[:k]) for k in range(53)])
+            + "const s8 g_emodes[12][4] = {\n%s\n};\n" % rows(nslots.sbytes(0x56E7, 48), 4, 12)
+            + "const s8 g_front_rank[10] = {%s};\n" % lst(nslots.sbytes(0x5717, 10))
+            + "const s8 g_neighbour[4] = {%s};\n" % lst(nslots.sbytes(0x5733, 4))
+            + "const s8 g_cone[28] = {%s};\n" % lst(cone)
+            + "const s8 g_hit_order[64] = {%s};\n" % lst(nslots.sbytes(0x32C3, 64))
+            + "const s8 g_near_pair[8] = {%s};\n" % lst(nslots.sbytes(0x32BB, 8))
+            + "const s8 g_turn[150] = {%s};\n" % lst(nslots.sbytes(0x3618, 150))
+            + "const s8 g_wand_spells[7] = {%s};\n" % lst(nslots.sbytes(0x38FA, 7))
+            + "const u8 g_smtypes[22][27] = {\n%s\n};\n" % rows(dg[0x1A3B:], 27, 22)
+            + "const s8 g_sclass_slots[60] = {%s};\n" % lst(nslots.sbytes(0x35D4, 60))
+            + "const s8 g_s_view_rel[16] = {%s};\n" % lst(nslots.sbytes(0x1A2B, 16))
+            + "const s8 g_s_view_to_cell[16] = {%s};\n" % lst(nslots.sbytes(0x1A1B, 16))
+            + "const s8 g_slot_row[18] = {%s};\n" % lst(nslots.sbytes(0x1A09, 18)))
+
+
+B8_NAMES = ("g_spell_dd", "g_emodes", "g_front_rank", "g_neighbour", "g_cone", "g_hit_order", "g_near_pair", "g_turn",
+            "g_wand_spells", "g_smtypes", "g_s_view_rel", "g_slot_row")
+
+
+def gspell_split() -> tuple[str, str]:
+    """(step N5f) gspell's definitions in two files: bank 8's (spellhit.c's) and bank 7's (spells.c's)"""
+    head = ("/* %s: written by tools/nrules.py gdata from the game's files (do not edit, never commit) */\n"
+            '#include "rules.h"\n\n')
+    defs = re.split(r"(?m)^(?=const )", gspell())
+    b7 = [d for d in defs if d.strip() and not any(re.match(r"const \w+ %s\b" % n, d) for n in B8_NAMES)]
+    b8 = [d for d in defs if d.strip() and any(re.match(r"const \w+ %s\b" % n, d) for n in B8_NAMES)]
+    return head % "gspell.c" + "".join(b7), head % "gspell2.c" + "".join(b8)
+
+
 def glevel(o: Path) -> str:
     """glevel.h (the CoCo build): the level's addresses the rules read, from the baker's O/level.inc (every level
     has its tables at level 1's places)"""
@@ -563,7 +633,7 @@ def cmd_gdata(o: str) -> int:
     rd = Path(o) / "rules"
     rd.mkdir(parents=True, exist_ok=True)
     gen = [("gdata.c", gdata()), ("gnames.c", gnames()), ("gfloor.c", gfloor()), ("gmons.c", gmons()),
-           ("glevels.c", glevels()), ("gcombat.c", gcombat())]
+           ("glevels.c", glevels()), ("gcombat.c", gcombat())] + list(zip(("gspell.c", "gspell2.c"), gspell_split()))
     if (Path(o) / "level.inc").exists():
         gen.append(("glevel.h", glevel(Path(o))))
     for name, text in gen:

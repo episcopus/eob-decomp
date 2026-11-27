@@ -8,7 +8,7 @@
    timers do: DamageCharacter (0DE8:09B9) with CheckPartyWiped (0DE8:093B), ApplyStatusEffect (0DE8:101A),
    ClearPoisonEffect (0EF3:1CE8). (Step N5d) The monsters' (2 to 5 and 15: src/rules/monst.c). The other handlers are
    later steps' and do nothing yet: the flights (1, N5e), the selected member's blink (0) and the moving door (12, N6), the animated walls
-   (13, N6); a spell's end (a negative kind, ExpireSpellEffect 0EF3:0D78) is N5f's. The kernel counts the ticks
+   (13, N6); a spell's end (a negative kind) is spells.c's ExpireSpellEffect (step N5f). The kernel counts the ticks
    (kern.c r_clock); the loop has the rules run r_effects only once the clock has passed r_due. */
 #include "rules.h"
 
@@ -214,7 +214,7 @@ static u32 soonest(struct CharRec *rec)
 /* RunCharEffects: each of the member's timers whose time has come, emptied and done by its kind: 0 and 1 a hand
    ready, 2 and 3 the hand's label cleared and its rest (36 ticks, 18 with haste: effect flag 8) begun, 4 and 5 the
    rest over, 6 the damage shown cleared, 7 giant strength over, 8 poison (5 points unless slowed, effect flag 80h,
-   then again in 30 s; or over once cured), 9 paralysis over; a negative kind is a spell's end (N5f). Then the
+   then again in 30 s; or over once cured), 9 paralysis over; a negative kind is a spell's end (r_expire_spell). Then the
    effect's period to the soonest timer left, or the effect disarmed */
 void r_char_effects(u8 who)
 {
@@ -232,6 +232,7 @@ void r_char_effects(u8 who)
         rec->timers[i] = 0;
         type = rec->mD5[i];
         if (type < 0) {
+            r_expire_spell((s8)-type, who);     /* ExpireSpellEffect (step N5f) */
             continue;
         }
         if (type == 0 || type == 1) {

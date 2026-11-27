@@ -58,6 +58,26 @@ void k_flash(s8 who)
     k_ticks = lv_ticks_after;
 }
 
+/* (step N5f) the spells' drawing and interface: counted */
+static long k_bursts, k_draws, k_uis;
+void k_burst(u8 mode)
+{
+    (void)mode;
+    k_bursts++;
+}
+
+void k_spell_draw(u8 what)
+{
+    (void)what;
+    k_draws++;
+}
+
+void k_spell_ui(u8 what)
+{
+    (void)what;
+    k_uis++;
+}
+
 /* (step N5e) r_now: the clock as it is now, inside a rule that took time (src/rules/kern.c); the host's: where the
    record says the call ended */
 void r_now(void)
@@ -288,13 +308,6 @@ static void lv_timed(const char *file, long line, char *s, u8 *after)
     k_ended = 0;
     r_srand((u16)(seed >> 16), (u16)seed);
     if (f == 'C') {
-        rec = &G->chars[who];
-        for (k = 0; k < 10; k++) {
-            if (rec->timers[k] != 0 && rec->timers[k] <= k_ticks && rec->mD5[k] < 0) {
-                lv_skipped++;           /* a spell's end: N5f */
-                return;
-            }
-        }
         r_char_effects((u8)who);
     } else if (f == 'F') {
         r_decay();
@@ -345,6 +358,41 @@ static void lv_timed(const char *file, long line, char *s, u8 *after)
 static u8 w_maze[4096], w_flags[256], w_mons[840], w_state[sizeof(struct GameState)], w_fl[180], w_heads[2048];
 static const char *w_file;
 static unsigned w_t2;
+static int sg1[12], sg2[12];
+
+/* (step N5f) the spells' globals (tools/levd/probe.c spell_globals) in, and out to compare */
+static void sg_set(const int *g)
+{
+    r_cur_spell = (s16)(s8)g[0];
+    r_panel_member = (s8)g[1];
+    r_item_cast_hand = (s8)g[2];
+    r_caster_pos = (s8)g[3];
+    r_cleric_mode = (s8)g[4];
+    r_sp_level = (s8)g[5];
+    r_sp_slot = (s8)g[6];
+    r_expiring = (s8)g[7];
+    r_cur_member = (s8)g[10];
+    r_defer = (u8)g[11];
+    spells_saved((s8)g[8], (s8)g[9]);
+}
+
+static int sg_same(const int *g, char *what, size_t n)
+{
+    int now[12];
+    s8 sm, sc;
+
+    spells_saved_get(&sm, &sc);
+    now[0] = (s8)r_cur_spell, now[1] = r_panel_member, now[2] = r_item_cast_hand, now[3] = r_caster_pos;
+    now[4] = r_cleric_mode, now[5] = r_sp_level, now[6] = r_sp_slot, now[7] = r_expiring, now[8] = sm, now[9] = sc;
+    now[10] = r_cur_member, now[11] = r_defer;
+    for (int k = 0; k < 12; k++) {
+        if (now[k] != g[k] && !(k >= 8 && k <= 9)) {
+            snprintf(what, n, "the spells' global %d is %d, the port's %d", k, now[k], g[k]);
+            return 0;
+        }
+    }
+    return 1;
+}
 
 static int w_field(const char *h, u8 *last, int n)
 {
@@ -392,9 +440,14 @@ static void lv_monsters(const char *file, long line, char *s)
     cm = lv_next(hd2);
     {
         char *ta = lv_next(cm);
+        char *g1 = lv_next(ta), *g2 = lv_next(g1);
 
-        if (ta == 0 || sscanf(ta, "%x", &w_t2) != 1) {
-            lv_differ(file, line, 11, "no TICKS'");
+        if (ta == 0 || sscanf(ta, "%x", &w_t2) != 1 || g2 == 0
+            || sscanf(g1, "%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d", &sg1[0], &sg1[1], &sg1[2], &sg1[3], &sg1[4], &sg1[5],
+                      &sg1[6], &sg1[7], &sg1[8], &sg1[9], &sg1[10], &sg1[11]) != 12
+            || sscanf(g2, "%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d", &sg2[0], &sg2[1], &sg2[2], &sg2[3], &sg2[4], &sg2[5],
+                      &sg2[6], &sg2[7], &sg2[8], &sg2[9], &sg2[10], &sg2[11]) != 12) {
+            lv_differ(file, line, 11, "no TICKS' or spells' globals");
             return;
         }
     }
@@ -402,7 +455,7 @@ static void lv_monsters(const char *file, long line, char *s)
         lv_differ(file, line, 11, "unreadable flights or lists");
         return;
     }
-    if (tx == 0 || strlen(vc) != 60 || !w_field(mz, w_maze, 4096) || !w_field(fl, w_flags, 256)
+    if (tx == 0 || strlen(vc) != 72 || !w_field(mz, w_maze, 4096) || !w_field(fl, w_flags, 256)
         || !w_field(mo, w_mons, 840) || !w_field(st, w_state, (int)sizeof w_state) || !lv_clock(tk, e1, e2)) {
         lv_differ(file, line, 11, "unreadable fields");
         return;
@@ -446,7 +499,8 @@ static void lv_monsters(const char *file, long line, char *s)
     memcpy(r_flights, w_fl, 180);
     memcpy(r_heads, w_heads, 2048);
     r_cur_member = (s8)atoi(cm);
-    for (i = 0; i < 15; i++) {
+    sg_set(sg1);
+    for (i = 0; i < 18; i++) {
         unsigned v;
 
         sscanf(vc + 4 * i, "%4x", &v);
@@ -458,12 +512,7 @@ static void lv_monsters(const char *file, long line, char *s)
     memcpy(w_maze, maze2, 4096);
     memcpy(w_fl, fl2, 180);
     memcpy(w_heads, heads2, 2048);
-    for (i = 0; i < 10; i++) {
-        if (r_flights[i].active == 2) {
-            lv_skipped++;               /* a spell in flight: N5f */
-            return;
-        }
-    }
+
     if (f == 'U') {
         for (i = 0; i < 30; i++) {
             obj = &r_mons[i];
@@ -500,6 +549,14 @@ static void lv_monsters(const char *file, long line, char *s)
         r_move_flights();
     } else if (f == 'D') {
         r_update_flights();
+    } else if (f == 'C') {
+        r_cast_spell((s16)a[0], (u8)a[1]);
+    } else if (f == 'G') {
+        r_cast_on_target((s8)a[0]);
+    } else if (f == 'N') {
+        r_turn_undead();
+    } else if (f == 'W') {
+        r_use_wand((u8)a[0], (u8)a[1]);
     } else {
         lv_differ(file, line, 11, "an unknown rule");
         return;
@@ -558,6 +615,10 @@ static void lv_monsters(const char *file, long line, char *s)
         return;
     }
     if (!lv_clock_same(what, sizeof what, "W")) {
+        lv_differ(file, line, 11, what);
+        return;
+    }
+    if (!sg_same(sg2, what, sizeof what)) {
         lv_differ(file, line, 11, what);
         return;
     }
@@ -691,6 +752,14 @@ static void lv_line(const char *file, long line, char *s)
         if (!unhex(s + 1 + off, (u8 *)&G->chars[who], (int)sizeof(struct CharRec))) {
             lv_differ(file, line, kind, "unreadable record");
             return;
+        }
+        {
+            char *sp = strrchr(p1, ' ');        /* (step N5f) gSpellItemTypes, the last field */
+
+            if (sp != 0 && strlen(sp + 1) == 192) {
+                unhex(sp + 1, (u8 *)G->spellItemTypes, 96);
+                *sp = 0;
+            }
         }
         if (kind == 3) {
             if (arg < 0 || arg >= 500 || !unhex(p1, (u8 *)&G->items[arg], (int)sizeof(struct ItemRecord))) {
@@ -832,8 +901,9 @@ static void lv_line(const char *file, long line, char *s)
                 s16 it = G->chars[who].items[arg];
                 u8 cls = g_item_types[(u8)G->items[it].type][14] & 0x7F;
 
-                if (cls >= 1 && cls <= 3) {
-                    lv_skipped++;       /* a blow, a throw, a shot: UseItem's W record compares it (step N5e) */
+                if ((cls >= 1 && cls <= 3) || cls == 9 || cls == 10 || cls == 18) {
+                    lv_skipped++;       /* a blow, a throw, a shot (UseItem's W record compares it, step N5e); a
+                                           scroll's or wand's spell (CastSpell's and UseWandItem's, step N5f) */
                     return;
                 }
             }

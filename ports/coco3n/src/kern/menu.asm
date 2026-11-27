@@ -811,14 +811,31 @@ mlsave  clr     <ide_lba
         sta     <ide_lba                the card's fifth file, 8 KB) through slot 3
         ldd     CBUF+128+14
         std     <ide_lba+1
-        lda     $FFA3
-        pshs    a
         lda     #PHYS_RB6
+        bsr     mbank
+        bcs     mfail
+        lda     CBUF+160+13             (step N5f) and bank 7 (PHYS_RB7: RULES3C.BIN, the sixth file)
+        sta     <ide_lba
+        ldd     CBUF+160+14
+        std     <ide_lba+1
+        lda     #PHYS_RB7
+        bsr     mbank
+        bcs     mfail
+        lda     CBUF+192+13             and bank 8 (PHYS_RB8: RULES3D.BIN, the seventh file)
+        sta     <ide_lba
+        ldd     CBUF+192+14
+        std     <ide_lba+1
+        lda     #PHYS_RB8
+        bsr     mbank
+        bcs     mfail
+        rts
+* mbank: A = a physical block: 16 sectors from ide_lba into it, through slot 3 (put back after); carry on a fault
+mbank   ldb     $FFA3
+        pshs    b
         sta     $FFA3
         ldx     #$6000
         ldb     #16
         lbsr    ide_read
         puls    a
         sta     $FFA3
-        bcs     mfail
         rts

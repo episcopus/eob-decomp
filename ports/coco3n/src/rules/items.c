@@ -5,6 +5,16 @@
    bytes on): its m05 is a type's byte 5, gItemTypesClasses' m01 byte 6 and m09 byte 14. */
 #include "rules.h"
 
+/* an item type's record: the six spell-made types (33h to 38h, CreateItemType) are the state's, gSpellItemTypes (the
+   PC's gItemTypes there are the save's sixth block: step N5f) */
+static const u8 *itrec(s8 type)
+{
+    if (type >= 0x33 && type <= 0x38) {
+        return G->spellItemTypes[(u8)(type - 0x33)];
+    }
+    return g_item_types[(u8)type];
+}
+
 /* ItemClassAllowed: 1 for no item, else the item type's class bits and the member's class's
    (gClassBaseBits), as a signed byte: nonzero when the class may use the item */
 s8 r_class_allowed(u8 who, s16 item)
@@ -12,7 +22,7 @@ s8 r_class_allowed(u8 who, s16 item)
     if (item == 0) {
         return 1;
     }
-    return (s8)(g_item_types[(u8)G->items[item].type][5] & (u8)g_class_bits[(u8)G->chars[who].classIndex]);
+    return (s8)(itrec(G->items[item].type)[5] & (u8)g_class_bits[(u8)G->chars[who].classIndex]);
 }
 
 /* CanUseHand: whether hand `flag` (0 or 1) may be used, from the two hands' items: the first hand when it is
@@ -30,13 +40,13 @@ s8 r_can_use_hand(u8 who, u8 flag)
 
     slot0 = G->chars[who].items[0];
     result0 = r_class_allowed(who, slot0);
-    t0 = g_item_types[(u8)G->items[slot0].type];
+    t0 = itrec(G->items[slot0].type);
     if (flag == 0) {
         return slot0 == 0 || result0 != 0;
     }
     slot1 = G->chars[who].items[1];
     result1 = r_class_allowed(who, slot1);
-    t1 = g_item_types[(u8)G->items[slot1].type];
+    t1 = itrec(G->items[slot1].type);
     if (slot0 != 0 && (s8)t0[6] == 2) {
         return 0;
     }
@@ -91,7 +101,7 @@ s16 r_scan_list(s16 head, s16 target, s16 type, u8 count)
 
 /* GetArmourClassBase (0A72:019D): gDexArmourAdjust[dexterity] (ds:349E, g_dex_ac: 32 words kept, the table and
    what follows it, as the PC indexes it with any dexterity) */
-static s16 ac_base(s8 dex)
+s16 r_ac_base(s8 dex)
 {
     return g_dex_ac[(u8)dex & 31];
 }
@@ -144,7 +154,7 @@ void r_armour_class(u8 who)
     const u8 *t;
 
     rec = &G->chars[who];
-    base = ac_base(rec->dexterity);
+    base = r_ac_base(rec->dexterity);
     ac = (s8)(base + 10);
     for (i = 0; i < 4; i++) {
         item = rec->items[(u8)g_armour_slots[i]];
@@ -155,7 +165,7 @@ void r_armour_class(u8 who)
             continue;
         }
         type = (u8)G->items[item].type;
-        t = g_item_types[type];
+        t = itrec((s8)type);
         value = t[5] & (u8)g_class_bits[(u8)rec->classIndex];
         if ((t[14] & 0x7F) != 0 || value == 0) {
             continue;
@@ -171,11 +181,11 @@ void r_armour_class(u8 who)
         bonus25 = 0;
         bonus26 = 0;
         item = rec->items[25];
-        if (item != 0 && (g_item_types[(u8)G->items[item].type][14] & 0x7F) == 0) {
+        if (item != 0 && (itrec(G->items[item].type)[14] & 0x7F) == 0) {
             bonus25 = G->items[item].value;
         }
         item = rec->items[26];
-        if (item != 0 && (g_item_types[(u8)G->items[item].type][14] & 0x7F) == 0) {
+        if (item != 0 && (itrec(G->items[item].type)[14] & 0x7F) == 0) {
             bonus26 = G->items[item].value;
         }
         if (bonus26 > bonus25) {
@@ -220,7 +230,7 @@ void r_swap_item(u8 who, u8 row)
     }
     held = r_get_item();
     if (held != 0) {
-        mask = g_item_types[(u8)G->items[held].type][0];
+        mask = itrec(G->items[held].type)[0];
     } else {
         mask = 0xFF;
     }
@@ -346,7 +356,7 @@ u8 r_apply_item(u8 who, u8 slot)
 /* GetSavingThrowTarget (0A72:0006): the 1d20 to reach for class group `index` (0 also the monsters'), level or hit
    dice `limit` and kind `offset`: the group's table at its level (at most gSaveMaxLevel, by gSaveLevelStep) in the
    kind's row (gSaveRowLength). The PC's arithmetic is in signed bytes */
-static s8 save_target(u8 index, s8 limit, s8 offset)
+s8 r_save_target(u8 index, s8 limit, s8 offset)
 {
     if (limit > g_save_max[index]) {
         limit = g_save_max[index];
@@ -371,7 +381,7 @@ u8 r_member_save(u8 who, s8 attack)
     if (cls == 4 || cls == 5) {
         cls = 0;
     }
-    value = save_target((u8)cls, rec->levels[0], attack);
+    value = r_save_target((u8)cls, rec->levels[0], attack);
     level = (s16)rec->race * 2;
     if (level == 4) {
         if (attack == 4 || attack == 1) {
@@ -418,7 +428,7 @@ u8 r_use_slot(u8 who, u8 slot)
     if (item == 0 && hand == -1) {
         return 0;
     }
-    cls = g_item_types[(u8)G->items[item].type][14] & 0x7F;
+    cls = itrec(G->items[item].type)[14] & 0x7F;
     if (cls == 0 || cls == 16) {
         k_msg(s_worn);
     } else if (cls == 4 || cls == 8 || cls == 12 || cls == 13 || cls == 15) {
@@ -428,6 +438,14 @@ u8 r_use_slot(u8 who, u8 slot)
     } else if (cls >= 1 && cls <= 3) {
         if (*K_IMODE == 0) {
             r_use_item(who, slot, item);        /* UseItem (0DE8:0763): a blow, a throw, a shot (step N5e) */
+        }
+    } else if (cls == 9 || cls == 10) {
+        if (*K_IMODE == 0) {                    /* a scroll's spell (StartItemCast, step N5f) */
+            r_item_cast((s8)who, (s16)(G->items[item].value + (cls == 10 ? 0x19 : 0)), (u8)hand);
+        }
+    } else if (cls == 18) {
+        if (*K_IMODE == 0) {
+            r_use_wand(who, slot);              /* UseWandItem (0BD2:0EE8) */
         }
     } else if (cls != 7 && cls != 17 && cls < 19) {
         return 1;
@@ -459,7 +477,7 @@ u16 r_type_mask(s16 item)
 {
     const u8 *t;
 
-    t = g_item_types[(u8)G->items[item].type];
+    t = itrec(G->items[item].type);
     return (u16)t[0] | ((u16)t[1] << 8);
 }
 
@@ -483,11 +501,11 @@ void r_lost_item(u8 who)
     roll = (u8)r_roll(1, 27, -1);
     for (i = 0; i < 27; i++) {
         item = G->chars[who].items[roll];
-        if (item != 0 && (g_item_types[(u8)G->items[item].type][14] & 0x80)) {
+        if (item != 0 && (itrec(G->items[item].type)[14] & 0x80)) {
             G->chars[who].items[roll] = 0;
             say_name(who);
             k_msg((G->chars[who].race & 1) ? s_lost_her : s_lost_his);
-            r_item_name(item, g_item_types[(u8)G->items[item].type][14] & 0x7F, buf);
+            r_item_name(item, itrec(G->items[item].type)[14] & 0x7F, buf);
             k_msg(buf);
             k_msg(s_dot);
             break;
@@ -497,4 +515,43 @@ void r_lost_item(u8 who)
         }
     }
     r_redraw(who);
+}
+
+/* (step N5f) HoldsHolySymbol (0D1C:08B1): a hand holding an item of use kind 6 (the type's +0Eh) */
+u8 r_holds_symbol(u8 who)
+{
+    u8 i;
+    s16 item;
+
+    for (i = 0; i < 2; i++) {
+        item = G->chars[who].items[i];
+        if (item != 0 && itrec(G->items[item].type)[14] == 6) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* (step N5f) UseItemRow (0EF3:2604): a scroll (types 22h, 23h) used up, a wand (30h) a charge less (its flags' low
+   six bits), used up at the last */
+void r_use_item_row(u8 who, u8 slot)
+{
+    s16 item;
+    u8 left;
+
+    item = G->chars[who].items[slot];
+    switch (G->items[item].type) {
+    case 0x22:
+    case 0x23:
+        take_item(who, (s8)slot);
+        break;
+    case 0x30:
+        left = G->items[item].flags & 0x3F;
+        if (--left == 0) {
+            take_item(who, (s8)slot);
+        } else {
+            G->items[item].flags--;
+        }
+        break;
+    }
 }

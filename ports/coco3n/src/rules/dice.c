@@ -68,3 +68,14 @@ u16 r_selftest(u16 *out, u8 n)
     }
     return (u16)(r_seed >> 16);
 }
+
+/* (step N5f) RandomRange (1AAA:0005): lo to hi by rand's scaling, again while it overshoots (rand 32767) */
+u16 r_range(u16 lo, u16 hi)
+{
+    u16 roll;
+
+    do {
+        roll = (u16)((s32)r_rand() * (s32)(hi - lo + 1) / 32767) + lo;
+    } while (roll > hi);
+    return roll;
+}

@@ -69,6 +69,22 @@ void k_flash(s8 who)
     (void)who;
 }
 
+/* (step N5f) what the spells draw and the interface they change: N5f's later steps */
+void k_burst(u8 mode)
+{
+    (void)mode;
+}
+
+void k_spell_draw(u8 what)
+{
+    (void)what;
+}
+
+void k_spell_ui(u8 what)
+{
+    (void)what;
+}
+
 /* (step N5e) the clock brought up to now inside a rule that drew (a blow's flash and the member's block): the PC's
    runs meanwhile, so a hand's rest starts from the end of the blow */
 void r_now(void)
@@ -140,6 +156,7 @@ void r_press(u8 kind, u8 slot, u8 y, u8 button)
     if (r_due < *K_TICKS) {
         r_effects();
     }
+    r_turn_undead();                            /* TurnUndead, on every pass (step N5f) */
 }
 
 u16 r_test(u8 code, u16 *buf)

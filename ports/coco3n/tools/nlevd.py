@@ -73,6 +73,11 @@ PROBES = (
     ("UseItem", "E0DE8", "void UseItem(s16 who, s16 slot, s16 field)"),
     ("MoveDDEffects", "E1414", "void MoveDDEffects(s16 unused)"),
     ("UpdateDDEffects", "E1414", "void UpdateDDEffects(void)"),
+    # the spells (step N5f)
+    ("CastSpell", "E0EF3", "void CastSpell(s16 action, s16 kind)"),
+    ("CastSpellOnTarget", "E0EF3", "s16 CastSpellOnTarget(farptr rec)"),
+    ("TurnUndead", "E0D1C", "void TurnUndead(void)"),
+    ("UseWandItem", "E0BD2", "void UseWandItem(s16 who, s16 slot)"),
 )
 # faults of the decomp's port that level D's copy corrects, until the decomp's own fix: (unit, the generated text,
 # what replaces it, why); a patch that finds nothing stops the build (fixed in the decomp: drop it). None now. The
@@ -324,6 +329,67 @@ def melee_clicks() -> str:
     return one * 6 + "shot after changed\n" + "wait 8000\nshot later\n"
 
 
+# "spells-N" (step N5f): spells cast from scrolls (UseItemSlot's kinds 9 and 10: StartItemCast, CastSpell), member 3
+# (a mage) a mage scroll in each hand, members 1 and 2 (clerics) a cleric scroll in each; kobolds and a leech ahead,
+# as in "melee"; each hand right-clicked in turn, a spell on a member then aimed at member 0's portrait
+# (CastSpellOnTarget); the last scene a wand of each kind
+MAGE = (1, 4, 6, 7, 8, 10, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 24, 25, 2, 3)
+CLERIC = (1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 20, 21, 22, 23, 24)
+TARGET = {1, 8, 12, 22, 27, 30, 31, 34, 36, 40, 42, 45, 48, 49}
+FACE0 = (195, 30)
+
+
+def spell_scenes() -> list[tuple[str, list]]:
+    """the scenes: each a list of (member, hand, item template, value, spell's number)"""
+    out = []
+    m, c = list(MAGE), list(CLERIC)
+    k = 0
+    while m or c:
+        hands = []
+        for hand in range(2):
+            if m:
+                v = m.pop(0)
+                hands.append((3, hand, 70, v, v))
+        for who in (1, 2):
+            for hand in range(2):
+                if c:
+                    v = c.pop(0)
+                    hands.append((who, hand, 81, v, v + 25))
+        out.append(("spells-%d" % k, hands))
+        k += 1
+    out.append(("spells-wand", [(3, 0, 21, 1, 0), (3, 1, 21, 2, 0), (1, 0, 21, 3, 0), (1, 1, 21, 4, 0),
+                                (2, 0, 21, 5, 0), (2, 1, 21, 6, 0)]))
+    return out
+
+
+def spells_save(base: bytes, hands) -> bytes:
+    import struct
+
+    s = bytearray(melee_save(base))
+    free = [i for i in range(1, 500) if struct.unpack_from("<h", s, ITEMS + ITEM * i + 6)[0] == -1]
+    for who, hand, t, value, _ in hands:
+        i = free.pop(0)
+        r = bytearray(s[ITEMS + ITEM * t:ITEMS + ITEM * (t + 1)])
+        struct.pack_into("<hhh", r, 6, 0, i, i)
+        r[12] = 0xFF
+        r[13] = value
+        if t == 21:
+            r[2] = (r[2] & 0xC0) | 3                    # a wand: three charges
+        s[ITEMS + ITEM * i:ITEMS + ITEM * (i + 1)] = r
+        struct.pack_into("<h", s, CHAR * who + 0x77 + 2 * hand, i)
+    return bytes(s)
+
+
+def spells_clicks(hands) -> str:
+    out = ""
+    for who, hand, t, value, spell in hands:
+        out += "rclick %d %d\nwait 1500\n" % HANDS[who][hand]
+        if spell in TARGET:
+            out += "click %d %d\nwait 1500\n" % FACE0
+        out += "wait 2000\n"
+    return out + "shot after\n"
+
+
 def fresh_save(base: bytes) -> bytes:
     """(step N5d) the fixture save with no level saved (gSavedLevels 0): LoadLevel makes level 1's monsters from its
     file (InitMonster), as a new game's"""
@@ -439,7 +505,8 @@ def scenes(replay) -> tuple[list, dict]:
                                ("monsters", monsters_save(base), "wait 30000\nshot half changed\nwait 30000\n"
                                                                  "shot after changed\n"),
                                ("fresh", fresh_save(base), "wait 20000\nshot after\n"),
-                               ("melee", melee_save(base), melee_clicks())):
+                               ("melee", melee_save(base), melee_clicks())) + tuple(
+                               (name, spells_save(base, hands), spells_clicks(hands)) for name, hands in spell_scenes()):
         sp = saves / (name + ".SAV")
         sp.write_bytes(save)
         dirs[name] = replay.game_dir(OUT / ("scene-%s-game" % name), sp)

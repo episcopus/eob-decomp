@@ -565,3 +565,15 @@ the game's own message in its colour. Thrown and shot things fly half a cell at 
 them, and hit or land where they stop, though they are not drawn while in the air yet. To find room in the kernel's
 resident program, the last of its start-up moved into the rules. The comparison with the decomp passed: a scene of
 blows, throws, shots, kills and a level gained, every one of 273,284 checkpoints the same.
+
+## N5f: the spells' rules (2026-11-26)
+
+Every spell with an effect now works in the rules: the mage's and the cleric's, cast from a scroll or a wand for now
+(the spell panel comes next). Missiles fly and burst, Fireball and Ice Storm hurt every monster in the cell, Lightning
+Bolt goes through them, the holds freeze monsters for fifteen turns, Fear sends them running, the weapons of
+Shocking Grasp, Vampiric Touch and Flame Blade appear in a free hand and vanish when the spell ends, and timed spells
+like Bless, Haste and Shield end with the game's own message. Clerics turn undead on their own as on the PC. The
+spells needed two more 8 KB banks, read from the card after the start. The comparison found a nice detail of the
+original: when a spell's burst hits the party's own cell, the game looks for that cell three entries past the end of
+the table it means to read, finds the party's row there, and draws the burst anyway; the rules now do the same.
+337,498 checkpoints, every one the same.

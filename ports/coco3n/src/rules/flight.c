@@ -13,7 +13,7 @@
 
 struct Flight r_flights[10];
 
-#define IT(type, off) (g_ctypes[(u8)(type)][off])
+#define IT(type, off) (r_ctype(type)[off])
 
 /* IsKind2Or3 (0DE8:01D7) */
 static u8 kind23(s8 type)
@@ -101,7 +101,7 @@ static u8 test_flight(struct Flight *rec, s16 index, s8 sel)
         return 0;
     }
     if (rec->active == 2) {
-        return 0;                               /* a spell's callback: N5f */
+        return r_spell_hit(rec);                /* its spell's ddFn (step N5f) */
     }
     if (r_count(index) != 0) {
         for (i = 0; i < 30; i++) {
@@ -202,7 +202,12 @@ void r_move_flights(void)
                 clear_it = 1;
             }
         } else {
-            clear_it = 1;                       /* (a spell's that bursts on a wall, m0C bit 20h: N5f) */
+            if (rec->m0C & 0x20) {              /* a spell's that bursts at the wall (step N5f) */
+                if (!test_flight(rec, rec->cell, rec->m06)) {
+                    r_spell_burst(rec);         /* AnimateEffect */
+                }
+            }
+            clear_it = 1;
         }
         if (clear_it) {
             clear_flight(rec);

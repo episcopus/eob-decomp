@@ -14,6 +14,8 @@ PHYS_RB3        EQU     $1C             the third's (the floor, step N5b6)
 PHYS_RB4        EQU     $1B             the fourth's (the monsters, step N5d)
 PHYS_RB5        EQU     $27             the fifth's (the level files' monsters, step N5d)
 PHYS_RB6        EQU     $3B             the sixth's (the party's blows, step N5e: the overlay area's first block)
+PHYS_RB7        EQU     $3C             the seventh's (the spells, step N5f: the overlay area's second block)
+PHYS_RB8        EQU     $3D             the eighth's (the spells' monsters, step N5f: the sound page's until N8)
 PHYS_STATE      EQU     $39             the game state's first block (and $3A)
 RCOM_BASE       EQU     $8000
 RB_BASE         EQU     $6000

@@ -112,6 +112,10 @@ void REAL_RandomiseMonsterOffsets(void);
 void REAL_UseItem(s16 who, s16 slot, s16 field);
 void REAL_MoveDDEffects(s16 unused);
 void REAL_UpdateDDEffects(void);
+void REAL_CastSpell(s16 action, s16 kind);
+s16 REAL_CastSpellOnTarget(farptr rec);
+void REAL_TurnUndead(void);
+void REAL_UseWandItem(s16 who, s16 slot);
 
 #define RAND_SEED 0x8784u           /* port/runtime/tcdos.c, Borland's rand state */
 #define STATE_SIZE 0x21AD
@@ -326,6 +330,8 @@ s16 ItemClassAllowed(s16 who, s16 item)
             hex(f, CHARP(who), 243);
             fputc(' ', f);
             hex(f, ITEMP(item), 14);
+            fputc(' ', f);
+            hex(f, TC_MKFP(tc_ds, 0xAD20), 96);   /* (step N5f) gSpellItemTypes: the spell-made types */
             fputc('\n', f);
         }
     }
@@ -352,6 +358,8 @@ s16 CanUseHand(s16 who, s16 flag)
             hex(f, ITEMP(i0), 14);
             fputc(' ', f);
             hex(f, ITEMP(i1), 14);
+            fputc(' ', f);
+            hex(f, TC_MKFP(tc_ds, 0xAD20), 96);
             fputc('\n', f);
         }
     }
@@ -762,8 +770,21 @@ static int counts(void)
     return bad;
 }
 
+/* (step N5f) the spells' globals: gCurrentSpell (ds:EFB8), gPanelMember (DF52), gItemCastHand (8DCE), gCasterSubPos
+   (F3B8), gClericSpellMode (F43D), gSpellPanelLevel (DDE2), gSpellPanelSlot (A9C5), gExpiringMember (A999),
+   gSavedPanelMember (FC74), gSavedClericMode (FC76), gCurMember (DCFA), gDeferMonsterHits (F518) */
+static void spell_globals(char *b, size_t n)
+{
+    snprintf(b, n, "%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d", (s8)peek(TC_MKFP(tc_ds, 0xEFB8)),
+             (s8)peek(TC_MKFP(tc_ds, 0xDF52)), peek16(0x8DCE), (s8)peek(TC_MKFP(tc_ds, 0xF3B8)),
+             (s8)peek(TC_MKFP(tc_ds, 0xF43D)), (s8)peek(TC_MKFP(tc_ds, 0xDDE2)), (s8)peek(TC_MKFP(tc_ds, 0xA9C5)),
+             (s8)peek(TC_MKFP(tc_ds, 0xA999)), peek16(0xFC74), peek16(0xFC76), (s8)peek(TC_MKFP(tc_ds, 0xDCFA)),
+             peek16(0xF518));
+}
+
 struct wbefore {
     u8 maze[4096], flags[256], mons[840], state[STATE_SIZE], fl[180], heads[2048];
+    char sg[96];
     char *clock;
     u32 seed;
     int vd, cnt;
@@ -789,6 +810,7 @@ static struct wbefore *w_take(void)
     w->vd = peek(TC_MKFP(tc_ds, 0xDF4C));
     w->cnt = counts();
     w->start = smi_n;
+    spell_globals(w->sg, sizeof w->sg);
     return w;
 }
 
@@ -811,7 +833,7 @@ static void w_record(struct wbefore *w, char f_, const s16 *a)
             peek16(0x811F), (s8)peek(TC_MKFP(tc_ds, 0xA99A)), (unsigned)w->seed,
             (unsigned)peek32(TC_MKFP(tc_ds, RAND_SEED)), w->vd, peek(TC_MKFP(tc_ds, 0xDF4C)), w->cnt, counts());
     fputc(' ', f);
-    for (i = 0; i < 15; i++) {
+    for (i = 0; i < 18; i++) {                 /* (the 15 IsCellInView reads, and the party's row: AnimateEffect) */
         fprintf(f, "%04x", (u16)peek16((u16)(0xA9C8u + 2u * (u16)i)));
     }
     field(f, w->maze, w_maze, 4096, w_have);
@@ -873,6 +895,12 @@ static void w_record(struct wbefore *w, char f_, const s16 *a)
         }
     }
     fprintf(f, " %d %08x", (s8)peek(TC_MKFP(tc_ds, 0xDCFA)), (unsigned)peek32(TC_MKFP(tc_ds, 0x8492)));
+    {
+        char sg[96];
+
+        spell_globals(sg, sizeof sg);
+        fprintf(f, " %s %s", w->sg, sg);
+    }
     fputc('\n', f);
     free(w->clock);
     free(w);
@@ -942,4 +970,37 @@ void UpdateDDEffects(void)
     s16 a[11] = {0};
 
     W_PROBE('D', REAL_UpdateDDEffects(), a);
+}
+
+void CastSpell(s16 action, s16 kind)
+{
+    s16 a[11] = {0};
+
+    a[0] = action, a[1] = kind;
+    W_PROBE('C', REAL_CastSpell(action, kind), a);
+}
+
+s16 CastSpellOnTarget(farptr rec)
+{
+    s16 a[11] = {0};
+    s16 r;
+
+    a[0] = (s8)peek(tc_fp_add(rec, 0x38));
+    W_PROBE('G', r = REAL_CastSpellOnTarget(rec), a);
+    return r;
+}
+
+void TurnUndead(void)
+{
+    s16 a[11] = {0};
+
+    W_PROBE('N', REAL_TurnUndead(), a);
+}
+
+void UseWandItem(s16 who, s16 slot)
+{
+    s16 a[11] = {0};
+
+    a[0] = who, a[1] = slot;
+    W_PROBE('W', REAL_UseWandItem(who, slot), a);
 }

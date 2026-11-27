@@ -969,6 +969,36 @@ sling with rocks; each hand used in turn for six rounds: blows, misses, throws, 
 kobold's hit points and flags, the label, the level and the experience, the dagger's place and the flight's record,
 115 words, the same as the host build's.
 
+**N5f, the spells' rules done (2026-11-26).** `src/rules/spells.c` (bank 7, block 3Ch) casts and `spellhit.c` (bank
+8, block 3Dh) does what reaches the monsters; both blocks are read from the card after the boot like bank 6 (the
+overlay area's second page and the sound page: N8 will need a page again, and the cold code of M3 the overlay
+area). `CastSpell` (0EF3:2676: an attack spell ends invisibility, a weapon spell needs a free hand and no spell
+weapon already, the slot is spent or the scroll or wand used, "<name> casts <spell>.", a spell on a member asks
+which), `CastSpellOnTarget`, `StartItemCast` (scrolls: UseItemSlot's kinds 9 and 10), `UseWandItem` (kind 18, with
+value 5's push), every apply handler of the 49 spells (dispatched on its far pointer's offset in 0EF3, kept from
+`gSpells`), `ApplyTimedCharEffect`, the remove handlers through `ExpireSpellEffect` (the members' timers' negative
+kinds, which N5c skipped), the spells' weapons (`CreateItemType` into the state's `gSpellItemTypes`, which every bank
+now reads for the types 33h to 38h, `CreateItemRecord`, `DiscardEquippedItems`), the missiles (`StartCellEffect`:
+records in state 2 whose hit is their spell's ddFn, `DamageTargetCell` with its flags, the Hit handlers, Ice Storm's
+neighbours, the monsters' disintegrate and death spell, `LaunchMonsterSpell` for the monsters' casts), touches
+(`CastMeleeEffect`), Burning Hands and Cone of Cold (deferred hits, `FinishDeferredHits`), Fear, the holds, and
+`TurnUndead` on every pass. What the PC draws while a spell works is not drawn yet, but its randomness is spent as
+the PC's (a missile's burst: `AnimateParticleBurst`'s three `RandomRange` a particle, 35 or 50 particles by the cell's
+row; the cone's 150), and its time counted (`r_now`). Not done: the spell panel, the target's prompt on the
+portraits, the camp's memorizing and praying (N5f's interface step), and the drawing of the missiles, bursts and
+flashes (with the flights').
+
+Proofs. Level D probes `CastSpell`, `CastSpellOnTarget`, `TurnUndead` and `UseWandItem` (`W` records, now with the
+spells' globals before and after and the view's 18 cells: `AnimateEffect` reads three past `IsCellInView`'s 15, the
+party's row, so a spell that hits the party's own cell bursts there); the `C` and `U` records carry
+`gSpellItemTypes`. Eleven scenes cast every spell with an effect from scrolls in the members' hands (a member's
+spells then aimed at member 0's portrait) and every wand, on kobolds and a leech: 337,498 checkpoints, none
+different (36 casts, 11 on a target, 3 wands, 57,960 turnings, the missiles in 3,019 flights' moves). The first runs
+found four things the native now does as the PC: the spells' names are `gSpells`' own lower-case strings, the
+spell-made item types are the state's, a burst spends randomness without being drawn, and a scroll's cast takes the
+time its flashes and Burning Hands' wait take. On the CoCo the MAME check boots with the three banks from the card
+and passes as before.
+
 ## 5. How each piece is proven
 
 The project's rule holds here: evidence or it did not happen, and tools write the verdicts.
@@ -990,7 +1020,7 @@ The project's rule holds here: evidence or it did not happen, and tools write th
 | N3 | monsters in the view: pictures pre-scaled and pre-mirrored, masked blits; their records and movement | views with monsters against the host's. Done (section 4.3) but the movement, which is the rules' (N5) |
 | M2 | the memory plan's view changes (`docs/MEMORY.md`): decorations as sprites, monsters mirrored while drawn, one window | done: every level at most 34 pages, the same proofs |
 | N4 | the interface: portraits, panels, text and fonts, the pointer (save-under on two screens), the mouse and joystick, the inventory and character screens | the playtests' menus and screens on the CoCo against the host's. Done so far: N4a, the party blocks; N4b, the message window; N4c, the pointer and the mouse; N4d, the inventory; N4e, the character information; N4f, the camp menu's frames and buttons (section 4.4) |
-| N5 | the rules: characters, items, combat, spells, monsters' turns, in native C, with the host build beside the decomp's port | level D passes on the goldens and playtests. First N5.0, the compiler bake-off (section 4.5): CMOC chosen, with its GPLv3 runtime. N5a: the banks (common and switched, farcall), the game state's pages, the kernel's services from C, the page budget; the dice and the first party rules; level D's tool (`tools/nlevd.py`), every checkpoint the same. N5a is done. N5b (section 4.5's table): N5b1 done, the saved game as the state and the kernel's tables from it; N5b2 done, the carried item; N5b3 done, the hands; N5b4 and N5b5 done, the inventory's places and the eat box; N5b6 done, the floor. N5c done: the clock and the timed effects. N5d done: the monsters' turns. N5e's rules done: the party's blows, things in flight (not yet drawn while they fly) |
+| N5 | the rules: characters, items, combat, spells, monsters' turns, in native C, with the host build beside the decomp's port | level D passes on the goldens and playtests. First N5.0, the compiler bake-off (section 4.5): CMOC chosen, with its GPLv3 runtime. N5a: the banks (common and switched, farcall), the game state's pages, the kernel's services from C, the page budget; the dice and the first party rules; level D's tool (`tools/nlevd.py`), every checkpoint the same. N5a is done. N5b (section 4.5's table): N5b1 done, the saved game as the state and the kernel's tables from it; N5b2 done, the carried item; N5b3 done, the hands; N5b4 and N5b5 done, the inventory's places and the eat box; N5b6 done, the floor. N5c done: the clock and the timed effects. N5d done: the monsters' turns. N5e's rules done: the party's blows, things in flight (not yet drawn while they fly). N5f's rules done: the spells (their interface and drawing to come) |
 | N6 | the level scripts (Westwood's bytecode, 26 opcodes), timers, level state | the scripts' effects equal the decomp's on every level |
 | N7 | camp, rest, saves (native; a host tool imports a PC `EOBDATA.SAV`), character generation | a save from the PC loads and plays the same |
 | N8 | sound (the speaker effects on the DAC, `../coco3/docs/SOUND-STUDY.md`), the intro and the ending (cold, packed) | listened to by the host |
