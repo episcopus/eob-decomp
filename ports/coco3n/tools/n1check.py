@@ -15,6 +15,7 @@ is a cell and facing the harness set, to see the view at places the walk does no
 from __future__ import annotations
 
 import os
+import struct
 import sys
 from pathlib import Path
 
@@ -42,9 +43,9 @@ def door_key(lv, cell, d):
         lv.maze[cell * 4 + d] = t
 
 
-def expect_move(lv, cell, d, key):
+def expect_move(lv, cell, d, key, mons=()):
     """the party after a key (src/kern/n1.asm's act, which is the PC's MoveForward and the others over StepIfOpen):
-    the level, the cell, the facing"""
+    the level, the cell, the facing; `mons` the level's monster records (step N5d: a cell with one refuses it)"""
     if key == "SPACE":
         door_key(lv, cell, d)
         return lv.n, cell, d
@@ -52,17 +53,19 @@ def expect_move(lv, cell, d, key):
         n = lv.n % 12 + 1 if key == "N" else (lv.n + 10) % 12 + 1
         c, dd = nb.start_cell(nb.Level(n))
         return n, c, dd
-    return (lv.n,) + _move(lv, cell, d, key)
+    return (lv.n,) + _move(lv, cell, d, key, mons)
 
 
-def _move(lv, cell, d, key):
+def _move(lv, cell, d, key, mons=()):
+    if key not in ("F1", "F2", "UP", "DOWN", "LEFT", "RIGHT"):
+        return cell, d
     if key == "F1":
         return cell, (d + 3) & 3
     if key == "F2":
         return cell, (d + 1) & 3
     h = (d + {"UP": 0, "DOWN": 2, "LEFT": 3, "RIGHT": 1}[key]) & 3
     t = (cell + nb.DIR_CELL_OFFSET[h]) & 0x3FF
-    if lv.flags[lv.side(t, (h + 2) & 3)] & 1:
+    if lv.flags[lv.side(t, (h + 2) & 3)] & 1 and not any(struct.unpack_from("<h", r, 2)[0] == t for r in mons):
         return t, d
     return cell, d
 
@@ -168,6 +171,9 @@ def main(argv) -> int:
             if e.startswith("M="):            # a MONS shot: the harness set the level's monsters
                 b.decor.mons.recs = from_engine(bytes.fromhex(e[2:]))
                 continue
+            if e.startswith("L="):            # (step N5d) the rules' monsters, as they changed
+                b.decor.mons.recs = from_engine(bytes.fromhex(e[2:]))
+                continue
             dc, ds, k = (int(v) for v in e.split(":"))   # a DOOR shot: the harness set a wall type in the maze
             b.lv.maze[dc * 4 + ds] = k
         lv, top, bottom = b.lv, b.top, b.bottom
@@ -198,7 +204,7 @@ def main(argv) -> int:
             if camp is not None and (camp[0], camp[1] if camp[0] else 0, camp[2] if camp[0] else 0) != want_camp:
                 moves += 1
                 print("n1check: %s: the camp is %s, the rule: %s" % (name, camp, want_camp))
-            want = expect_move(levels[plv].lv, pc, pd, move) if move else prev
+            want = expect_move(levels[plv].lv, pc, pd, move, levels[plv].decor.mons.recs) if move else prev
             if (called != want_calls or int(csel) != clicker.inventory_member or want != (n, cell, d)
                     or int(mode) != clicker.panel_mode):
                 moves += 1
@@ -214,9 +220,9 @@ def main(argv) -> int:
             clicker.msgs.clear()
             CARRY_ICON = nui.s8(clicker.items[clicker.mouse_item][3]) if clicker.mouse_item else 0
         elif prev is not None and not name.endswith(("POKE.png", "DOOR.png", "MONS.png", "PARTY.png", "TEXT.png", "CARRY.png",
-                                                       "INV.png", "INVX.png")):
+                                                       "INV.png", "INVX.png", "MTEST.png")):
             key = name.split("-", 1)[1][:-4]
-            want = expect_move(levels[prev[0]].lv, prev[1], prev[2], key)
+            want = expect_move(levels[prev[0]].lv, prev[1], prev[2], key, levels[prev[0]].decor.mons.recs)
             if want != (n, cell, d):
                 moves += 1
                 print("n1check: %s: the party is on level %d at %d facing %d, the rule says %d, %d, %d"
@@ -253,17 +259,21 @@ def main(argv) -> int:
             pointer_over(g, b, *ptr)
         px = Image.open(shots / name).convert("RGB").load()
         diff = 0
-        for y in range(200):
-            for x in range(320):
+        box = [320, 200, -1, -1]
+        view_only = name.endswith("MTEST.png")   # (step N5d) the monsters' check: its view (the party's blocks and the
+        for y in range(120 if view_only else 200):  # messages are the clock's and the monsters' checks', not modelled)
+            for x in range(176 if view_only else 320):
                 b = g[y * 160 + x // 2]
                 want = GAMUT[npal.band(y, top, bottom)[(b >> 4) if x % 2 == 0 else (b & 15)]]
                 if px[2 * x, TOP + y] != want:
                     diff += 1
+                    box = [min(box[0], x), min(box[1], y), max(box[2], x), max(box[3], y)]
         bad += diff != 0
         if diff and os.environ.get("N1CHECK_DUMP"):          # the expected screen beside the shot, for a look
             npal.gime_png(bytes(g), top, bottom, Path(os.environ["N1CHECK_DUMP"]) / ("want-" + name))
         print("n1check: %-14s level %2d cell %4d (x %2d, y %2d) facing %d: %s" % (
-            name, n, cell, cell & 31, cell >> 5, d, "the same" if diff == 0 else "%d pixels differ" % diff))
+            name, n, cell, cell & 31, cell >> 5, d, "the same" if diff == 0 else "%d pixels differ (x %d to %d, y %d to %d)"
+            % (diff, box[0], box[2], box[1], box[3])))
     print("n1check: %d snapshots (%d clicks), %d differ from the baker's screen, %d moves or clicks off the rule"
           % (len(rows), clicks, bad, moves))
     return 1 if bad or moves else 0

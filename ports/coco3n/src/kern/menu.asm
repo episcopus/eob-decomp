@@ -789,7 +789,8 @@ mfail   lda     #$24                    the card failed: a red border, stopped
 @h      bra     @h
 
 * mlsave: the saved game (SAVE.DAT, the card directory's fourth entry: tools/nsave.py, the PC's EOBDATA.SAV as the
-* native state) into the state's pages, mapped in slots 5 and 6: its 17 sectors from ST_BASE, which end at R_BSS
+* native state, then its level's monsters at ST_MONS) into the state's pages, mapped in slots 5 and 6: its 19 sectors
+* from ST_BASE, which end at R_BSS
 mlsave  clr     <ide_lba
         clr     <ide_lba+1
         lda     #1

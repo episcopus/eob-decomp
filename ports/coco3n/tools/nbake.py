@@ -779,6 +779,12 @@ def sprite_cmd(decor, nat_pages: int, n: int, x: int, y: int, clip, mirror: bool
                        x, y, *clip)
 
 
+def view_mon(r: bytes) -> bytes:
+    """a struct Monster record (28 bytes, the PC's order) as L_MONS has it for the view (src/rules/monst.c r_mpost):
+    type, alternate shapes, cell (big-endian), place, facing, phase, attack frame, draw offset, 0"""
+    return bytes([r[0], r[7]]) + r[2:4][::-1] + bytes([r[4], r[5], r[6], r[10], r[0x17], 0])
+
+
 def level_image(lv: Level, bg, pieces, start_cell: int, start_dir: int, top: list[int], bottom: list[int],
                 decor=None, nat_pages: int = 0, view=None):
     """the 16 KB the program maps at $2000 (tables) and the window it maps at $6000 while it builds the map
@@ -837,8 +843,8 @@ def level_image(lv: Level, bg, pieces, start_cell: int, start_dir: int, top: lis
     t = nslots.tables()
     dk = decor.dk if decor else {}
     mrecs = decor.mons.recs if decor else [bytes(28)] * 30
-    put("L_MONS", b"".join(bytes([r[0], r[7]]) + r[2:4][::-1] + bytes([r[4], r[5], r[6], r[10], r[0x17], 0])
-                           for r in mrecs))      # 30 monsters: type, alt, cell (big-endian), place, facing, phase, attack, offset
+    put("L_MONS", b"".join(view_mon(r) for r in mrecs))   # 30 monsters: type, alt, cell (big-endian), place, facing,
+                                                            # phase, attack, offset (step N5d: the rules write them)
     put("L_STEPBASE", bytes(nslots_step_base()))   # gDoorStepBase: a door family's closed type (its open one is + 4)
     put("L_DECK", bytes(dk.get(k, 0) for k in range(256)))
     faces = []

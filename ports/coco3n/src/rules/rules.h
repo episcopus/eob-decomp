@@ -50,6 +50,8 @@ u16 r_slot_mask(u8 row);
 
 /* inv.c (bank 2): the inventory's places, the item lists, the eat box */
 void r_insert_list(s16 *head, s16 key, s16 item, s8 tag);
+s16 r_copy_item(s16 item);
+void r_lost_item(u8 who);
 s16 r_remove_list(s16 *head, s8 key, s16 target);
 void r_click_slot(u8 slot);
 void r_eat(void);
@@ -99,7 +101,7 @@ void r_level(u8 n);
 void r_click_floor(u8 slot);
 extern const s8 g_icon_pic[100];
 extern const s16 g_jitter[8];
-#define POST_SIZE 4096
+#define POST_SIZE 1536
 #define I_LISTS_SIZE 3072
 #ifdef RULES_HOST
 #define I_PICS 0x7000
@@ -142,6 +144,7 @@ void r_damage(u8 who, s16 amount);
 void r_status_effect(u8 who, u8 mask, const char *text, s8 attack, u8 count, s8 value, u8 skip_if_set);
 void r_advance_timers(void);
 u16 r_ttest(u16 *out);
+void r_name_msg(u8 who, const char *s);
 
 /* items.c (bank 1, step N5c): RollMemberSave (0D1C:059B) and the saving throws' tables (gdata.c: the four tables
    ds:337A to ds:3406 as one, where gSaveTables' far pointers point in it, gSaveMaxLevel, gSaveLevelStep,
@@ -153,6 +156,37 @@ extern const s8 g_save_max[6];
 extern const s8 g_save_step[6];
 extern const s8 g_save_row[6];
 extern const s8 g_con_save[20];
+
+/* monst.c (bank 4, step N5d): the monsters (src/E08E6.C). r_mons (K_MONS): the current level's 30 records (gMonsters);
+   r_mpost writes the view's copy the kernel draws from (L_MONS); r_party_cell: gPartyCell as they see it. The game's
+   data they read (gmons.c): gMonsterTypes (ds:1A3B, 22 rows of 27 bytes), gDirectionFromMask (ds:7FBC). mlevel.c
+   (bank 5) and glevels.c: the twelve level files' 30 records of 14 bytes (the PC's order) and speed pairs (group,
+   ticks, 0FFh-ended) */
+extern const u8 g_mtypes[22][27];
+extern const u8 g_dir_mask[16];
+extern const u8 g_minit[12][420];
+extern const u8 g_mspeed[12][16];
+extern struct Monster r_mons[30];
+#define K_MONS r_mons
+extern s16 r_party_cell;
+void r_mpost(void);
+s16 r_step_cell(s16 cell, u8 dir);
+u8 r_count(s16 cell);
+u8 r_in_view(s16 cell);
+u8 r_distance(s16 a, s16 b);
+u8 r_direction(s16 p, s16 c);
+void r_alert_all(void);
+void r_move_to(struct Monster *obj, s16 id, s8 orient);
+void r_update_monsters(s8 kind);
+void r_monster_offsets(void);
+void r_init_monster(u8 index, s8 kind, s16 id, s8 frame, s8 orient, s8 b0, s8 m07, s8 type, s8 timer, s16 m12,
+                    s16 m14);
+void r_mlevel(u8 n, u8 saved);
+extern u8 r_mons_saved;
+void r_monster_spell(struct Monster *obj, s8 mode);
+void r_monster_throw(struct Monster *obj);
+void r_party_moved(s16 old);
+u16 r_mtest(u16 *out);
 
 /* kern.c and rcom.asm (the common bank): the kernel's services. k_msg prints a message (0-ended, at most 63
    bytes) in the message window on both screens (src/kern/ui.asm umsg, through src/kern/n1.asm kserv); k_pointer makes
@@ -166,6 +200,13 @@ void k_msg(const char *s);
 void k_pointer(u8 icon);
 void k_items(const u8 *lists);
 u8 k_num(char *d, s16 v);
+/* (step N5d) k_view: the view drawn now (src/kern/n1.asm draw, through kserv), once `frames` frames have passed since
+   the last one it drew (DrawViewFrame's wait for gFrameWaitTicks); k_wait: that wait alone. r_copy and r_zero: bytes */
+void k_view(u8 frames);
+void k_view_now(void);
+void k_wait(u8 frames);
+void r_copy(u8 *d, const u8 *s, u16 n);
+void r_zero(u8 *d, u16 n);
 
 /* the kernel's tables: the party (src/kern/ui.asm PARTY), 32 bytes a member and the party's flags at 192; the
    inventories (src/kern/inv.inc INV), 32 bytes a member; the character information (INFO), 26 */
@@ -212,6 +253,15 @@ extern u8 k_maze[4096], k_flags[256];
 #define K_VIEWDIRTY ((u8 *)0x10F3)
 #define K_MAZE ((u8 *)L_MAZE)
 #define K_FLAGS ((u8 *)L_FLAGS)
+#endif
+/* (step N5d) the monsters (L_MONS) and the view's cells (src/kern/n1.asm vcell: 18 words, each cell's maze address;
+   r_view_cell gives the cell) */
+#ifdef RULES_HOST
+extern s16 k_vcell[18];
+#define r_view_cell(i) (k_vcell[i])
+#else
+#define K_VCELL ((u16 *)0x00A0)
+#define r_view_cell(i) ((s16)((K_VCELL[i] - (u16)L_MAZE) >> 2))
 #endif
 #ifdef RULES_HOST
 extern u8 k_party[196];

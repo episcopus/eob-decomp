@@ -191,3 +191,21 @@ void r_eat(void)
         k_msg(s_only);
     }
 }
+
+/* (step N5d) CopyItemToFreeSlot (0BD2:089E): a live item (key not -1) copied to the first free record from 1 (key
+   -1), its index; 0 when none is free */
+s16 r_copy_item(s16 item)
+{
+    s16 slot;
+
+    if (G->items[item].key == -1) {
+        return 0;
+    }
+    for (slot = 1; slot < 500; slot++) {
+        if (G->items[slot].key == -1) {
+            r_copy((u8 *)&G->items[slot], (const u8 *)&G->items[item], 14);
+            return slot;
+        }
+    }
+    return 0;
+}

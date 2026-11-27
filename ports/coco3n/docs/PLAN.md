@@ -889,6 +889,50 @@ poisoned!", unless the saving throw holds: the name drawn in the poisoned colour
 "<name> feels the effects of poison!" and the damage shown for a second); member 1's second hand cures it. The food
 bar in the inventory loses a point a minute.
 
+**N5d, done (2026-11-26).** The monsters' turns (`src/rules/monst.c`, bank 4; the level files' records in bank 5,
+`src/rules/mlevel.c` and the generated `glevels.c`). The 30 records of the current level are the rules' (`r_mons`, the
+PC's `struct Monster` field for field, 840 bytes of their variables); after every change the rules write the view's
+copy the kernel draws from (`r_mpost`: L_MONS, the ten bytes a monster N3 drew from), and the kernel's step refuses a
+cell that holds one (StepIfOpen's monster count; 18 bytes of the resident program, 14 left). The PC counts a cell's
+monsters in its maze (gMaze +4); the rules count the records, and level D checks the two agree on every cell at every
+call. Effects 2 to 5 run `UpdateMonsters` (08E6:0CC8) for the four update groups at the periods the level file gives
+(LoadLevel's pairs; the odd groups half a period later), effect 15 `RandomiseMonsterOffsets` (1414:0CE7). Transcribed
+from `src/E08E6.C`: noticing (`AlertMonsterToParty`, also twice after a step of the party, as `MoveParty` does: the
+rules see the kernel's step at the next pass), hunting (`UpdateHuntingMonster`, `StepMonsterToward` with its two
+quirks), walking and turning, following a wall (modes 5 and 6 read their turn past `gTurnForMode5To6`, as the PC
+does), waiting, the sleeping group (`AlertMode8Monsters` and its two game flags), the quarters of a cell
+(`BuildCellPosMask`, `FindFreeCellPos`, `RepickMonsterCellPos`), `InitMonster` (its hit points rolled), and the swing:
+`TryMonsterMelee` draws its two attack frames (DrawViewFrame from the rules: `k_view`, the kernel's `draw` through
+kserv, 26 frames apart, the PC's 8 ticks of gFrameWaitTicks; the game's clock stopped meanwhile, as the PC's), then
+`ResolveMonsterMelee` (the side and half of the party it faces, the first member alive there, an invisible one on a 1d20
+under 5, `RollMonsterToHit`, Stoneskin's count, then `ReportLostItem` (0BD2:000E), `DamageCharacter`, poison and
+paralysis by the type's flags). `TryMonsterRangedAttack` is whole but for what its actions start: the spells
+(`StartCellEffect`, N5f) and the drider's missile (`AddDDEffect`, N5e: its item is freed as when the PC's is refused);
+the turn is spent, the delay and the actions counted as on the PC. The saved game's monsters: `tools/nsave.py` puts
+the PC save's LEVELS.TMP slot of its level after the state in SAVE.DAT (ST_MONS, 840 bytes; `R_BSS` moved to $C600),
+and the rules take them when the save has the level (`gSavedLevels`), as `LoadLevelState` does; a level entered gets its
+file's monsters (InitMonster), and one left and entered again too, until N6 keeps the levels' state (the PC restores
+it from LEVELS.TMP). The floor's buffer of lists is 1,536 bytes (the most any level needs is 329).
+
+Proofs. Level D probes `UpdateMonsters`, `AlertNearbyMonsters`, `InitMonster` and `RandomiseMonsterOffsets` (`W`
+records: the 840 bytes of the records, the maze's walls and gWallTypeFlags, gViewCellIds, the party's cell and facing,
+gViewDirty, the state, the clock and the text, before and after; a field the same as the last record's is written
+`=`, which keeps the files small). Two scenes: "monsters" (a dozen monster types round the party for a minute: a rust
+monster, a spider, a mantis, a skeleton and kobolds hunting from every side, others walking, following each wall,
+standing, asleep and waiting: damage, poison, paralysis and lost items among them) and "fresh" (the save with no level
+saved, so level 1's monsters come from its file). 6,273 monster records (4,772 updates, 1,311 offsets, 160 alerts,
+30 InitMonster), every one the same as the PC's, and none of the PC's maze counts different from the records'; 262,353
+checkpoints in all. Not compared: an update of a group with a ranged attacker hunting (none on the sessions' levels).
+On the CoCo, the MAME check reads the rules' view records with each shot (the model draws the monsters from them and
+checks the party's steps against them) and ends with `r_mtest` (H_RUL 131): on level 1, four monsters put round the
+party, 48 updates of the groups and 12 of the offsets, the records and the members' hit points (109 words) the same
+as the host build's, and the view after them the same as the model's.
+
+Known departures and limits: a level's monsters are not kept when the party leaves it (N6); the pointer is off the
+screen while a member's block is drawn again (about 0.3 s, now that damage redraws blocks often: the kernel hides it
+for the whole right part, the PC only where it overlaps); a monster's turn costs 1 to 3 ms, a swing in view about a
+second with its two frames (the PC's is as long).
+
 ## 5. How each piece is proven
 
 The project's rule holds here: evidence or it did not happen, and tools write the verdicts.
@@ -910,7 +954,7 @@ The project's rule holds here: evidence or it did not happen, and tools write th
 | N3 | monsters in the view: pictures pre-scaled and pre-mirrored, masked blits; their records and movement | views with monsters against the host's. Done (section 4.3) but the movement, which is the rules' (N5) |
 | M2 | the memory plan's view changes (`docs/MEMORY.md`): decorations as sprites, monsters mirrored while drawn, one window | done: every level at most 34 pages, the same proofs |
 | N4 | the interface: portraits, panels, text and fonts, the pointer (save-under on two screens), the mouse and joystick, the inventory and character screens | the playtests' menus and screens on the CoCo against the host's. Done so far: N4a, the party blocks; N4b, the message window; N4c, the pointer and the mouse; N4d, the inventory; N4e, the character information; N4f, the camp menu's frames and buttons (section 4.4) |
-| N5 | the rules: characters, items, combat, spells, monsters' turns, in native C, with the host build beside the decomp's port | level D passes on the goldens and playtests. First N5.0, the compiler bake-off (section 4.5): CMOC chosen, with its GPLv3 runtime. N5a: the banks (common and switched, farcall), the game state's pages, the kernel's services from C, the page budget; the dice and the first party rules; level D's tool (`tools/nlevd.py`), every checkpoint the same. N5a is done. N5b (section 4.5's table): N5b1 done, the saved game as the state and the kernel's tables from it; N5b2 done, the carried item; N5b3 done, the hands; N5b4 and N5b5 done, the inventory's places and the eat box; N5b6 done, the floor. N5c done: the clock and the timed effects |
+| N5 | the rules: characters, items, combat, spells, monsters' turns, in native C, with the host build beside the decomp's port | level D passes on the goldens and playtests. First N5.0, the compiler bake-off (section 4.5): CMOC chosen, with its GPLv3 runtime. N5a: the banks (common and switched, farcall), the game state's pages, the kernel's services from C, the page budget; the dice and the first party rules; level D's tool (`tools/nlevd.py`), every checkpoint the same. N5a is done. N5b (section 4.5's table): N5b1 done, the saved game as the state and the kernel's tables from it; N5b2 done, the carried item; N5b3 done, the hands; N5b4 and N5b5 done, the inventory's places and the eat box; N5b6 done, the floor. N5c done: the clock and the timed effects. N5d done: the monsters' turns |
 | N6 | the level scripts (Westwood's bytecode, 26 opcodes), timers, level state | the scripts' effects equal the decomp's on every level |
 | N7 | camp, rest, saves (native; a host tool imports a PC `EOBDATA.SAV`), character generation | a save from the PC loads and plays the same |
 | N8 | sound (the speaker effects on the DAC, `../coco3/docs/SOUND-STUDY.md`), the intro and the ending (cold, packed) | listened to by the host |

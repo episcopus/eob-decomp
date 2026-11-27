@@ -11,6 +11,10 @@
      rules-host sync STATE     r_sync (src/rules/sync.c) on the state (a file, the PC's order: tools/nsave.py host):
                                the kernel's party table, inventories and character information after, in hex
      rules-host names STATE    r_item_name (src/rules/names.c) of items 1 to 499 of the state, a line each
+     rules-host mtest STATE SAVE LEVEL DIRCELL VCELLS
+                               r_mtest (src/rules/monst.c, step N5d) on SAVE's game, LEVEL's maze and flags (4096 and
+                               256 bytes: tools/nrules.py mtest), the party at DIRCELL (facing << 12 | cell),
+                               the view's 15 cells VCELLS (hex words, a space between)
      rules-host ttest STATE SAVE
                                r_ttest (src/rules/clock.c, step N5c) from the random state on the game state of SAVE
                                (tools/nsave.py host): its 82 words, the state's high word, then what it printed
@@ -52,6 +56,29 @@ void k_flash(s8 who)
 {
     (void)who;
     k_ticks = lv_ticks_after;
+}
+
+/* (step N5d) the level's monsters, the view's cells, the level file's records and speeds; the views the rules drew
+   (DrawViewFrame from a monster's swing or its ranged attack) and the frames they waited */
+s16 k_vcell[18];
+static long k_views, k_waits;
+
+void k_view_now(void)
+{
+    k_views++;
+    k_viewdirty = 0;
+}
+
+void k_view(u8 frames)
+{
+    (void)frames;
+    k_view_now();
+}
+
+void k_wait(u8 frames)
+{
+    (void)frames;
+    k_waits++;
 }
 
 void k_items(const u8 *lists)
@@ -133,8 +160,8 @@ static s16 ref_roll(s8 count, s8 sides, s8 bonus)
 /* level D (tools/nlevd.py): the calls the probe recorded in the decomp's port (tools/levd/probe.c), each made
    again here on the state it had, the answers and the states after compared. One line of counts for each kind,
    "levd KIND same differ", then a line for each of the first differences, "x FILE:LINE KIND what" */
-#define LV_KINDS "DMHCUSPXQRT"
-#define LV_N 11
+#define LV_KINDS "DMHCUSPXQRTW"
+#define LV_N 12
 static long lv_same[LV_N], lv_bad[LV_N], lv_strays, lv_skipped;
 static int lv_shown;
 
@@ -301,6 +328,166 @@ static void lv_timed(const char *file, long line, char *s, u8 *after)
         return;
     }
     lv_same[10]++;
+}
+
+/* (step N5d) W f a b c d e g h i j k l cell dir panel region sel seed seed' vd vd' cnt cnt' VCELL MAZE FLAGS MONS
+   STATE TICKS EFX MONS' STATE' EFX' TEXT (tools/levd/probe.c): f U UpdateMonsters(a), A AlertNearbyMonsters, I
+   InitMonster(a to l), O RandomiseMonsterOffsets. MAZE, FLAGS, MONS and STATE are = for the last W record's of the
+   file (w_*), MONS' and STATE' = for this record's before. Not compared: an update of a group with a ranged attacker
+   hunting (its spells and missiles: N5e, N5f) */
+static u8 w_maze[4096], w_flags[256], w_mons[840], w_state[sizeof(struct GameState)];
+static const char *w_file;
+
+static int w_field(const char *h, u8 *last, int n)
+{
+    if (!strcmp(h, "=")) {
+        return 1;
+    }
+    return unhex(h, last, n);
+}
+
+static void lv_monsters(const char *file, long line, char *s)
+{
+    char f, what[240];
+    int a[11], cell, dir, panel, region, sel, vd, vd2, cnt, cnt2, n, k, i;
+    unsigned seed, seed2;
+    char *vc, *mz, *fl, *mo, *st, *tk, *e1, *mo2, *st2, *e2, *tx;
+    static u8 msg[600], mons2[840], st_after[sizeof(struct GameState)];
+    struct Monster *obj;
+
+    if (w_file != file) {
+        w_file = file;
+        memset(w_maze, 0, sizeof w_maze);
+    }
+    if (sscanf(s, "W %c %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %x %x %d %d %d %d %n", &f, &a[0], &a[1],
+               &a[2], &a[3], &a[4], &a[5], &a[6], &a[7], &a[8], &a[9], &a[10], &cell, &dir, &panel, &region, &sel,
+               &seed, &seed2, &vd, &vd2, &cnt, &cnt2, &n) != 23) {
+        lv_differ(file, line, 11, "unreadable");
+        return;
+    }
+    vc = s + n;
+    mz = lv_next(vc);
+    fl = lv_next(mz);
+    mo = lv_next(fl);
+    st = lv_next(mo);
+    tk = lv_next(st);
+    e1 = lv_next(tk);
+    mo2 = lv_next(e1);
+    st2 = lv_next(mo2);
+    e2 = lv_next(st2);
+    tx = lv_next(e2);
+    if (tx == 0 || strlen(vc) != 60 || !w_field(mz, w_maze, 4096) || !w_field(fl, w_flags, 256)
+        || !w_field(mo, w_mons, 840) || !w_field(st, w_state, (int)sizeof w_state) || !lv_clock(tk, e1, e2)) {
+        lv_differ(file, line, 11, "unreadable fields");
+        return;
+    }
+    memcpy(mons2, w_mons, 840);
+    memcpy(st_after, w_state, sizeof st_after);
+    if (strcmp(mo2, "=") && !unhex(mo2, mons2, 840)) {
+        lv_differ(file, line, 11, "unreadable MONS'");
+        return;
+    }
+    if (strcmp(st2, "=") && !unhex(st2, st_after, (int)sizeof st_after)) {
+        lv_differ(file, line, 11, "unreadable STATE'");
+        return;
+    }
+    n = strcmp(tx, "-") ? (int)strlen(tx) / 2 : 0;
+    if (n >= (int)sizeof msg || (n > 0 && !unhex(tx, msg, n))) {
+        lv_differ(file, line, 11, "unreadable text");
+        return;
+    }
+    msg[n] = 0;
+    if (cnt != 0 || cnt2 != 0) {
+        snprintf(what, sizeof what, "W %c: the PC's maze counts the monsters of %d cells otherwise than its records "
+                 "(%d after)", f, cnt, cnt2);
+        lv_differ(file, line, 11, what);
+        return;
+    }
+    /* the call made on the record's before */
+    memcpy(&g_state, w_state, sizeof g_state);
+    memcpy(r_mons, w_mons, 840);
+    memcpy(k_maze, w_maze, 4096);
+    memcpy(k_flags, w_flags, 256);
+    for (i = 0; i < 15; i++) {
+        unsigned v;
+
+        sscanf(vc + 4 * i, "%4x", &v);
+        k_vcell[i] = (s16)v;
+    }
+    /* the next record's = are this one's after */
+    memcpy(w_mons, mons2, 840);
+    memcpy(w_state, st_after, sizeof w_state);
+    if (f == 'U') {
+        for (i = 0; i < 30; i++) {
+            obj = &r_mons[i];
+            if (obj->updateGroup == a[0] && obj->hp > 0 && obj->mode == 0 && (g_mtypes[(u8)obj->typeIndex][0x0E] & 0x40)
+                && obj->actionsLeft != 0) {
+                lv_skipped++;           /* a ranged attacker hunting: its spells and missiles are N5e's and N5f's */
+                return;
+            }
+        }
+    }
+    k_cell = (u16)cell;
+    k_dir = (u8)dir;
+    r_party_cell = (s16)cell;
+    k_imode = (u8)panel;
+    k_sel = (u8)sel;
+    r_textwin = region == 7 ? 7 : 0;
+    k_viewdirty = (u8)vd;
+    k_msgbuf[0] = 0;
+    k_uimask = 0;
+    k_ended = 0;
+    r_srand((u16)(seed >> 16), (u16)seed);
+    if (f == 'U') {
+        r_update_monsters((s8)a[0]);
+    } else if (f == 'A') {
+        r_alert_all();
+    } else if (f == 'I') {
+        r_init_monster((u8)a[0], (s8)a[1], (s16)a[2], (s8)a[3], (s8)a[4], (s8)a[5], (s8)a[6], (s8)a[7], (s8)a[8],
+                       (s16)a[9], (s16)a[10]);
+    } else if (f == 'O') {
+        r_monster_offsets();
+    } else {
+        lv_differ(file, line, 11, "an unknown rule");
+        return;
+    }
+    for (k = 0; k < 840; k++) {
+        if (((u8 *)r_mons)[k] != mons2[k]) {
+            snprintf(what, sizeof what, "W %c(%d): monster %d's byte %02x is %02x, the port's %02x", f, a[0], k / 28,
+                     k % 28, ((u8 *)r_mons)[k], mons2[k]);
+            lv_differ(file, line, 11, what);
+            return;
+        }
+    }
+    for (k = 0; k < (int)sizeof(struct GameState); k++) {
+        if (((u8 *)&g_state)[k] != st_after[k]) {
+            snprintf(what, sizeof what, "W %c(%d): the state's byte %04x is %02x, the port's %02x", f, a[0], k,
+                     ((u8 *)&g_state)[k], st_after[k]);
+            lv_differ(file, line, 11, what);
+            return;
+        }
+    }
+    if (r_seed != (u32)seed2) {
+        snprintf(what, sizeof what, "W %c(%d): rand's state after %08x, the port's %08x", f, a[0], (unsigned)r_seed,
+                 seed2);
+        lv_differ(file, line, 11, what);
+        return;
+    }
+    if (strcmp(k_msgbuf, (char *)msg)) {
+        snprintf(what, sizeof what, "W %c(%d): printed \"%.60s\", the port \"%.60s\"", f, a[0], k_msgbuf, (char *)msg);
+        lv_differ(file, line, 11, what);
+        return;
+    }
+    if (k_viewdirty != (u8)vd2) {
+        snprintf(what, sizeof what, "W %c(%d): gViewDirty after %d, the port's %d", f, a[0], k_viewdirty, vd2);
+        lv_differ(file, line, 11, what);
+        return;
+    }
+    if (!lv_clock_same(what, sizeof what, "W")) {
+        lv_differ(file, line, 11, what);
+        return;
+    }
+    lv_same[11]++;
 }
 
 /* the token after s's first space, s cut there (0 when there is none) */
@@ -602,6 +789,8 @@ static void lv_line(const char *file, long line, char *s)
         lv_same[7]++;
     } else if (s[0] == 'T') {
         lv_timed(file, line, s, after);
+    } else if (s[0] == 'W') {
+        lv_monsters(file, line, s);
     } else if (s[0] == 'Q') {
         int slot, cell, dir, front, wall, flags, h0, h1, a0, a1, region, n, ahead, k;
         unsigned seed, seed2;
@@ -910,6 +1099,39 @@ int main(int argc, char **argv)
             printf("%02x", (u8)k_msgbuf[k]);
         }
         printf("\n");
+        return 0;
+    }
+    if (argc == 7 && !strcmp(argv[1], "mtest")) {
+        u16 out[128];
+        u32 st = (u32)strtoul(argv[2], 0, 16);
+        u16 hi;
+        int k;
+        FILE *f = fopen(argv[3], "rb");
+        FILE *g = fopen(argv[4], "rb");
+        const char *vc = argv[6];
+
+        if (f == 0 || fread(&g_state, 1, sizeof g_state, f) != sizeof g_state || g == 0
+            || fread(k_maze, 1, 4096, g) != 4096 || fread(k_flags, 1, 256, g) != 256) {
+            return 2;
+        }
+        fclose(f);
+        fclose(g);
+        k_cell = (u16)strtoul(argv[5], 0, 10);
+        k_dir = (u8)(k_cell >> 12);
+        k_cell &= 0x3FF;
+        for (k = 0; k < 15; k++) {
+            k_vcell[k] = (s16)strtoul(vc + 5 * k, 0, 16);
+        }
+        r_srand((u16)(st >> 16), (u16)st);
+        hi = r_mtest(out);
+        for (k = 0; k < 109; k++) {
+            printf("%04x ", out[k]);
+        }
+        printf("%04x ", hi);
+        for (k = 0; k_msgbuf[k]; k++) {
+            printf("%02x", (u8)k_msgbuf[k]);
+        }
+        printf(" %ld %ld\n", k_views, k_waits);
         return 0;
     }
     if (argc >= 3 && !strcmp(argv[1], "levd")) {

@@ -48,6 +48,20 @@
                                                  gGameTicks (ds:8492, hex) and gEffects' 16 entries (ds:5BA8, bytes 4 to
                                                  15 of each: period, expiry, argument, its byte, armed) before and
                                                  after; the state; what DrawText printed (- none); ARG - but for Z
+     W f a b c d e g h i j k l cell dir panel region sel seed seed' vd vd' cnt cnt' VCELL MAZE FLAGS MONS STATE
+       TICKS EFX MONS' STATE' EFX' TEXT
+                                                 the monsters' rules (step N5d): f is U UpdateMonsters(a) (08E6:0CC8),
+                                                 A AlertNearbyMonsters (08E6:0150), I InitMonster(a to l) (08E6:131D),
+                                                 O RandomiseMonsterOffsets (1414:0CE7), L LoadLevel's (ovl3:0A7C)
+                                                 monsters' periods (a the level; written at its end, EFX before the
+                                                 call); gPartyCell, gPartyDir, gPanelMode, gTextRegion,
+                                                 gInventoryMember; rand's state; gViewDirty (ds:DF4C) before and after;
+                                                 the cells whose monster count (gMaze +4) is not the records' before
+                                                 and after; gViewCellIds' 15 words (ds:A9C8); the maze's four walls a
+                                                 cell (gMaze, 4096 bytes), gWallTypeFlags (ds:194B, 256), gMonsters
+                                                 (ds:8A82, 840), the state, the clock; MAZE, FLAGS, MONS and STATE are
+                                                 = when they are the last W record's (of this file), MONS', STATE' and
+                                                 EFX' = when they are this record's before
    Since step N5c the X records end with the clock as T has it, and the ticks after the call: TICKS EFX EFX' TICKS'
    (FlashPartyMembers takes 16 ticks of the PC's clock inside ApplyItemEffect).
      N name calls kept                           at the end: the calls of each, and how many were written
@@ -84,6 +98,11 @@ void REAL_AdvanceCharTimers(void);
 void REAL_DamageCharacter(s16 who, s16 amount);
 void REAL_ApplyStatusEffect(s16 who, s16 mask, farptr text, s16 attack, s16 count, s16 value, s16 skip);
 void REAL_ApplyCharEffect(s8 who, s32 interval, s8 value, s8 first_empty);
+void REAL_UpdateMonsters(s16 kind);
+void REAL_AlertNearbyMonsters(void);
+void REAL_InitMonster(s16 index, s16 kind, s16 id, s16 frame, s16 orient, s16 b0, s16 m07, s16 type, s16 timer,
+                      s16 m12, s16 m14);
+void REAL_RandomiseMonsterOffsets(void);
 
 #define RAND_SEED 0x8784u           /* port/runtime/tcdos.c, Borland's rand state */
 #define STATE_SIZE 0x21AD
@@ -99,14 +118,14 @@ static const struct { u16 off, size; } BLOCKS[] = {
 
 static FILE *out;
 static int opened;
-#define NFN 9
+#define NFN 10
 static long calls[NFN], kept[NFN];
 static long redraws;
 
 static void at_end(void)
 {
     static const char *names[NFN] = {"RollDice", "MemberIs", "HealCharacter", "ItemClassAllowed", "CanUseHand",
-                                     "ScanListItem", "SetMouseItem", "state rules", "clock rules"};
+                                     "ScanListItem", "SetMouseItem", "state rules", "clock rules", "monster rules"};
     int k;
 
     if (out == 0) {
@@ -647,4 +666,206 @@ void ApplyCharEffect(s8 who, s32 interval, s8 value, s8 first_empty)
 {
     T_PROBE('G', REAL_ApplyCharEffect(who, interval, value, first_empty), who, interval, value, first_empty, 0, 0,
             TC_MKFP(0, 0));
+}
+
+/* ---- the monsters (step N5d): W records */
+static u8 w_maze[4096], w_flags[256], w_mons[840], w_state[STATE_SIZE];
+static int w_have;
+
+static void grab(u8 *b, u16 off, unsigned n)
+{
+    unsigned k;
+
+    for (k = 0; k < n; k++) {
+        b[k] = peek(TC_MKFP(tc_ds, (u16)(off + k)));
+    }
+}
+
+static void grab_maze(u8 *b)
+{
+    unsigned c, s;
+
+    for (c = 0; c < 1024; c++) {
+        for (s = 0; s < 4; s++) {
+            b[c * 4 + s] = peek(TC_MKFP(tc_ds, (u16)(0xB894u + c * 9u + s)));
+        }
+    }
+}
+
+static void grab_state(u8 *b)
+{
+    unsigned k, at = 0;
+
+    for (k = 0; k < sizeof BLOCKS / sizeof BLOCKS[0]; k++) {
+        grab(b + at, BLOCKS[k].off, BLOCKS[k].size);
+        at += BLOCKS[k].size;
+    }
+}
+
+static void put_hex(FILE *f, const u8 *b, unsigned n)
+{
+    unsigned k;
+
+    fputc(' ', f);
+    for (k = 0; k < n; k++) {
+        fprintf(f, "%02x", b[k]);
+    }
+}
+
+/* a field: = when it is `last` (then kept), else in hex and kept as `last` */
+static void field(FILE *f, const u8 *b, u8 *last, unsigned n, int have)
+{
+    if (have && memcmp(b, last, n) == 0) {
+        fputs(" =", f);
+        return;
+    }
+    memcpy(last, b, n);
+    put_hex(f, b, n);
+}
+
+/* the cells (1 to 1023) whose count in the maze (+4, bits 0 to 2) is not the number of records in them */
+static int counts(void)
+{
+    int c, i, n, bad = 0;
+
+    for (c = 1; c < 1024; c++) {
+        n = 0;
+        for (i = 0; i < 30; i++) {
+            if ((s16)(peek(TC_MKFP(tc_ds, (u16)(0x8A82u + 28u * i + 2u)))
+                      | peek(TC_MKFP(tc_ds, (u16)(0x8A82u + 28u * i + 3u))) << 8) == c) {
+                n++;
+            }
+        }
+        if ((peek(TC_MKFP(tc_ds, (u16)(0xB894u + (u16)c * 9u + 4u))) & 7) != (n & 7)) {
+            bad++;
+        }
+    }
+    return bad;
+}
+
+struct wbefore {
+    u8 maze[4096], flags[256], mons[840], state[STATE_SIZE];
+    char *clock;
+    u32 seed;
+    int vd, cnt;
+    unsigned start;
+};
+
+static struct wbefore *w_take(void)
+{
+    struct wbefore *w;
+
+    if (file() == 0 || kept[9] >= CAP_H) {
+        return 0;
+    }
+    w = malloc(sizeof *w);
+    grab_maze(w->maze);
+    grab(w->flags, 0x194B, 256);
+    grab(w->mons, 0x8A82, 840);
+    grab_state(w->state);
+    w->clock = t_before();
+    w->seed = peek32(TC_MKFP(tc_ds, RAND_SEED));
+    w->vd = peek(TC_MKFP(tc_ds, 0xDF4C));
+    w->cnt = counts();
+    w->start = smi_n;
+    return w;
+}
+
+static void w_record(struct wbefore *w, char f_, const s16 *a)
+{
+    FILE *f = file();
+    u8 mons[840], st[STATE_SIZE];
+    unsigned k;
+    int i;
+
+    if (w == 0) {
+        return;
+    }
+    kept[9]++;
+    fprintf(f, "W %c", f_);
+    for (i = 0; i < 11; i++) {
+        fprintf(f, " %d", a[i]);
+    }
+    fprintf(f, " %d %d %d %d %d %08x %08x %d %d %d %d", peek16(0xFBCA), peek16(0xFBCC), (s8)peek(TC_MKFP(tc_ds, 0xFB44)),
+            peek16(0x811F), (s8)peek(TC_MKFP(tc_ds, 0xA99A)), (unsigned)w->seed,
+            (unsigned)peek32(TC_MKFP(tc_ds, RAND_SEED)), w->vd, peek(TC_MKFP(tc_ds, 0xDF4C)), w->cnt, counts());
+    fputc(' ', f);
+    for (i = 0; i < 15; i++) {
+        fprintf(f, "%04x", (u16)peek16((u16)(0xA9C8u + 2u * (u16)i)));
+    }
+    field(f, w->maze, w_maze, 4096, w_have);
+    field(f, w->flags, w_flags, 256, w_have);
+    field(f, w->mons, w_mons, 840, w_have);
+    field(f, w->state, w_state, STATE_SIZE, w_have);
+    w_have = 1;
+    fputs(w->clock, f);
+    grab(mons, 0x8A82, 840);
+    grab_state(st);
+    if (memcmp(mons, w->mons, 840) == 0) {
+        fputs(" =", f);
+    } else {
+        put_hex(f, mons, 840);
+        memcpy(w_mons, mons, 840);
+    }
+    if (memcmp(st, w->state, STATE_SIZE) == 0) {
+        fputs(" =", f);
+    } else {
+        put_hex(f, st, STATE_SIZE);
+        memcpy(w_state, st, STATE_SIZE);
+    }
+    efx(f);
+    fputc(' ', f);
+    if (smi_n == w->start) {
+        fputc('-', f);
+    }
+    for (k = w->start; k < smi_n; k++) {
+        fprintf(f, "%02x", (u8)smi_text[k]);
+    }
+    fputc('\n', f);
+    free(w->clock);
+    free(w);
+    if (in_smi == 0) {
+        smi_n = 0;
+    }
+}
+
+#define W_PROBE(F, CALL, A) do { \
+        struct wbefore *w_ = w_take(); \
+        calls[9]++; \
+        in_smi++; \
+        CALL; \
+        in_smi--; \
+        w_record(w_, F, A); \
+    } while (0)
+
+void UpdateMonsters(s16 kind)
+{
+    s16 a[11] = {0};
+
+    a[0] = kind;
+    W_PROBE('U', REAL_UpdateMonsters(kind), a);
+}
+
+void AlertNearbyMonsters(void)
+{
+    s16 a[11] = {0};
+
+    W_PROBE('A', REAL_AlertNearbyMonsters(), a);
+}
+
+void InitMonster(s16 index, s16 kind, s16 id, s16 frame, s16 orient, s16 b0, s16 m07, s16 type, s16 timer, s16 m12,
+                 s16 m14)
+{
+    s16 a[11];
+
+    a[0] = index, a[1] = kind, a[2] = id, a[3] = frame, a[4] = orient, a[5] = b0, a[6] = m07, a[7] = type;
+    a[8] = timer, a[9] = m12, a[10] = m14;
+    W_PROBE('I', REAL_InitMonster(index, kind, id, frame, orient, b0, m07, type, timer, m12, m14), a);
+}
+
+void RandomiseMonsterOffsets(void)
+{
+    s16 a[11] = {0};
+
+    W_PROBE('O', REAL_RandomiseMonsterOffsets(), a);
 }

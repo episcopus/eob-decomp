@@ -62,6 +62,13 @@ PROBES = (
     ("DamageCharacter", "E0DE8", "void DamageCharacter(s16 who, s16 amount)"),
     ("ApplyStatusEffect", "E0DE8",
      "void ApplyStatusEffect(s16 who, s16 mask, farptr text, s16 attack, s16 count, s16 value, s16 skipIfSet)"),
+    # the monsters (step N5d)
+    ("UpdateMonsters", "E08E6", "void UpdateMonsters(s16 kind)"),
+    ("AlertNearbyMonsters", "E08E6", "void AlertNearbyMonsters(void)"),
+    ("InitMonster", "E08E6",
+     "void InitMonster(s16 index, s16 kind, s16 id, s16 frame, s16 orient, s16 b0, s16 m07, s16 type, s16 timer, "
+     "s16 m12, s16 m14)"),
+    ("RandomiseMonsterOffsets", "E1414", "void RandomiseMonsterOffsets(void)"),
 )
 # faults of the decomp's port that level D's copy corrects, until the decomp's own fix: (unit, the generated text,
 # what replaces it, why); a patch that finds nothing stops the build (fixed in the decomp: drop it). None now. The
@@ -219,6 +226,46 @@ def timed_clicks() -> str:
             + rc(2, 1) + rc(3, 1) + "wait 250000\nshot after changed\n")
 
 
+# "monsters" (step N5d): the party (its four first members at 100 hit points) at cell 490 facing east with monsters
+# of several types round it (the saved level's records: hostshots.py's form), hunting from each side (a rust monster
+# that eats metal, a spider that poisons, a mantis that paralyses, a skeleton that swings again after moving, a
+# kobold), others walking, following each wall, standing, asleep and waiting; a minute of their turns
+MONSTERS = (
+    # type, alt, cell, place, facing, mode, timer
+    (18, 0, 489, 4, 1, 0, 0), (6, 1, 458, 4, 2, 0, 0), (10, 0, 522, 4, 0, 0, 0), (2, 0, 491, 2, 3, 0, 0),
+    (0, 0, 491, 0, 3, 0, 0), (0, 0, 493, 4, 3, 1, 0), (1, 1, 494, 4, 3, 5, 0), (0, 0, 459, 4, 2, 6, 0),
+    (1, 1, 495, 4, 3, 8, 0), (0, 0, 523, 4, 0, 7, 5), (0, 0, 457, 4, 1, 4, 0), (0, 0, 427, 4, 2, 3, 0),
+)
+
+
+def monsters_save(base: bytes) -> bytes:
+    import struct
+
+    s = bytearray(base)
+    struct.pack_into("<hhh", s, 0x5B2, 1, 490, 1)
+    for who in range(4):
+        s[CHAR * who + 0x1B] = s[CHAR * who + 0x1C] = 100
+    o = 0x214A + 1200
+    for i, (t, alt, cell, pos, orient, mode, timer) in enumerate(MONSTERS, start=1):
+        r = bytearray(28)
+        r[0], r[1] = t, (i & 1) + 2 * (i % 3 == 0)
+        struct.pack_into("<h", r, 2, cell)
+        r[4], r[5], r[7], r[8], r[11] = pos, orient, alt, mode, timer
+        struct.pack_into("<hhh", r, 12, 30, 30, 490)
+        s[o + 28 * i:o + 28 * (i + 1)] = r
+    return bytes(s)
+
+
+def fresh_save(base: bytes) -> bytes:
+    """(step N5d) the fixture save with no level saved (gSavedLevels 0): LoadLevel makes level 1's monsters from its
+    file (InitMonster), as a new game's"""
+    import struct
+
+    s = bytearray(base)
+    struct.pack_into("<H", s, 0x5B2 + 8, 0)
+    return bytes(s)
+
+
 def inventory_clicks() -> tuple[str, str]:
     """the inventory scenes' clicks: "inv" (on hostshots.inventory_save, member 0 with all 27 places full, member 2
     a quiver of 2): member 0's inventory opened, each place's item taken and put in the next place (a chain of
@@ -320,7 +367,10 @@ def scenes(replay) -> tuple[list, dict]:
                                ("take-ided", identified_save(base), take), ("use", use_save(base), heal),
                                ("inv", hostshots.inventory_save(base, 0), inv), ("eat", eat_save(base), eat),
                                ("floor", floor_save(base), floor_clicks()),
-                               ("timed", heal_save(base, TIMED), timed_clicks())):
+                               ("timed", heal_save(base, TIMED), timed_clicks()),
+                               ("monsters", monsters_save(base), "wait 30000\nshot half changed\nwait 30000\n"
+                                                                 "shot after changed\n"),
+                               ("fresh", fresh_save(base), "wait 20000\nshot after changed\n")):
         sp = saves / (name + ".SAV")
         sp.write_bytes(save)
         dirs[name] = replay.game_dir(OUT / ("scene-%s-game" % name), sp)
@@ -402,7 +452,7 @@ def cmd_run() -> int:
 # the record kinds (src/rules/host/main.c levd) and the functions they are
 KINDS = (("D", "RollDice"), ("M", "MemberIs"), ("H", "HealCharacter"), ("C", "ItemClassAllowed"),
          ("U", "CanUseHand"), ("S", "ScanListItem"), ("P", "SetMouseItem"), ("X", "state rules"),
-         ("Q", "ClickFloorItem"), ("R", "RebuildItemList"), ("T", "clock rules"))
+         ("Q", "ClickFloorItem"), ("R", "RebuildItemList"), ("T", "clock rules"), ("W", "monster rules"))
 
 
 def cmd_check() -> int:

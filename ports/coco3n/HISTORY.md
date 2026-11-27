@@ -541,3 +541,16 @@ and a level's load, as on the PC. A small surprise from the comparison with the 
 ticks after the click, because the PC flashes the member's block first and its clock keeps running meanwhile; the
 rules now count the flash's time too, ready for when the flash is drawn. The kernel calls the rules once a frame,
 which costs about 2 % of the processor, and the screen checks hold the clock still so they stay exact.
+
+## N5d: the monsters' turns (2026-11-26)
+
+The monsters move now. Each level's four update groups take their turns at the periods its file gives (a monster
+of level 1 every 1.4 or 1.9 seconds); a monster notices the party within three cells unless the party is behind it,
+hunts it, walks, follows a wall, stands, sleeps with its group or waits, as on the PC. Next to the party it swings
+every other turn, its two attack frames drawn, and the swing hits a member by the PC's rules: the side it faces, the
+first member there alive, a to-hit roll against the armour class, the damage, and by its type poison, paralysis or a
+metal item eaten. The party can no longer walk into a monster's cell. The saved game's monsters are those of its
+level as the PC's save keeps them. The comparison with the decomp passed on its first run: 6,273 of the monsters'
+turns, a scene of a dozen monster types round the party included, every one the same as the PC's. Not yet: the
+monsters' spells and thrown missiles (their turn is spent), the party's blows (N5e), and a level left and entered
+again gets its file's monsters back until the levels' state is kept (N6).

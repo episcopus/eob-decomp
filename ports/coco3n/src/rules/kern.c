@@ -70,6 +70,44 @@ void k_flash(s8 who)
 }
 #endif
 
+/* (step N5d) bytes copied and cleared */
+void r_copy(u8 *d, const u8 *s, u16 n)
+{
+    while (n != 0) {
+        *d++ = *s++;
+        n--;
+    }
+}
+
+void r_zero(u8 *d, u16 n)
+{
+    while (n != 0) {
+        *d++ = 0;
+        n--;
+    }
+}
+
+/* (step N5d) the view drawn from the rules: DrawViewFrame shows its frame once gFrameWaitTicks, set before it, has
+   run out; here the wait counts frames since the last view these drew (k_view_now, src/kern/n1.asm draw through
+   kserv: rcom.asm) */
+#ifndef RULES_HOST
+static u16 v_last;
+
+void k_wait(u8 frames)
+{
+    while ((u16)(*K_FRAMES - v_last) < frames) {
+    }
+}
+
+void k_view(u8 frames)
+{
+    k_wait(frames);
+    k_view_now();
+    *K_VIEWDIRTY = 0;                           /* (DrawViewFrame clears gViewDirty) */
+    v_last = *K_FRAMES;
+}
+#endif
+
 /* the kernel's two dispatching entries (src/kern/n1.asm), so its resident program stays small. r_press: once a pass
    of n1.asm's loop: the clock, and the effects once one is due (step N5c); and a press it hands the rules (ptr.asm
    pdisp's kinds: 10 a hand, ClickHandSlot; 11 a place of the inventory, ClickInventorySlot; 12 the eat box,
@@ -80,6 +118,9 @@ void k_flash(s8 who)
 void r_press(u8 kind, u8 slot, u8 y, u8 button)
 {
     r_clock();
+    if ((s16)*K_CELL != r_party_cell) {
+        r_party_moved(r_party_cell);           /* MoveParty's alerts, step N5d */
+    }
     if (kind == 10) {
         r_click_hand(slot, y, button);
     } else if (kind == 11) {
@@ -103,6 +144,9 @@ u16 r_test(u8 code, u16 *buf)
     r_srand(buf[0], buf[1]);
     if (code == 130) {
         return r_ttest(buf);
+    }
+    if (code == 131) {
+        return r_mtest(buf);
     }
     if (code & 0x80) {
         return r_ptest(buf);

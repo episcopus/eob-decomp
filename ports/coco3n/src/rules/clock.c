@@ -6,8 +6,8 @@
    minute. Here: the table and its runner, the members' timers (ApplyCharEffect 1414:05ED, SetCharEffectSlot 1414:0770,
    RearmCharEffects 1414:0B2E, ClearCharEffectSlot 1414:0C2D, AdvanceCharTimers ovl3:12F1), the food, and what the
    timers do: DamageCharacter (0DE8:09B9) with CheckPartyWiped (0DE8:093B), ApplyStatusEffect (0DE8:101A),
-   ClearPoisonEffect (0EF3:1CE8). The other handlers are later steps' and do nothing yet: the flights (1, N5e), the
-   monsters (2 to 5 and 15, N5d), the selected member's blink (0) and the moving door (12, N6), the animated walls
+   ClearPoisonEffect (0EF3:1CE8). (Step N5d) The monsters' (2 to 5 and 15: src/rules/monst.c). The other handlers are
+   later steps' and do nothing yet: the flights (1, N5e), the selected member's blink (0) and the moving door (12, N6), the animated walls
    (13, N6); a spell's end (a negative kind, ExpireSpellEffect 0EF3:0D78) is N5f's. The kernel counts the ticks
    (kern.c r_clock); the loop has the rules run r_effects only once the clock has passed r_due. */
 #include "rules.h"
@@ -68,6 +68,10 @@ static void run(u8 i, s16 arg)
         r_char_effects((u8)arg);
     } else if (i == 14) {
         r_decay();
+    } else if (i >= 2 && i <= 5) {
+        r_update_monsters((s8)arg);             /* UpdateMonsterGroup (1414:05DF), step N5d */
+    } else if (i == 15) {
+        r_monster_offsets();
     }
 }
 
@@ -94,7 +98,7 @@ void r_effects(void)
 }
 
 /* the member's name (11 bytes, to the first 0) and a message after it */
-static void name_and(u8 who, const char *s)
+void r_name_msg(u8 who, const char *s)
 {
     char buf[12];
     u8 n;
@@ -243,7 +247,7 @@ void r_char_effects(u8 who)
             rec->lastDamage = 0;
             r_redraw(who);
         } else if (type == 7) {
-            name_and(who, s_strength);
+            r_name_msg(who, s_strength);
             rec->strength = rec->baseStrength;
             rec->strengthPct = rec->baseStrengthPct;
             k_info(who);
@@ -254,7 +258,7 @@ void r_char_effects(u8 who)
             if (rec->status & 2) {
                 if ((rec->effectFlags & 0x80) == 0) {
                     r_damage(who, 5);
-                    name_and(who, s_poison);
+                    r_name_msg(who, s_poison);
                 }
                 r_char_effect(who, 0x222, 8, 1);
             } else {
@@ -263,7 +267,7 @@ void r_char_effects(u8 who)
             }
         } else if (type == 9) {
             if (rec->status & 4) {
-                name_and(who, s_paralysis);
+                r_name_msg(who, s_paralysis);
                 rec->status &= (u8)~4;
                 r_redraw(who);
             }
@@ -453,7 +457,7 @@ void r_status_effect(u8 who, u8 mask, const char *text, s8 attack, u8 count, s8 
     }
     rec->status |= mask;
     r_char_effect(who, (u32)count * 0x222, value, 1);
-    name_and(who, s_is);
+    r_name_msg(who, s_is);
     k_msg(text);
     k_msg(s_bang);
 }

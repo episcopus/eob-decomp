@@ -463,3 +463,34 @@ u16 r_slot_mask(u8 row)
 {
     return g_slot_mask[row];
 }
+
+static const char s_lost_her[] = " has lost her ";
+static const char s_lost_his[] = " has lost his ";
+static const char s_dot[] = ".\r";
+
+/* (step N5d) ReportLostItem (0BD2:000E): from a place rolled at random, the member's first item (wrapping round the
+   27) whose type has bit 7 (metal) taken away, "<name> has lost her (his) <item>."; the member drawn again */
+void r_lost_item(u8 who)
+{
+    char buf[64];
+    s16 item;
+    u8 i, roll;
+
+    roll = (u8)r_roll(1, 27, -1);
+    for (i = 0; i < 27; i++) {
+        item = G->chars[who].items[roll];
+        if (item != 0 && (g_item_types[(u8)G->items[item].type][14] & 0x80)) {
+            G->chars[who].items[roll] = 0;
+            say_name(who);
+            k_msg((G->chars[who].race & 1) ? s_lost_her : s_lost_his);
+            r_item_name(item, g_item_types[(u8)G->items[item].type][14] & 0x7F, buf);
+            k_msg(buf);
+            k_msg(s_dot);
+            break;
+        }
+        if (++roll >= 27) {
+            roll = 0;
+        }
+    }
+    r_redraw(who);
+}

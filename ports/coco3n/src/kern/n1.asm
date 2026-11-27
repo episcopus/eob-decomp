@@ -413,8 +413,8 @@ act     tst     H_TXT
         bne     step                    RIGHT: dir + 1 (+ 5)
         rts
 
-* step: B = a heading (any multiple of 4 added): StepIfOpen (0D1C:0080) without the monsters: the
-* target cell's side that faces the mover must let the party through (flag bit 0); MoveParty's new line
+* step: B = a heading (any multiple of 4 added): StepIfOpen (0D1C:0080): the target cell's side that faces the
+* mover must let the party through (flag bit 0) and no monster stand in it (step N5d); MoveParty's new line
 * or MoveBlocked's message after it (step N4b)
 step    andb    #3
         stb     <tmp
@@ -438,6 +438,14 @@ step    andb    #3
         lda     a,x
         bita    #1
         beq     @no
+        ldx     #L_MONS+2               and no monster there (step N5d: the rules' records, gMaze +4's count)
+        lda     #30
+@m      ldy     ,x
+        cmpy    <k1
+        beq     @no
+        leax    10,x
+        deca
+        bne     @m
         ldd     <k1
         std     <cell
         ldx     #m_step                 MoveParty's new line
@@ -1905,7 +1913,7 @@ items   ldb     <oslot
         rts
 
 * monst: DrawSlotMonsters (ovl4:0D1B) for the slot oslot, below 15, after its door: the 30 monsters
-* (L_MONS) in its cell, each in the place gMonsterDrawOrder gives its place in the cell for the facing
+* (L_MONS, written by the rules: src/rules/monst.c r_mpost) in its cell, each in the place gMonsterDrawOrder gives its place in the cell for the facing
 * (a later one over an earlier), drawn far half first as sprite commands: its shape by the walk phase,
 * the facing and its own (the mirror-step table for its type's bit), the attack frames in the nearest
 * row, at the size of the slot's row; at the place for the slot and its place in the cell, less half

@@ -92,18 +92,48 @@ struct GameState {
     u8 spellItemTypes[6][16];   /* $C14D */
 };
 
+/* (step N5d) the 28-byte monster records (gMonsters, ds:8A82, 30 of them: src/E08E6.C struct Monster). The current
+   level's are in its tables (L_MONS, the kernel draws them); the saved game's, of its level, follow the state in
+   SAVE.DAT (ST_MONS: LEVELS.TMP's slot of that level, when gSavedLevels has it; tools/nsave.py) */
+struct Monster {
+    s8 typeIndex;               /* +00: a row of gMonsterTypes (ds:1A3B) */
+    s8 updateGroup;             /* +01: the update group: the level file's speed class * 2 + the slot's parity */
+    s16 cell;                   /* +02: its cell (0: none, or dead) */
+    s8 cellPos;                 /* +04: 0 to 3 a quarter of the cell, 4 the centre */
+    s8 orient;                  /* +05: its facing, 0 to 3 */
+    s8 animPhase;               /* +06: the walk phase */
+    s8 altShapes;               /* +07: drawn from the level's second kind */
+    s8 mode;                    /* +08: 0 hunts, 1 to 3 walk, 4 stands, 5 and 6 follow a wall, 7 and 10 wait, 8
+                                   sleeps with its group, 9 is never alerted */
+    s8 state;                   /* +09: StepMonsterAlongWall's memory */
+    u8 attackFrame;             /* +0A: 0FEh then 0FFh during a swing */
+    s8 timer;                   /* +0B: modes 7 and 10 */
+    s16 maxHp;                  /* +0C */
+    s16 hp;                     /* +0E: 0 or less: dead */
+    s16 targetCell;             /* +10 */
+    s16 dropItem1;              /* +12 */
+    s16 dropItem2;              /* +14 */
+    u8 flags;                   /* +16: 1 attacked, 2 hit flash, 4 swing phase, 8 fleeing, 10h turn undead tried */
+    u8 drawOffset;              /* +17: x in the high nibble, y in the low */
+    s8 actionDelay;             /* +18 */
+    s8 actionsLeft;             /* +19: -1 unlimited */
+    u8 pad1A[2];                /* +1A */
+};
+
 #ifdef RULES_HOST
 #pragma pack(pop)
 extern struct GameState g_state;
 #define G (&g_state)
 #else
 #define G ((struct GameState *)0xA000)
+#define ST_MONS ((struct Monster *)0xC1B0)
 #endif
 
 /* the sizes the decomp's records have (a negative array if not) */
 typedef char state_check_char[sizeof(struct CharRec) == 243 ? 1 : -1];
 typedef char state_check_item[sizeof(struct ItemRecord) == 14 ? 1 : -1];
 typedef char state_check_hdr[sizeof(struct GameHdr) == 64 ? 1 : -1];
-typedef char state_check_all[sizeof(struct GameState) == 0x21AD ? 1 : -1];  /* to $C1AC, below R_BSS */
+typedef char state_check_all[sizeof(struct GameState) == 0x21AD ? 1 : -1];  /* to $C1AC, then ST_MONS, below R_BSS */
+typedef char state_check_mon[sizeof(struct Monster) == 28 ? 1 : -1];
 
 #endif

@@ -68,6 +68,9 @@ void r_level(u8 n)
 
     G->hdr.curLevel = n;
     *K_CLK |= 2;                                /* the load's time not the game's (LoadLevel stops the clock) */
+    r_party_cell = (s16)*K_CELL;
+    r_mlevel(n, r_mons_saved);                  /* its monsters (step N5d) */
+    r_mons_saved = 0;
     for (k = 0; k < 1024; k++) {
         r_heads[k] = 0;
     }
@@ -78,6 +81,7 @@ void r_level(u8 n)
         }
     }
     r_post();
+    *K_VIEWDIRTY = 0;                           /* (the kernel draws the level's first view after this) */
 }
 
 /* ClickFloorItem (0ACD:0644): a press on the floor (list 1b's four floor nodes: 0 and 1 the party's cell, 2 and 3

@@ -525,6 +525,19 @@ class Monsters:
             recs[idx] = bytes(r)
         return recs
 
+    @staticmethod
+    def inf_raw(lv):
+        """(step N5d) LoadLevel's speed pairs (group, ticks), 0FFh-ended, and its 30 records of 14 bytes as the file
+        has them (index, kind, cell, place, facing, type, alternate shapes, mode, timer, two drops)"""
+        inf = lv.inf
+        p = 2 + 12 + 0x18 + 4 + 5 + 13 + 13
+        q = p
+        while inf[p] != 0xFF:
+            p += 2
+        pairs = bytes(inf[q:p + 1])
+        p += 1
+        return pairs, [bytes(inf[p + 14 * i:p + 14 * (i + 1)]) for i in range(30)]
+
     def count(self, cell: int) -> int:
         return sum(1 for r in self.recs if struct.unpack_from("<h", r, 2)[0] == cell and cell != 0)
 

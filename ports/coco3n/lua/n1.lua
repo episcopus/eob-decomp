@@ -20,9 +20,26 @@ local function field(row, mask)
 end
 local log = assert(io.open(out .. "/shots.txt", "w"))
 -- every shot is logged with the pointer's place as the program has it (src/kern/ptr.asm p_x, p_y): A=x,y
+-- (step N5d) and the level's monsters (L_MONS, N1_MONSAT: 300 bytes, the rules' view of them) as L=hex when they
+-- changed
+local monsat = tonumber(os.getenv("N1_MONSAT") or "0")
+local lastmons = ""
 local function logw(line)
   local px, py = (sp:read_u8(0x1B00) << 8) | sp:read_u8(0x1B01), sp:read_u8(0x1B02)
-  log:write(line:gsub("\n$", "") .. string.format(" A=%d,%d\n", px, py))
+  local mons = ""
+  if monsat ~= 0 then
+    -- (read once the level's tables are mapped again: the interface maps its own page at $2000 for a moment, settle)
+    local w0 = m.time:as_double()
+    while (sp:read_u8(0xFFA1) & 0x3F) ~= 0x20 and m.time:as_double() - w0 < 2 do emu.wait(0.001) end
+    local t = {}
+    for i = 0, 299 do t[#t + 1] = string.format("%02x", sp:read_u8(monsat + i)) end
+    local hx = table.concat(t)
+    if hx ~= lastmons then
+      lastmons = hx
+      mons = " L=" .. hx
+    end
+  end
+  log:write(line:gsub("\n$", "") .. string.format(" A=%d,%d", px, py) .. mons .. "\n")
 end
 -- the mouse: the right joystick port (step N4c). A reading j (0 to 63) is the stick at 16 * j + 8 of
 -- MAME's 0 to 1023; the stick parked at (63, 63) until the clicks, the pointer at (315, 196)
@@ -126,6 +143,16 @@ print(string.format("n1: the first view shown %.2f s after the LOADM", m.time:as
 -- the game clock stopped (step N5c: K_CLK bit 0, src/rules/kern.c r_clock), so the shots do not depend on when they
 -- are taken; the first pass's effects (the food's first point) have run by now (the clock starts at 1)
 sp:write_u8(0x1EFA, sp:read_u8(0x1EFA) | 1)
+-- (step N5d) and the first pass's draw, if its effects asked for one (the monsters' offsets, effect 15), let finish:
+-- until no draw has started or ended for a third of a second
+do
+  local w0, last, quiet = m.time:as_double(), -1, 0
+  while quiet < 0.33 and m.time:as_double() - w0 < 5 do
+    local v = (sp:read_u8(0xF0) << 8) | sp:read_u8(0xF1)
+    if v ~= last then last, quiet = v, 0 else quiet = quiet + 0.03 end
+    emu.wait(0.03)
+  end
+end
 times = {}                                    -- Disk BASIC writes $F0 and $F1 too: only the program's draws count
 splitlog = assert(io.open(out .. "/n1-split.txt", "w"))
 print(string.format("n1: the screen is %d by %d", scr.width, scr.height))
@@ -234,7 +261,6 @@ for lvl, c0, d0, dc, ds, ks in string.gmatch(os.getenv("N1_DOORS") or "", "(%d+)
 end
 -- N1_MONS "cell:dir:hex ...": on level 1 the harness writes the level's 30 monsters (N1_MONSAT, L_MONS: 300
 -- bytes) and sets the party there (tools/hostshots.py's scenes): NN-MONS.png, the monsters logged as M=hex
-local monsat = tonumber(os.getenv("N1_MONSAT") or "0")
 for c0, d0, hx in string.gmatch(os.getenv("N1_MONS") or "", "(%d+):(%d+):(%x+)") do
   local tries = 0
   while sp:read_u8(0x91) ~= 1 and tries < 12 do
@@ -472,6 +498,43 @@ for st in string.gmatch(os.getenv("N1_TIMED") or "", "(%x+)") do
   emu.wait(0.5)
   n = n + 1
   m.screens[":screen"]:snapshot(string.format("%s/%02d-TIMED.png", out, n))
+  -- (step N5d) then the monsters' check (src/rules/monst.c r_mtest, H_RUL 131) on level 1 from the same random state:
+  -- mtest.txt "STATE dircell maze flags word ... high" (the level's maze, 4096 bytes, and wall flags, 256, in hex as the
+  -- CoCo has them: tools/nrules.py mtest), and an MTEST shot with the monsters as the rules left them
+  local tries = 0
+  while sp:read_u8(0x91) ~= 1 and tries < 12 do
+    press(1, 0x40)
+    tries = tries + 1
+  end
+  settle()
+  local mf = assert(io.open(out .. "/mtest.txt", "w"))
+  local dc = ((sp:read_u8(0x82) & 3) << 12) | (sp:read_u8(0x80) << 8) | sp:read_u8(0x81)
+  for i = 0, 3 do sp:write_u8(0x1A00 + i, (v >> (24 - 8 * i)) & 0xFF) end
+  sp:write_u8(0x10FB, 131)
+  w0 = m.time:as_double()
+  while sp:read_u8(0x10FB) ~= 0 and m.time:as_double() - w0 < 60 do emu.wait(0.02) end
+  local mz, fl = {}, {}
+  local maze = tonumber(os.getenv("N1_MAZEAT") or "0")
+  local flags = tonumber(os.getenv("N1_FLAGSAT") or "0")
+  for i = 0, 4095 do mz[#mz + 1] = string.format("%02x", sp:read_u8(maze + i)) end
+  for i = 0, 255 do fl[#fl + 1] = string.format("%02x", sp:read_u8(flags + i)) end
+  w = {}
+  for i = 0, 108 do w[#w + 1] = string.format("%04x", (sp:read_u8(0x1A00 + 2 * i) << 8) | sp:read_u8(0x1A01 + 2 * i)) end
+  w[#w + 1] = string.format("%04x", (sp:read_u8(0x1AFE) << 8) | sp:read_u8(0x1AFF))
+  mf:write(string.format("%s %d %s %s %s\n", st, dc, table.concat(mz), table.concat(fl), table.concat(w, " ")))
+  mf:close()
+  print(string.format("n1: the rules' monster check from %s: %.1f s", st, m.time:as_double() - w0))
+  -- (the effects due after it, the blocks it changed drawn: the pointer is off the screen on view meanwhile, until it
+  -- is on it again: p_ra or p_rb by the screen on view)
+  emu.wait(0.5)
+  w0 = m.time:as_double()
+  while sp:read_u8(sp:read_u8(0x8D) == 0 and 0x1B20 or 0x1BB4) == 0 and m.time:as_double() - w0 < 10 do emu.wait(0.02) end
+  emu.wait(0.1)
+  n = n + 1
+  local c, d, lv = state()
+  local name = string.format("%02d-MTEST.png", n)
+  m.screens[":screen"]:snapshot(out .. "/" .. name)
+  logw(string.format("%s %d %d %d\n", name, c, d, lv))
 end
 log:close()
 if splitlog then splitlog:close() end

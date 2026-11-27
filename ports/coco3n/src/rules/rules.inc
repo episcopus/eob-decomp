@@ -11,6 +11,8 @@ PHYS_RCOM       EQU     $1F             the common bank's physical block
 PHYS_RB1        EQU     $1E             the first switched bank's
 PHYS_RB2        EQU     $1D             the second's (the names, step N5b2)
 PHYS_RB3        EQU     $1C             the third's (the floor, step N5b6)
+PHYS_RB4        EQU     $1B             the fourth's (the monsters, step N5d)
+PHYS_RB5        EQU     $27             the fifth's (the level files' monsters, step N5d)
 PHYS_STATE      EQU     $39             the game state's first block (and $3A)
 RCOM_BASE       EQU     $8000
 RB_BASE         EQU     $6000
@@ -31,7 +33,8 @@ R_TEST          EQU     $8024           r_test(code, buffer): the harness's chec
 R_LEVEL         EQU     $8027           r_level(n): a level entered: its cells' lists, the view's (src/rules/floor.c)
 * the game state's blocks (src/rules/state.h struct GameState), then the rules' own
 ST_BASE         EQU     $A000           the characters, the header, the items, the options, the spell items
-R_BSS           EQU     $C200           the C's variables (src/rules/*.c), to R_BSS_END
+ST_MONS         EQU     $C1B0           the saved game's monsters of its level (step N5d: 840 bytes, state.h)
+R_BSS           EQU     $C600           the C's variables (src/rules/*.c), to R_BSS_END
 R_BSS_END       EQU     $DF00
 R_BSTK          EQU     $DF00           farcall's stack: three bytes a call (the caller's bank, its return), to R_CUR
 R_CUR           EQU     $DFF0           the switched bank in slot 3

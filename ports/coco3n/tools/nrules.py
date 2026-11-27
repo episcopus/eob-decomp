@@ -42,14 +42,16 @@ BANKS = (
     ("b1", 0x1E, 0x6000, ("party", "items", "sync", "gdata"), ()),
     ("b2", 0x1D, 0x6000, ("names", "gnames", "inv"), ()),
     ("b3", 0x1C, 0x6000, ("floor", "gfloor", "clock"), ()),
+    ("b4", 0x1B, 0x6000, ("monst", "gmons"), ()),
+    ("b5", 0x27, 0x6000, ("mlevel", "glevels"), ()),
 )
 # the kernel's entries (src/rules/rules.inc R_, src/kern/n1.asm rcall), in their order at $8000
 ENTRIES = ("r_srand", "r_rand", "r_roll", "r_selftest", "r_ptest", "r_sync", "r_enter", "r_set_mouse_item",
            "r_click_hand", "r_click_slot", "r_eat", "r_press", "r_test", "r_level")
 # a C file written by the build from the game's files, not kept in src/rules/ (cmd_gdata)
-GENERATED = ("gdata", "gnames", "gfloor")
+GENERATED = ("gdata", "gnames", "gfloor", "gmons", "glevels")
 # the kernel's addresses the rules' assembly uses (src/rules/rcom.asm)
-KERNEL = ("kserv", "umsg", "kptr", "kitems")
+KERNEL = ("kserv", "umsg", "kptr", "kitems", "draw")
 SECTIONS = ("code", "rodata", "rwdata", "initgl")
 CALLS = ("LBSR", "JSR")
 SPECS = ((0x00000001, 64), (0x12345678, 100), (0xDEADBEEF, 127), (0x00000000, 1), (0x7FFFFFFF, 40),
@@ -446,10 +448,44 @@ def gfloor() -> str:
             + "const s16 g_jitter[8] = {%s};\n" % lst(nslots.swords(0x6FAE, 8)))
 
 
+def gmons() -> str:
+    """(step N5d) gmons.c (bank 4): gMonsterTypes (ds:1A3B, 22 rows of 27 bytes) and gDirectionFromMask (ds:7FBC, the
+    direction helper's 16 bytes)"""
+    sys.path.insert(0, str(ROOT / "tools"))
+    import nslots
+
+    dg = nslots.dg()
+    rows = ["    {%s}," % ", ".join(str(b) for b in dg[0x1A3B + 27 * k:0x1A3B + 27 * (k + 1)]) for k in range(22)]
+    return ("/* gmons.c: written by tools/nrules.py gdata from the game's files (do not edit, never commit) */\n"
+            '#include "rules.h"\n\n'
+            + "const u8 g_mtypes[22][27] = {\n%s\n};\n" % "\n".join(rows)
+            + "const u8 g_dir_mask[16] = {%s};\n" % ", ".join(str(b) for b in dg[0x7FBC:0x7FBC + 16]))
+
+
+def glevels() -> str:
+    """(step N5d) glevels.c (bank 5): the twelve LEVELn.INF files' monsters as LoadLevel reads them: the speed pairs
+    (group, ticks; 0FFh-ended, in 16 bytes) and the 30 records of 14 bytes (the PC's order)"""
+    sys.path.insert(0, str(ROOT / "tools"))
+    import nbake
+    import nslots
+
+    sp, mi = [], []
+    for n in range(1, 13):
+        pairs, raw = nslots.Monsters.inf_raw(nbake.Level(n))
+        if len(pairs) > 16:
+            raise SystemExit("nrules: LEVEL%d.INF has more speed pairs than 16 bytes hold" % n)
+        sp.append("    {%s}," % ", ".join(str(b) for b in pairs + bytes(16 - len(pairs))))
+        mi.append("    {%s}," % ", ".join(str(b) for b in b"".join(raw)))
+    return ("/* glevels.c: written by tools/nrules.py gdata from the game's files (do not edit, never commit) */\n"
+            '#include "rules.h"\n\n'
+            + "const u8 g_mspeed[12][16] = {\n%s\n};\n" % "\n".join(sp)
+            + "const u8 g_minit[12][420] = {\n%s\n};\n" % "\n".join(mi))
+
+
 def glevel(o: Path) -> str:
     """glevel.h (the CoCo build): the level's addresses the rules read, from the baker's O/level.inc (every level
     has its tables at level 1's places)"""
-    want = ("L_MAZE", "L_FLAGS", "I_PICS")
+    want = ("L_MAZE", "L_FLAGS", "I_PICS", "L_MONS")
     got = {}
     for ln in (o / "level.inc").read_text().splitlines():
         m = re.match(r"(\w+)\s+EQU\s+\$([0-9A-Fa-f]+)", ln)
@@ -464,7 +500,8 @@ def glevel(o: Path) -> str:
 def cmd_gdata(o: str) -> int:
     rd = Path(o) / "rules"
     rd.mkdir(parents=True, exist_ok=True)
-    gen = [("gdata.c", gdata()), ("gnames.c", gnames()), ("gfloor.c", gfloor())]
+    gen = [("gdata.c", gdata()), ("gnames.c", gnames()), ("gfloor.c", gfloor()), ("gmons.c", gmons()),
+           ("glevels.c", glevels())]
     if (Path(o) / "level.inc").exists():
         gen.append(("glevel.h", glevel(Path(o))))
     for name, text in gen:
@@ -602,7 +639,30 @@ def cmd_timed(path: str, fixture: Path) -> int:
     return 1 if bad else 0
 
 
-def cmd_check(path: str, timed: str | None = None) -> int:
+def cmd_mtest(path: str, fixture: Path) -> int:
+    """(step N5d) the monsters on the CoCo (lua/n1.lua, after the clock's check: src/rules/monst.c r_mtest on level 1)
+    against the host build's on the CoCo's maze and wall flags, from the same random state, the view's cells the
+    CoCo's (its first 15 words)"""
+    row = Path(path).read_text().split()
+    if len(row) != 4 + 110:
+        print("nrules: %s is not the monsters' check" % path)
+        return 1
+    st, dc, mz, fl, got = row[0], int(row[1]), bytes.fromhex(row[2]), bytes.fromhex(row[3]), row[4:]
+    lvf = fixture.parent / "mtest-level.bin"
+    lvf.write_bytes(mz + fl)
+    want = host("mtest", st, fixture, lvf, str(dc), " ".join(got[:15])).split()
+    bad = 0
+    if got[15:110] != want[15:110]:
+        k = next(i for i, (a, b) in enumerate(zip(got, want)) if a != b and i >= 15)
+        print("nrules: the monsters' check: the CoCo's word %d is %s, the host's %s" % (k, got[k], want[k]))
+        bad += 1
+    moved = sum(1 for i in range(30) if got[15 + 3 * i] != "0000")
+    print("nrules: the CoCo's monsters (%d of them, 48 updates) %s the host build's; %s views drawn from the rules"
+          % (moved, "differ from" if bad else "the same as", want[-2] if len(want) > 111 else "?"))
+    return 1 if bad else 0
+
+
+def cmd_check(path: str, timed: str | None = None, mtest: str | None = None) -> int:
     sys.path.insert(0, str(ROOT / "tools"))
     import nsave
 
@@ -633,6 +693,8 @@ def cmd_check(path: str, timed: str | None = None) -> int:
           "host build" % (len(rows), rolls, bad))
     if timed is not None:
         bad += cmd_timed(timed, fixture)
+    if mtest is not None:
+        bad += cmd_mtest(mtest, fixture)
     return 1 if bad else 0
 
 
@@ -665,8 +727,8 @@ def main(argv) -> int:
     if what == "timed":
         print("%08x" % TIMED)
         return 0
-    if what == "check" and len(argv) in (3, 4):
-        return cmd_check(argv[2], argv[3] if len(argv) == 4 else None)
+    if what == "check" and len(argv) in (3, 4, 5):
+        return cmd_check(argv[2], argv[3] if len(argv) >= 4 else None, argv[4] if len(argv) == 5 else None)
     print(__doc__)
     return 2
 
