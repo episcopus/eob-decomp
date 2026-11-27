@@ -455,7 +455,7 @@ def click_specs():
         click(info[16])
     click(info[17])
     for i, n in enumerate(info):
-        if n.callback not in ("spell", "info", "close", "next", "prev", "camp"):
+        if n.callback not in ("level", "list", "unpanel", "info", "close", "next", "prev", "camp"):
             click(n)
     click(info[14])                                     # back to the inventory, and to the information again
     click(inv[29])

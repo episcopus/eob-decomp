@@ -8,7 +8,7 @@
         INCLUDE level.inc               the level's tables (tools/nbake.py: L_PALTOP)
 
         SECTION com_code
-        EXPORT  farcall,_k_msg,_k_pointer,_k_items,_k_end,_k_view_now,_r_boot,MUL168
+        EXPORT  farcall,_k_msg,_k_pointer,_k_items,_k_end,_k_view_now,_r_boot,_k_spell_panel,_k_spell_unpanel,MUL168
 
 * farcall: X = an entry of a switched bank's head, B = that bank (its physical block). On the stack, the caller's
 * return, then its arguments. The caller's bank and return go to farcall's own stack (R_BSTK), so the callee
@@ -115,6 +115,14 @@ _r_boot pshs    u
         lda     $FF93
         andcc   #$AF
         puls    u,pc
+
+* k_spell_panel(buf), k_spell_unpanel (step N5f): the spell panel drawn from the rules' rows (src/rules/spellui.c post),
+* or the area under it put back: src/kern/n1.asm kspan, kspoff (the camp's page, menu.asm spanel, sclose), through kserv
+_k_spell_panel ldx 2,s
+        ldy     #kspan
+        jmp     kserv
+_k_spell_unpanel ldy #kspoff
+        jmp     kserv
 
 * MUL168: D = X times B, the low 16 bits (X and U kept). CMOC 0.1.100's arrayIndexMul calls it for an array whose
 * element is under 256 bytes indexed by a 16-bit value, and its void target's runtime (libcmoc-crt-void) does not

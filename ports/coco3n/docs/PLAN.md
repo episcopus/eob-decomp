@@ -999,6 +999,21 @@ spell-made item types are the state's, a burst spends randomness without being d
 time its flashes and Burning Hands' wait take. On the CoCo the MAME check boots with the three banks from the card
 and passes as before.
 
+**N5f, the spell panel (2026-11-26).** A spell book or a holy symbol used (UseItemSlot's kinds 5 and 6) opens the
+spell panel (`src/rules/spellui.c`, bank 2: `OpenSpellPanel`, `SelectSpellLevel`, `HandleSpellList`,
+`RedrawPartyPanel`): the rules post its rows (the level, the slot, the six names of `gNameTable` and ABORT SPELL) and
+the kernel draws them (`menu.asm spanel`, in the camp's page: the five tabs, their labels, the inner panel, the rows,
+on both screens); a click on a tab, a row or ABORT reaches the rules through new node kinds 14 to 17 (the fourteen
+nodes list 1a has before list 1b's, and list 5, the target's prompt: the six portraits and ABORT, baked into the
+inventory's page as `I_NSP` and `I_N5`; `ptr.asm pdisp` walks them first while the rules' `K_SMODE` says so). A cast
+from the panel spends the slot as the PC's; a spell on a member asks for the portrait and `CastSpellOnTarget` takes
+the click. Closing the panel puts back the area under it as the play screen has it, read from `START.IMG` on the card
+a sector at a time (`menu.asm sclose`: the screens' original pixels are nowhere else in memory), and the compass is
+drawn again. Tried in MAME: the panel drawn, the area restored to the pixel (but the pointer). `r_enter` and the party's
+check moved from bank 1 (full) to bank 3 (`enter.c`). Not done: the lists 2a and 3a (the panel with the inventory or
+the character information up), the camp's memorizing and praying (the fixture's members have no spell memorized, so
+nothing can be cast from the panel yet), and the panel's own check in MAME (the model does not draw it).
+
 ## 5. How each piece is proven
 
 The project's rule holds here: evidence or it did not happen, and tools write the verdicts.

@@ -577,3 +577,11 @@ spells needed two more 8 KB banks, read from the card after the start. The compa
 original: when a spell's burst hits the party's own cell, the game looks for that cell three entries past the end of
 the table it means to read, finds the party's row there, and draws the burst anyway; the rules now do the same.
 337,498 checkpoints, every one the same.
+
+## N5f: the spell panel (2026-11-26)
+
+A right click on a spell book or a holy symbol now opens the spell panel over the compass, with its five level tabs
+and the member's memorized spells, as on the PC; a click on a spell casts it, and a spell on a member asks which
+portrait. Closing the panel brings back what was under it: since the CoCo has no spare memory for a copy, the kernel
+reads those lines of the play screen back from the card. The camp's screens to memorize and pray for spells are next,
+since the saved party has none memorized yet.

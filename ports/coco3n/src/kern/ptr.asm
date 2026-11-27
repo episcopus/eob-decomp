@@ -226,6 +226,7 @@ adc     clr     ,-s
         lsra
         rts
 
+K_SMODE         EQU     $1EFD           (step N5f) the rules' spell panel's nodes: 1 its, 5 the target's (rules.h)
 * pdisp: B = the press (1 the left button, 2 the right) at the pointer, offered to the screen's nodes in
 * order: list 1b's (U_NODES) on the map screen, list 2b's (I_NODES, in the inventory's page, which bank maps
 * at $4000) while the inventory is up, list 3b's (I_NODES3) on the character information (while the camp menu is
@@ -236,8 +237,41 @@ pdisp   stb     p_c
         clr     p_n
         clr     p_r
         tst     c_on                    the camp menu's loop up (menu.asm): the press is its
-        beq     @go
+        beq     @g0
         stb     c_prs
+        clra
+        lbra    @end
+@g0     lda     K_SMODE                 (step N5f) the spell panel up: its fourteen nodes first (list 1a's), or
+        beq     @go                     the target's prompt: list 5 alone (the rules' K_SMODE)
+        ldx     #I_NSP
+        ldb     #14
+        cmpa    #5
+        bne     @s1
+        ldx     #I_N5
+        ldb     #7
+@s1     stb     p_cnt
+@sp     lda     6,x
+        anda    p_c
+        beq     @sx
+        ldd     p_x
+        cmpd    ,x
+        blo     @sx
+        cmpd    2,x
+        bhs     @sx
+        lda     p_y
+        cmpa    4,x
+        blo     @sx
+        cmpa    5,x
+        bhs     @sx
+        lda     7,x                     a hit: its kind (14 to 17) and its argument for the rules
+        suba    #5
+        lbra    @hd
+@sx     leax    9,x
+        dec     p_cnt
+        bne     @sp
+        lda     K_SMODE
+        cmpa    #5
+        bne     @go
         clra
         lbra    @end
 @go     ldx     #U_NODES

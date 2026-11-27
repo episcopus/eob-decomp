@@ -57,7 +57,7 @@
         IMPORT  ide_read
         IMPORT  uion,uioff,uilevel,uiinit,uparty,ucopyp,umsg,m_block,m_step,umask
         IMPORT  pinit,ptick,pnew,pold,pshoff,pshon,pcut,mitems,mlsave
-        IMPORT  mcamp
+        IMPORT  mcamp,spanel,sclose
         EXPORT  mpanel
         IMPORT  iinit,idraw,irest,itails
 u_scr           EQU     $103D           ui.asm's: the screen the interface draws on
@@ -702,6 +702,15 @@ kserv   lda     R_CUR
 kitems  lda     #PHYS_MENU
         sta     $FFA2
         jmp     mitems
+
+* kspan, kspoff (step N5f): the rules' k_spell_panel and k_spell_unpanel (src/rules/rcom.asm, through kserv): the spell
+* panel drawn from X's rows, or the area under it put back (menu.asm spanel, sclose, in the camp's page at $4000)
+kspan   lda     #PHYS_MENU
+        sta     $FFA2
+        jmp     spanel
+kspoff  lda     #PHYS_MENU
+        sta     $FFA2
+        jmp     sclose
 
 * kptr: the rules' k_pointer (src/rules/rcom.asm, through kserv): X = an item icon, the pointer's shape (0 the arrow;
 * ptr.asm p_icn), cut and drawn again on the screen on view once the pointer is up (p_live), else only kept

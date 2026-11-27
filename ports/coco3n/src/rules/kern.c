@@ -82,7 +82,13 @@ void k_spell_draw(u8 what)
 
 void k_spell_ui(u8 what)
 {
-    (void)what;
+    if (what == 1) {
+        r_spell_close();                        /* RedrawPartyPanel */
+    } else if (what == 5) {
+        *K_SMODE = 5;                           /* BuildList5: the portraits and ABORT */
+    } else {
+        *K_SMODE = r_sp_open;                   /* BuildList1 to 3 */
+    }
 }
 
 /* (step N5e) the clock brought up to now inside a rule that drew (a blow's flash and the member's block): the PC's
@@ -152,6 +158,15 @@ void r_press(u8 kind, u8 slot, u8 y, u8 button)
         r_eat();
     } else if (kind == 13) {
         r_click_floor(slot);
+    } else if (kind == 14) {
+        r_spell_level(slot);                    /* (step N5f) the spell panel's: a level's tab */
+    } else if (kind == 15) {
+        r_spell_list(slot, button);             /* a row, ABORT, the keys' 6 and 7 */
+    } else if (kind == 16) {
+        r_spell_close();                        /* RedrawPartyPanel */
+    } else if (kind == 17) {
+        *K_SMODE = r_sp_open;                   /* the target's prompt: a portrait, or ABORT (0FFh) */
+        r_cast_on_target((s8)slot);
     }
     if (r_due < *K_TICKS) {
         r_effects();

@@ -40,8 +40,8 @@ PAGE = 0x2000
 BANKS = (
     ("com", 0x1F, 0x8000, ("dice", "kern"), ("rcom",)),
     ("b1", 0x1E, 0x6000, ("party", "items", "sync", "gdata"), ()),
-    ("b2", 0x1D, 0x6000, ("names", "gnames", "inv"), ()),
-    ("b3", 0x1C, 0x6000, ("floor", "gfloor", "clock"), ()),
+    ("b2", 0x1D, 0x6000, ("names", "gnames", "inv", "spellui"), ()),
+    ("b3", 0x1C, 0x6000, ("floor", "gfloor", "clock", "enter"), ()),
     ("b4", 0x1B, 0x6000, ("monst", "gmons"), ()),
     ("b5", 0x27, 0x6000, ("mlevel", "glevels"), ()),
     ("b6", 0x3B, 0x6000, ("combat", "flight", "gcombat"), ()),
@@ -57,7 +57,7 @@ ENTRIES = ("r_srand", "r_rand", "r_roll", "r_selftest", "r_ptest", "r_sync", "r_
 # a C file written by the build from the game's files, not kept in src/rules/ (cmd_gdata)
 GENERATED = ("gdata", "gnames", "gfloor", "gmons", "glevels", "gcombat", "gspell", "gspell2")
 # the kernel's addresses the rules' assembly uses (src/rules/rcom.asm)
-KERNEL = ("kserv", "umsg", "kptr", "kitems", "draw", "irq", "firq")
+KERNEL = ("kserv", "umsg", "kptr", "kitems", "draw", "irq", "firq", "kspan", "kspoff")
 SECTIONS = ("code", "rodata", "rwdata", "initgl")
 CALLS = ("LBSR", "JSR")
 SPECS = ((0x00000001, 64), (0x12345678, 100), (0xDEADBEEF, 127), (0x00000000, 1), (0x7FFFFFFF, 40),

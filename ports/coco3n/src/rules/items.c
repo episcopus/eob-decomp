@@ -439,6 +439,10 @@ u8 r_use_slot(u8 who, u8 slot)
         if (*K_IMODE == 0) {
             r_use_item(who, slot, item);        /* UseItem (0DE8:0763): a blow, a throw, a shot (step N5e) */
         }
+    } else if (cls == 5 || cls == 6) {
+        if (*K_IMODE == 0) {
+            r_open_spell_panel(who, (u8)(cls == 6));   /* OpenSpellPanel (step N5f) */
+        }
     } else if (cls == 9 || cls == 10) {
         if (*K_IMODE == 0) {                    /* a scroll's spell (StartItemCast, step N5f) */
             r_item_cast((s8)who, (s16)(G->items[item].value + (cls == 10 ? 0x19 : 0)), (u8)hand);

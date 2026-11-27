@@ -317,6 +317,23 @@ void r_make_flee(struct Monster *obj);
 /* what the spells draw (N5f's drawing step; nothing yet): k_burst, a missile's burst (AnimateEffect, its mode);
    k_spell_draw: 1 Burning Hands' flames, 2 the view's red flash (FlashViewDamage), 3 the cone of cold; k_spell_ui:
    the interface's nodes after a cast (0 the panel mode's, 1 the spell panel closed, 5 the portraits: the target) */
+/* (step N5f) the spell panel (spellui.c, bank 2): k_spell_panel draws what post() gives (the kernel's menu page:
+   spanel), k_spell_unpanel puts back what was under it (sclose); K_SMODE the kernel's nodes (0 the panel mode's, 1
+   the panel's before them, 5 the target's prompt) */
+extern u8 r_sp_open;
+void r_open_spell_panel(u8 who, u8 flag);
+void r_spell_level(u8 n);
+void r_spell_list(u8 key, u8 button);
+void r_spell_close(void);
+const u8 *r_spell_label(u8 k);
+void k_spell_panel(const u8 *buf);
+void k_spell_unpanel(void);
+#ifdef RULES_HOST
+extern u8 k_smode;
+#define K_SMODE (&k_smode)
+#else
+#define K_SMODE ((u8 *)0x1EFD)
+#endif
 void k_burst(u8 mode);
 void k_spell_draw(u8 what);
 void k_spell_ui(u8 what);

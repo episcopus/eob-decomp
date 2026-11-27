@@ -131,3 +131,9 @@ void r_item_name(s16 item, u8 cls, char *buf)
         n = cat(buf, n, first);
     }
 }
+
+/* (step N5f) a spell's name as the spell panel shows it (gNameTable: the mage's 0 to 25, the cleric's 26 to 50) */
+const u8 *r_spell_label(u8 k)
+{
+    return spell(k);
+}

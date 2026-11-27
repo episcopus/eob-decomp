@@ -72,10 +72,27 @@ void k_spell_draw(u8 what)
     k_draws++;
 }
 
+u8 k_smode;
+
 void k_spell_ui(u8 what)
 {
-    (void)what;
     k_uis++;
+    if (what == 1) {
+        r_spell_close();
+    } else if (what == 5) {
+        k_smode = 5;
+    } else {
+        k_smode = r_sp_open;
+    }
+}
+
+void k_spell_panel(const u8 *buf)
+{
+    (void)buf;
+}
+
+void k_spell_unpanel(void)
+{
 }
 
 /* (step N5e) r_now: the clock as it is now, inside a rule that took time (src/rules/kern.c); the host's: where the

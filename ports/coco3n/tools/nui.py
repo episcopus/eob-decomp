@@ -1278,7 +1278,9 @@ CALLBACKS = {(0x122E, 0x0933): "view", (0x0ACD, 0x078C): "select", (0x2102, 0x00
              (0x0ACD, 0x01C0): "slot", (0x0ACD, 0x08D1): "eat", (0x0ACD, 0x018E): "info",
              (0x0ACD, 0x01E3): "close", (0x0ACD, 0x00EB): "next", (0x0ACD, 0x008C): "prev",
              # and list 3b's (step N4e): the spell menu's, whose callbacks cast (N5)
-             (0x0EF3, 0x25BD): "spell", (0x0EF3, 0x2929): "spell", (0x0EF3, 0x2541): "spell"}
+             (0x0EF3, 0x25BD): "level", (0x0EF3, 0x2929): "list", (0x0EF3, 0x2541): "unpanel",
+             # and list 5's (step N5f): the target's prompt
+             (0x0EF3, 0x08CF): "target"}
 MOVE_BITS = {"UP": 0x01, "DOWN": 0x02, "LEFT": 0x04, "RIGHT": 0x08, "F1": 0x10, "F2": 0x20}   # src/kern/n1.asm's keys
 NODE_INACTIVE, NODE_LEFT_PRESS, NODE_RIGHT_PRESS = 0x0008, 0x0100, 0x1000   # src/EOB.H (NODE_FLAG_OFF_5E1C, 5E1E)
 
@@ -1327,6 +1329,17 @@ def info_nodes():
     spell menu and cast, the rules' step N5), the eat box, the corner, the portrait, the members' arrows, the
     node off the screen, the camp, the floor, the six arrows, the throw"""
     return map_nodes(0x53C6, 32)
+
+
+def spell_nodes():
+    """(step N5f) list 1a's nodes that list 1b lacks: the spell panel's five tabs, six rows, two keys' and ABORT
+    (gTable1a, ds:5102: its first is 1b's, these the next fourteen)"""
+    return map_nodes(0x5102, 52)[1:15]
+
+
+def target_nodes():
+    """(step N5f) list 5 (gTable5, ds:5462): the six portraits and ABORT, CastSpellOnTarget's"""
+    return map_nodes(0x5462, 7)
 
 
 def screen_nodes(g: Game):
@@ -1391,7 +1404,7 @@ def dispatch_click(nodes, g: Game, x: int, y: int, button: int, handler: int = 0
         elif cb == "info":
             r = n.key                       # ToggleCharacterInfo (0ACD:018E): the inventory and the information
             g.panel_mode = 2 if g.panel_mode == 1 else 1
-        elif cb == "spell":
+        elif cb in ("level", "list", "unpanel", "target"):
             raise NotImplementedError("nui: a click on the spell menu's node %d (it casts: step N5)" % i)
         elif cb == "close":
             r = n.key                       # RestorePortraitPanel (0ACD:01E3)
@@ -1630,13 +1643,16 @@ def node_table(nodes) -> bytes:
     slot), 5 and 6 the next and the previous member's, 7 closed (RestorePortraitPanel); from step N4e 8 the
     character information toggled (ToggleCharacterInfo); from step N4f 9 the camp menu (RunCampMenu); from step N5b3
     10 a hand (ClickHandSlot, the slot: the rules take it); from N5b4 11 a place of the inventory (ClickInventorySlot)
-    and 12 the eat box (FeedInventoryMember); from N5b6 13 the floor (ClickFloorItem, the slot)"""
+    and 12 the eat box (FeedInventoryMember); from N5b6 13 the floor (ClickFloorItem, the slot); from N5f the spell
+    panel's 14 a level (SelectSpellLevel), 15 a row (HandleSpellList), 16 RedrawPartyPanel, 17 the target
+    (CastSpellOnTarget, the slot, 0FFh ABORT)"""
     out = b""
     for n in nodes:
         mask = 0 if n.flags & NODE_INACTIVE else (1 if n.flags & NODE_LEFT_PRESS else 0) | (2 if n.flags & NODE_RIGHT_PRESS else 0)
         kind, arg = {"view": (0, 0), "select": (1, n.slot), "inventory": (4, n.slot), "next": (5, 0), "prev": (6, 0),
                      "close": (7, 0), "info": (8, 0), "camp": (9, 0), "hand": (10, n.slot), "slot": (11, n.slot), "eat": (12, 0),
-                     "floor": (13, n.slot)}.get(n.callback, (3, 0))
+                     "floor": (13, n.slot), "level": (14, n.slot), "list": (15, n.slot), "unpanel": (16, 0),
+                     "target": (17, n.slot & 0xFF)}.get(n.callback, (3, 0))
         if n.callback in MOVE_BITS:
             kind, arg = 2, MOVE_BITS[n.callback]
         out += struct.pack(">HHBBBBB", n.x, n.x + n.w, n.y, n.y + n.h, mask, kind, arg)
@@ -1856,6 +1872,9 @@ def ui_bake(lv, save: bytes, top, bottom, view, play: bytes, screen: bytes):
     # information are the rules' since N5b: src/rules/sync.c, against inventory_record and info_record by
     # tools/nrules.py sync)
     raw(5, "I_NODES3", node_table(info_nodes()))
+    # (step N5f) the spell panel's fourteen (list 1a's after its first: before list 1b's) and list 5, the target's
+    raw(5, "I_NSP", node_table(spell_nodes()))
+    raw(5, "I_N5", node_table(target_nodes()))
     sym["NNODES3"] = 32
     raw(5, "I_CSLOT", bytes(v & 0xFF for v in CLASS_SLOTS))
     for name, names in (("I_NSTAT", STAT_NAMES), ("I_NRACE", RACE_NAMES), ("I_NCLASS", CLASS_NAMES),

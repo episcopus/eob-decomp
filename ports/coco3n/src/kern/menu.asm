@@ -24,8 +24,8 @@
         INCLUDE rules.inc               ST_BASE, R_BSS (mlsave)
 
         SECTION menucode
-        EXPORT  mcamp,mitems,mlsave
-        IMPORT  ptick,pshoff,pshon,uion,uband,solid,upanel,fillr,mpanel,ide_read,start
+        EXPORT  mcamp,mitems,mlsave,spanel,sclose
+        IMPORT  ptick,pshoff,pshon,uion,uband,solid,upanel,fillr,mpanel,ide_read,start,utext,vline,uioff
 
 FILL            EQU     $84             gPanelFillColour, gPanelHighlight, gPanelShadow (SetUiPalette)
 HILITE          EQU     $82
@@ -41,6 +41,7 @@ p_y             EQU     $1B02
 u_x             EQU     $1030           ui.asm's
 u_y             EQU     $1032
 u_col           EQU     $1036
+u_bg            EQU     $1037           ui.asm's: utext's background (0 none)
 u_scr           EQU     $103D
 u_par           EQU     $1041
 u_pa            EQU     $104F
@@ -839,3 +840,222 @@ mbank   ldb     $FFA3
         puls    a
         sta     $FFA3
         rts
+
+* ---- the spell panel (step N5f)
+* spanel: DrawSpellPanel (0EF3:2295) from the rules' rows (X: the level, the slot, then seven 0-ended rows:
+* src/rules/spellui.c post), on both screens, the pointer off the one on view meanwhile: the area filled, the five
+* level tabs (the selected one raised in the panel's colours, the others in the unselected tabs'), their labels, the
+* inner panel, the six rows and ABORT SPELL (the slot's on the highlight 0Bh), the line at its left
+sp_buf          EQU     $1FB0           (the camp's scratch: the camp is not up meanwhile) word: the rows
+sp_i            EQU     $1FB2
+sp_p            EQU     $1FB3           word
+spanel  stx     sp_buf
+        lbsr    uion
+        lbsr    pshoff
+        lda     #PHYS_SCRA
+        bsr     @one
+        lda     #PHYS_SCRB
+        bsr     @one
+        lbsr    pshon
+        lbra    uioff
+@one    sta     u_scr
+        lda     #FILL                   gFillRect(46h, 7Ah, 0AFh, 0AFh, the fill)
+        sta     u_col
+        ldx     #70
+        ldy     #175
+        lda     #122
+        ldb     #175
+        lbsr    fillr
+        clr     sp_i                    the tabs: gSpellCells (71 + 21i, 122) to (91 + 21i, 130)
+@tab    ldx     sp_buf
+        lda     ,x
+        cmpa    sp_i
+        bne     @un
+        ldd     #HILITE*256+SHADE
+        std     u_pa
+        lda     #FILL
+        bra     @tf
+@un     ldd     #$B1B8
+        std     u_pa
+        lda     #$B4
+@tf     sta     u_pf
+        clr     u_pnf
+        lda     sp_i
+        ldb     #21
+        mul
+        addd    #71
+        tfr     d,x
+        leay    20,x
+        lda     #122
+        ldb     #130
+        lbsr    upanel
+        lda     sp_i                    its label (1ST .. 5TH) at (73 + 21i, 124), 0Ch
+        ldb     #21
+        mul
+        addd    #73
+        std     u_x
+        lda     #124
+        sta     u_y
+        lda     #$0C
+        sta     u_col
+        clr     u_bg
+        ldb     sp_i
+        lda     #4
+        mul
+        ldx     #sp_lab
+        abx
+        lbsr    utext
+        inc     sp_i
+        lda     sp_i
+        cmpa    #5
+        blo     @tab
+        ldd     #HILITE*256+SHADE       the inner panel (71, 131) to (175, 174)
+        std     u_pa
+        lda     #FILL
+        sta     u_pf
+        ldx     #71
+        ldy     #175
+        lda     #131
+        ldb     #174
+        lbsr    upanel
+        ldx     sp_buf                  the rows at (73, 132 + 6i), 0Fh on the fill or (the slot's) 0Bh
+        leax    2,x
+        stx     sp_p
+        clr     sp_i
+@row    ldd     #73
+        std     u_x
+        lda     sp_i
+        ldb     #6
+        mul
+        addb    #132
+        stb     u_y
+        lda     #$0F
+        sta     u_col
+        lda     #FILL
+        ldx     sp_buf
+        ldb     1,x
+        cmpb    sp_i
+        bne     @bg
+        lda     #$0B
+@bg     sta     u_bg
+        ldx     sp_p
+        lbsr    utext
+        ldx     sp_p                    past the row's 0
+@sk     tst     ,x+
+        bne     @sk
+        stx     sp_p
+        inc     sp_i
+        lda     sp_i
+        cmpa    #7
+        blo     @row
+        lda     #SHADE                  gDrawLine(47h, 7Ah, 47h, 0AEh, the shadow)
+        sta     u_col
+        ldx     #71
+        lda     #122
+        ldb     #174
+        lbra    vline
+sp_lab  FCC     "1ST"
+        FCB     0
+        FCC     "2ND"
+        FCB     0
+        FCC     "3RD"
+        FCB     0
+        FCC     "4TH"
+        FCB     0
+        FCC     "5TH"
+        FCB     0
+
+* sclose: RedrawPartyPanel's restore (gRestoreRect(8, 7Ah, 0Eh, 37h): columns 64 to 175, lines 122 to 176) as the
+* play screen has it, from START.IMG on the card (its second file: a header sector, then screen A's first page): its
+* sectors 39 to 56 (lines 121 to 177) into CBUF one at a time, their bytes in the area into a screen's pages 2 and 3
+* (mapped at $8000), once for each screen; the compass drawn again with the next view (n1.asm cdir)
+sp_sec          EQU     $1FB5           the sector (of the 18)
+sp_ln           EQU     $1FB6           word: the line of the byte
+sp_col          EQU     $1FB8           its column (0 to 159)
+sclose  lbsr    uion
+        lbsr    pshoff
+        lda     #PHYS_SCRA
+        bsr     @pass
+        lda     #PHYS_SCRB
+        bsr     @pass
+        lda     #$FF
+        sta     <$F8                    (n1.asm cdir: the compass on neither screen)
+        sta     <$F9
+        lbsr    pshon
+        lbra    uioff
+@pass   adda    #2
+        sta     $FFA4
+        inca
+        sta     $FFA5
+        clr     sp_sec
+@sec    clr     <ide_lba                the directory: START.IMG's first sector
+        clr     <ide_lba+1
+        lda     #1
+        sta     <ide_lba+2
+        ldx     #CBUF
+        ldb     #1
+        lbsr    ide_read
+        lbcs    @x
+        ldd     CBUF+32+14              its sector 39 + the one asked for
+        addd    #39
+        addb    sp_sec
+        adca    #0
+        std     <ide_lba+1
+        lda     CBUF+32+13
+        adca    #0
+        sta     <ide_lba
+        ldx     #CBUF
+        ldb     #1
+        lbsr    ide_read
+        lbcs    @x
+        lda     sp_sec                  its first byte's line and column: (38 + sector) * 512 = line * 160 + col
+        adda    #38
+        clrb
+        lsla                            D = (38 + sector) * 512
+        std     sp_ln
+        ldx     #0                      line = D / 160, col = D % 160 (by subtraction: at most 177)
+@dv     ldd     sp_ln
+        subd    #160
+        blo     @dd
+        std     sp_ln
+        leax    1,x
+        bra     @dv
+@dd     ldb     sp_ln+1
+        stb     sp_col
+        stx     sp_ln
+        ldu     #CBUF
+@by     ldd     sp_ln                   in the area: lines 122 to 176, columns 32 to 87
+        cmpd    #122
+        blo     @nb
+        cmpd    #176
+        bhi     @nb
+        lda     sp_col
+        cmpa    #32
+        blo     @nb
+        cmpa    #88
+        bhs     @nb
+        lda     sp_ln+1                 to $8000 + line * 160 - 16384 + col (line below 256)
+        ldb     #160
+        mul
+        addd    #$8000-16384
+        addb    sp_col
+        adca    #0
+        tfr     d,x
+        lda     ,u
+        sta     ,x
+@nb     leau    1,u
+        inc     sp_col
+        lda     sp_col
+        cmpa    #160
+        blo     @nc
+        clr     sp_col
+        ldd     sp_ln
+        addd    #1
+        std     sp_ln
+@nc     cmpu    #CBUF+512
+        blo     @by
+        inc     sp_sec
+        lda     sp_sec
+        cmpa    #18
+        lblo    @sec
+@x      rts
