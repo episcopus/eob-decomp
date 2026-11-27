@@ -268,7 +268,13 @@ end
 -- offers it to the screen's nodes (src/kern/ptr.asm pdisp); b 0 only moves the pointer. NN-CLICK.png, logged with
 -- J=jx,jy, C=b:member:nodes:mode (gInventoryMember after it, the nodes it called, gPanelMode after it) and
 -- K=on:menu:lit (the camp menu's loop up, its menu and its button lit, src/kern/menu.inc; step N4f)
-for jx, jy, b in string.gmatch(os.getenv("N1_CLICKS") or "", "(%d+),(%d+),(%d)") do
+local function mem(a, len)
+  local b = {}
+  for i = 0, len - 1 do b[#b + 1] = string.format("%02x", sp:read_u8(a + i)) end
+  return table.concat(b)
+end
+local click_state = false
+local function click(jx, jy, b)
   jx, jy, b = tonumber(jx), tonumber(jy), tonumber(b)
   stick(jx, jy)
   local w0 = m.time:as_double()
@@ -304,8 +310,15 @@ for jx, jy, b in string.gmatch(os.getenv("N1_CLICKS") or "", "(%d+),(%d+),(%d)")
   end
   local name = string.format("%02d-CLICK.png", n)
   m.screens[":screen"]:snapshot(out .. "/" .. name)
-  logw(string.format("%s %d %d %d J=%d,%d C=%d:%d:%s:%d K=%d:%d:%d\n", name, c, d, lv, jx, jy, b, sp:read_u8(0x1B08),
-    table.concat(calls, "."), sp:read_u8(0x19D0), sp:read_u8(0x1FA1), sp:read_u8(0x1FA3), sp:read_u8(0x1FA5)))
+  local extra = ""
+  if click_state then                   -- (N1_DROPS: the party's table and the member selected, which the checks
+    extra = string.format(" P=%s S=%d", mem(0x1700, 196), sp:read_u8(0x1B08))   -- before them changed)
+  end
+  logw(string.format("%s %d %d %d J=%d,%d C=%d:%d:%s:%d K=%d:%d:%d%s\n", name, c, d, lv, jx, jy, b, sp:read_u8(0x1B08),
+    table.concat(calls, "."), sp:read_u8(0x19D0), sp:read_u8(0x1FA1), sp:read_u8(0x1FA3), sp:read_u8(0x1FA5), extra))
+end
+for jx, jy, b in string.gmatch(os.getenv("N1_CLICKS") or "", "(%d+),(%d+),(%d)") do
+  click(tonumber(jx), tonumber(jy), tonumber(b))
 end
 -- N1_PARTY "hex ...": on the level the party is on, the harness writes the program's party table (196
 -- bytes at $1700, src/kern/ui.asm), asks for the blocks to be drawn again ($10F0 = 2, as a level change does)
@@ -366,11 +379,6 @@ end
 -- NN-PARTY.png with the table and the message (P=, T=: tools/n1check.py). The state's high word is at $1AFE
 -- (tools/nrules.py check)
 local rulesf
-local function mem(a, len)
-  local b = {}
-  for i = 0, len - 1 do b[#b + 1] = string.format("%02x", sp:read_u8(a + i)) end
-  return table.concat(b)
-end
 for st, rn in string.gmatch(os.getenv("N1_RULES") or "", "(%x+),(%d+)") do
   rulesf = rulesf or assert(io.open(out .. "/rules.txt", "w"))
   local v, k = tonumber(st, 16), tonumber(rn)
@@ -424,6 +432,12 @@ for it, jx, jy in string.gmatch(os.getenv("N1_CARRY") or "", "(%d+),(%d+),(%d+)"
   local name = string.format("%02d-CARRY.png", n)
   m.screens[":screen"]:snapshot(out .. "/" .. name)
   logw(string.format("%s %d %d %d G=%d P=%s\n", name, c, d, lv, it, mem(0x1700, 196)))
+end
+-- N1_DROPS "jx,jy,b ...": more clicks, after the carried items (step N5b6): the last one dropped on the floor, taken
+-- and dropped again, its picture one the level's pack does not hold (the program reads it into its cache, $3E)
+click_state = true
+for jx, jy, b in string.gmatch(os.getenv("N1_DROPS") or "", "(%d+),(%d+),(%d)") do
+  click(tonumber(jx), tonumber(jy), tonumber(b))
 end
 log:close()
 if splitlog then splitlog:close() end

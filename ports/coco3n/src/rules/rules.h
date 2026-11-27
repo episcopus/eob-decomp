@@ -89,6 +89,24 @@ void r_set_item(s16 n);
 void r_set_mouse_item(s16 item);
 void r_enter(void);
 
+/* floor.c (bank 3): the current level's cells' item lists, the view's lists, the floor's press; and the game's data
+   it reads (gfloor.c, written by tools/nrules.py gdata): gIconPictureIndex (ds:181F, 100 bytes: its 90 and what
+   follows), gItemJitter (ds:6FAE). POST_SIZE: the buffer of the lists k_items copies; I_LISTS_SIZE: the window's
+   room for them (tools/nbake.py); I_PICS: the window's picture entries (glevel.h, from the baker's level.inc) */
+extern s16 r_heads[1024];
+void r_post(void);
+void r_level(u8 n);
+void r_click_floor(u8 slot);
+extern const s8 g_icon_pic[100];
+extern const s16 g_jitter[8];
+#define POST_SIZE 4096
+#define I_LISTS_SIZE 3072
+#ifdef RULES_HOST
+#define I_PICS 0x7000
+#else
+#include "glevel.h"
+#endif
+
 /* sync.c (bank 1): the kernel's tables from the state. k_member fills a member's record of the party table and has
    the blocks drawn again; k_inv its inventory, k_info its character information; r_sync all of them */
 void k_member(u8 who);
@@ -103,6 +121,7 @@ void r_press(u8 kind, u8 slot, u8 y, u8 button);
 u16 r_test(u8 code, u16 *buf);
 void k_msg(const char *s);
 void k_pointer(u8 icon);
+void k_items(const u8 *lists);
 u8 k_num(char *d, s16 v);
 
 /* the kernel's tables: the party (src/kern/ui.asm PARTY), 32 bytes a member and the party's flags at 192; the
@@ -125,15 +144,31 @@ u8 k_num(char *d, s16 v);
 /* the kernel's gPanelMode (src/kern/inv.inc i_mode: 0 the party blocks, 1 the inventory, 2 the character
    information) and the members whose blocks k_member asks to be drawn again (bit n: member n; src/kern/n1.asm) */
 /* (bit 7 of K_UIMASK: the inventory's table changed, k_inv), and the kernel's gInventoryMember (ptr.asm p_sel) */
+/* (and, step N5b6, the kernel's party: its cell and facing (src/kern/n1.asm cell, dir) and level; the view to draw
+   again (gViewDirty); the level's maze, 4 bytes a cell, and gWallTypeFlags, L_MAZE and L_FLAGS in its tables) */
 #ifdef RULES_HOST
-extern u8 k_imode, k_uimask, k_sel;
+extern u8 k_imode, k_uimask, k_sel, k_dir, k_level, k_viewdirty;
+extern u16 k_cell;
+extern u8 k_maze[4096], k_flags[256];
 #define K_IMODE (&k_imode)
 #define K_UIMASK (&k_uimask)
 #define K_SEL (&k_sel)
+#define K_CELL (&k_cell)
+#define K_DIR (&k_dir)
+#define K_LEVEL (&k_level)
+#define K_VIEWDIRTY (&k_viewdirty)
+#define K_MAZE k_maze
+#define K_FLAGS k_flags
 #else
 #define K_IMODE ((u8 *)0x19D0)
 #define K_UIMASK ((u8 *)0x10F1)
 #define K_SEL ((u8 *)0x1B08)
+#define K_CELL ((u16 *)0x0080)
+#define K_DIR ((u8 *)0x0082)
+#define K_LEVEL ((u8 *)0x0091)
+#define K_VIEWDIRTY ((u8 *)0x10F3)
+#define K_MAZE ((u8 *)L_MAZE)
+#define K_FLAGS ((u8 *)L_FLAGS)
 #endif
 #ifdef RULES_HOST
 extern u8 k_party[196];

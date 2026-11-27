@@ -56,7 +56,7 @@
         EXPORT  start
         IMPORT  ide_read
         IMPORT  uion,uioff,uilevel,uiinit,uparty,ucopyp,umsg,m_block,m_step,umask
-        IMPORT  pinit,ptick,pnew,pold,pshoff,pshon,pcut
+        IMPORT  pinit,ptick,pnew,pold,pshoff,pshon,pcut,mitems,mlsave
         IMPORT  mcamp
         EXPORT  mpanel
         IMPORT  iinit,idraw,irest,itails
@@ -226,6 +226,8 @@ start   orcc    #$50
         lbsr    loadlvl
         clr     p_icn                   the arrow until the rules say (kptr), cut by pinit below
         clr     p_live
+        lda     L_INFO                  (the level, for the rules' item lists)
+        sta     <level
         ldx     #R_ENTER                the map screen entered: the kernel's party, inventories and information
         lbsr    rcall                   from the state, the carried item (src/rules/party.c r_enter); the blocks
 *                                       are drawn below, so not asked for
@@ -458,6 +460,14 @@ newlvl  lbsr    loadlvl
         inc     <newpal
         lda     #2                      the blocks' portraits and icons in the new level's colours
         sta     uidirty
+        bsr     arrive
+        clra                            the rules: the level's item lists (src/rules/floor.c r_level)
+        ldb     <level
+        pshs    d
+        ldx     #R_LEVEL
+        lbsr    rcall
+        leas    2,s
+        rts
 * arrive: the level, the party's cell and facing from the level's L_INFO
 arrive  lda     L_INFO
         sta     <level
@@ -467,22 +477,10 @@ arrive  lda     L_INFO
         sta     <dir
         rts
 
-* lsave: the saved game (SAVE.DAT, the card directory's fourth entry: tools/nsave.py, the PC's EOBDATA.SAV as the
-* native state) into the state's pages, mapped in slots 5 and 6: its 17 sectors from ST_BASE, which end at R_BSS
-lsave   clr     <ide_lba                the directory, sector 1
-        clr     <ide_lba+1
-        lda     #1
-        sta     <ide_lba+2
-        lbsr    rd1
-        lda     BUF+96+13               SAVE.DAT's first sector (its low three bytes)
-        sta     <ide_lba
-        ldd     BUF+96+14
-        std     <ide_lba+1
-        ldx     #ST_BASE
-        ldb     #(R_BSS-ST_BASE)/512
-        lbsr    ide_read
-        bcs     lfail
-        rts
+* lsave: the saved game into the state's pages (menu.asm mlsave, in the camp's page, mapped at $4000 for it)
+lsave   lda     #PHYS_MENU
+        sta     $FFA2
+        jmp     mlsave
 
 * loadlvl: A = a level: its pack from LEVELS.PAK (the card directory's third entry) into its physical
 * blocks, through the block window; the window then holds nothing known
@@ -748,6 +746,12 @@ kserv   lda     R_CUR
         leas    1,s
         puls    u,pc
 
+* kitems: the rules' k_items (src/rules/rcom.asm, through kserv): X = the view's item lists (src/rules/floor.c
+* r_post), copied into the window by menu.asm mitems (in the camp's page, mapped at $4000 for it)
+kitems  lda     #PHYS_MENU
+        sta     $FFA2
+        jmp     mitems
+
 * kptr: the rules' k_pointer (src/rules/rcom.asm, through kserv): X = an item icon, the pointer's shape (0 the arrow;
 * ptr.asm p_icn), cut and drawn again on the screen on view once the pointer is up (p_live), else only kept
 kptr    tfr     x,d
@@ -912,6 +916,11 @@ hand    lda     #1                      (for the harness: busy, as panel is)
         ldx     #R_PRESS
         lbsr    rcall
         leas    8,s
+        tst     K_VDIRTY                the view changed (the floor: gViewDirty)
+        beq     @vd
+        clr     K_VDIRTY
+        lbsr    draw
+@vd
 @dn     ldd     #$3D3E
         sta     $FFA5
         stb     $FFA6

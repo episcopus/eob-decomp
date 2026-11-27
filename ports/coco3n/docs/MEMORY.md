@@ -211,7 +211,7 @@ they are given out (`tools/nbake.py RESERVED`, which no level may take; `LEVELS.
 | $39, $3A | the game state, at $A000 | cleared at boot |
 | $3B, $3C | the overlay area: the rules' cold code (M3) | from the card when it runs |
 | $3D | sound (N8) | |
-| $3E | spare | |
+| $3E | the floor pictures' cache: the pictures a level's pack lacks (N5b6, the host's decision 2026-11-26) | from the card when one is on the floor |
 
 boot1 runs in $39 to $3E, so START.IMG cannot carry those; what goes there the program makes or reads itself.
 
@@ -225,3 +225,9 @@ pages instead of 3 (N4: its art, text and banked code, the camp menu and the inv
 pages are down to 1. The first two banks' code: 932 bytes in the common bank (the dice, the kernel's stubs, 264 of
 CMOC's helpers), 774 in bank 1 (`MemberIs`, `HealCharacter` and the party's check). Where the rules outgrow 48 KB,
 the rarely run parts go to the overlay area, as M3 already does for the PC's own overlays.
+
+The spare page went to the floor's items in N5b6 (the host, 2026-11-26): any of the 37 floor pictures can be dropped on
+any level, a level's pack holds only its own items' (all 37 at four sizes would be 4.6 pages a level, and levels 3
+and 6 have none to spare), so every level's pack ends with all 37 as blobs in its own dither on the card, and the
+program reads a picture its pack lacks into $3E the first time it is on the floor (about 1 KB; up to 8 KB of them a
+level, the cache emptied at a level change). The pages left with no use: none.

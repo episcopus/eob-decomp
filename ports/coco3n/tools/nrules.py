@@ -41,14 +41,15 @@ BANKS = (
     ("com", 0x1F, 0x8000, ("dice", "kern"), ("rcom",)),
     ("b1", 0x1E, 0x6000, ("party", "items", "sync", "gdata"), ()),
     ("b2", 0x1D, 0x6000, ("names", "gnames", "inv"), ()),
+    ("b3", 0x1C, 0x6000, ("floor", "gfloor"), ()),
 )
 # the kernel's entries (src/rules/rules.inc R_, src/kern/n1.asm rcall), in their order at $8000
 ENTRIES = ("r_srand", "r_rand", "r_roll", "r_selftest", "r_ptest", "r_sync", "r_enter", "r_set_mouse_item",
-           "r_click_hand", "r_click_slot", "r_eat", "r_press", "r_test")
+           "r_click_hand", "r_click_slot", "r_eat", "r_press", "r_test", "r_level")
 # a C file written by the build from the game's files, not kept in src/rules/ (cmd_gdata)
-GENERATED = ("gdata", "gnames")
+GENERATED = ("gdata", "gnames", "gfloor")
 # the kernel's addresses the rules' assembly uses (src/rules/rcom.asm)
-KERNEL = ("kserv", "umsg", "kptr")
+KERNEL = ("kserv", "umsg", "kptr", "kitems")
 SECTIONS = ("code", "rodata", "rwdata", "initgl")
 CALLS = ("LBSR", "JSR")
 SPECS = ((0x00000001, 64), (0x12345678, 100), (0xDEADBEEF, 127), (0x00000000, 1), (0x7FFFFFFF, 40),
@@ -410,11 +411,42 @@ def gnames() -> str:
             + "const u8 g_skip[%d] = {%s};\n" % (len(skip), ", ".join(str(b) for b in skip)))
 
 
+def gfloor() -> str:
+    """gfloor.c (bank 3): gIconPictureIndex (ds:181F: 90 bytes and the 10 after, as an icon up to 99 reads them) and
+    gItemJitter (ds:6FAE, 8 words)"""
+    sys.path.insert(0, str(ROOT / "tools"))
+    import nslots
+
+    lst = lambda v: ", ".join(str(x) for x in v)      # noqa: E731
+    return ("/* gfloor.c: written by tools/nrules.py gdata from the game's files (do not edit, never commit) */\n"
+            '#include "rules.h"\n\n'
+            + "const s8 g_icon_pic[100] = {%s};\n" % lst(nslots.sbytes(0x181F, 100))
+            + "const s16 g_jitter[8] = {%s};\n" % lst(nslots.swords(0x6FAE, 8)))
+
+
+def glevel(o: Path) -> str:
+    """glevel.h (the CoCo build): the level's addresses the rules read, from the baker's O/level.inc (every level
+    has its tables at level 1's places)"""
+    want = ("L_MAZE", "L_FLAGS", "I_PICS")
+    got = {}
+    for ln in (o / "level.inc").read_text().splitlines():
+        m = re.match(r"(\w+)\s+EQU\s+\$([0-9A-Fa-f]+)", ln)
+        if m and m.group(1) in want:
+            got[m.group(1)] = int(m.group(2), 16)
+    if set(got) != set(want):
+        raise SystemExit("nrules: %s has no %s" % (o / "level.inc", ", ".join(sorted(set(want) - set(got)))))
+    return ("/* glevel.h: written by tools/nrules.py gdata from the baker's level.inc (do not edit) */\n"
+            + "".join("#define %s 0x%04X\n" % (k, got[k]) for k in want))
+
+
 def cmd_gdata(o: str) -> int:
     rd = Path(o) / "rules"
     rd.mkdir(parents=True, exist_ok=True)
-    for name, text in (("gdata", gdata()), ("gnames", gnames())):
-        f = rd / (name + ".c")
+    gen = [("gdata.c", gdata()), ("gnames.c", gnames()), ("gfloor.c", gfloor())]
+    if (Path(o) / "level.inc").exists():
+        gen.append(("glevel.h", glevel(Path(o))))
+    for name, text in gen:
+        f = rd / name
         if not f.exists() or f.read_text() != text:
             f.write_text(text)
     return 0

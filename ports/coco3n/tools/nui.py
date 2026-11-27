@@ -597,6 +597,31 @@ def eat(g: Game):
         g.msgs.append(b"You may only eat food!\r")
 
 
+STEP_OFFSET = (-32, 1, 32, -1)                   # ClickFloorItem's stepOffset
+SLOT_KIND = ((0, 1, 2, 3), (1, 3, 0, 2), (3, 2, 1, 0), (2, 0, 3, 1))   # and its slotKind
+
+
+def click_floor(g: Game, slot: int):
+    """ClickFloorItem (0ACD:0644) on the floor the caller gives the game (g.floor, an nslots.Floor; g.lv, g.cell,
+    g.dir: where the party is): nothing without one"""
+    fl = getattr(g, "floor", None)
+    if fl is None:
+        return
+    cell, d, lv = g.cell, g.dir, g.lv
+    if slot >= 2:
+        cell = (cell + STEP_OFFSET[d]) & 1023
+        if not lv.flags[lv.side(cell, (d + 2) & 3)] & 0x0B:
+            return
+    kind = SLOT_KIND[d][slot]
+    if not g.mouse_item:
+        item = fl.remove(cell, kind)
+        if item:
+            set_mouse_item(g, item)
+    else:
+        fl.insert(cell, g.mouse_item, kind)
+        g.mouse_item = 0
+
+
 def member_is(g: Game, who: int, mask: int) -> int:
     """MemberIs (0D1C:0670)"""
     m = g.members[who]
@@ -1350,6 +1375,7 @@ def dispatch_click(nodes, g: Game, x: int, y: int, button: int, handler: int = 0
             click_hand(g, n.slot, y, button)
         elif cb == "floor":
             r = 1
+            click_floor(g, n.slot)
         elif cb == "inventory":
             r = n.key                       # OpenInventory (0ACD:0034), gMatchedNodeKey 0 for a click
             if member_is(g, n.slot, 1):
@@ -1604,12 +1630,13 @@ def node_table(nodes) -> bytes:
     slot), 5 and 6 the next and the previous member's, 7 closed (RestorePortraitPanel); from step N4e 8 the
     character information toggled (ToggleCharacterInfo); from step N4f 9 the camp menu (RunCampMenu); from step N5b3
     10 a hand (ClickHandSlot, the slot: the rules take it); from N5b4 11 a place of the inventory (ClickInventorySlot)
-    and 12 the eat box (FeedInventoryMember)"""
+    and 12 the eat box (FeedInventoryMember); from N5b6 13 the floor (ClickFloorItem, the slot)"""
     out = b""
     for n in nodes:
         mask = 0 if n.flags & NODE_INACTIVE else (1 if n.flags & NODE_LEFT_PRESS else 0) | (2 if n.flags & NODE_RIGHT_PRESS else 0)
         kind, arg = {"view": (0, 0), "select": (1, n.slot), "inventory": (4, n.slot), "next": (5, 0), "prev": (6, 0),
-                     "close": (7, 0), "info": (8, 0), "camp": (9, 0), "hand": (10, n.slot), "slot": (11, n.slot), "eat": (12, 0)}.get(n.callback, (3, 0))
+                     "close": (7, 0), "info": (8, 0), "camp": (9, 0), "hand": (10, n.slot), "slot": (11, n.slot), "eat": (12, 0),
+                     "floor": (13, n.slot)}.get(n.callback, (3, 0))
         if n.callback in MOVE_BITS:
             kind, arg = 2, MOVE_BITS[n.callback]
         out += struct.pack(">HHBBBBB", n.x, n.x + n.w, n.y, n.y + n.h, mask, kind, arg)

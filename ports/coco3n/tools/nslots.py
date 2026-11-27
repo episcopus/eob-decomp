@@ -402,6 +402,75 @@ class Items:
                 self.pictures[base + i] = [Shape(page, pos[i][0], pos[i][1] + t.cell_dx[j], *size[j]) for j in range(4)]
 
 
+class Floor(Items):
+    """a level's floor as the rules keep it (step N5b6, src/rules/floor.c): each cell's items in a circular list of
+    the item records, its head per cell, made by RebuildItemList (ovl3:0951: each item of the level on a cell, in
+    item order, InsertListItem) and changed by InsertListItem and RemoveListItem (0BD2:01D0, 02B9); `cells` is each
+    cell's items as DrawSlotItems (ovl4:0AD0) walks them, from the head's previous item by the next links"""
+
+    def __init__(self, lv, save: bytes | None = None):
+        super().__init__(lv, save)
+        level_items = self._cells
+        self.heads, self.nxt, self.prv, self.pos = {}, {}, {}, {}
+        for i in sorted(f for fs in level_items.values() for f in fs):
+            key = next(c for c, fs in level_items.items() if i in fs)
+            self.insert(key, i, self.recs[i][1])
+
+    def insert(self, cell: int, item: int, tag: int):
+        """InsertListItem: the item first in the cell's list, at cell position `tag`"""
+        if not item:
+            return
+        self.pos[item] = tag
+        self.recs[item] = (self.recs[item][0], tag)
+        head = self.heads.get(cell, 0)
+        if not head:
+            self.nxt[item] = self.prv[item] = item
+        else:
+            tail = self.prv[head]
+            self.nxt[item], self.prv[item] = self.nxt[tail], tail
+            self.nxt[tail] = item
+            self.prv[head] = item
+        self.heads[cell] = item
+
+    def remove(self, cell: int, key: int) -> int:
+        """RemoveListItem with target -1: the first item at cell position `key` from the head, unlinked; 0 none"""
+        head = self.heads.get(cell, 0)
+        item, first = head, True
+        while head and (item != head or first):
+            if self.pos[item] == key:
+                link, nx = self.prv[item], self.nxt[item]
+                self.nxt[link], self.prv[nx] = nx, link
+                if self.heads[cell] == item:
+                    self.heads[cell] = nx
+                if self.heads[cell] == item:
+                    self.heads[cell] = 0
+                return item
+            first, item = False, self.nxt[item]
+        return 0
+
+    @property
+    def cells(self):
+        if not hasattr(self, "heads"):
+            return self._cells
+        out = {}
+        for c, h in self.heads.items():
+            if not h:
+                continue
+            start = item = self.prv[h]
+            order = []
+            while True:
+                order.append(item)
+                item = self.nxt[item]
+                if item == start:
+                    break
+            out[c] = order
+        return out
+
+    @cells.setter
+    def cells(self, v):
+        self._cells = v
+
+
 class Monsters:
     """a level's monsters: the two kinds' shapes (the INF's two loads, LoadLevel: a loader, 0 A, 1 B, 2 C,
     or -1 none, and a 12-byte name, to shapes 0 and 18) and the 30 records (struct Monster, 28 bytes)"""

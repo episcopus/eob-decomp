@@ -25,7 +25,15 @@ u8 k_party[196];
 u8 k_inv_t[192];
 u8 k_info_t[156];
 u8 k_uidirty;
-u8 k_imode, k_uimask, k_sel;
+u8 k_imode, k_uimask, k_sel, k_dir, k_level, k_viewdirty;
+u16 k_cell;
+u8 k_maze[4096], k_flags[256];
+static u8 k_posted[POST_SIZE];
+
+void k_items(const u8 *lists)
+{
+    memcpy(k_posted, lists, sizeof k_posted);
+}
 static char k_msgbuf[600];
 /* the two bytes MemberIs reads of a member outside the party (src/rules/party.c r_stray): the port's, from the
    record level D is making again */
@@ -101,8 +109,8 @@ static s16 ref_roll(s8 count, s8 sides, s8 bonus)
 /* level D (tools/nlevd.py): the calls the probe recorded in the decomp's port (tools/levd/probe.c), each made
    again here on the state it had, the answers and the states after compared. One line of counts for each kind,
    "levd KIND same differ", then a line for each of the first differences, "x FILE:LINE KIND what" */
-#define LV_KINDS "DMHCUSPX"
-#define LV_N 8
+#define LV_KINDS "DMHCUSPXQR"
+#define LV_N 10
 static long lv_same[LV_N], lv_bad[LV_N], lv_strays, lv_skipped;
 static int lv_shown;
 
@@ -393,6 +401,120 @@ static void lv_line(const char *file, long line, char *s)
             return;
         }
         lv_same[7]++;
+    } else if (s[0] == 'Q') {
+        int slot, cell, dir, front, wall, flags, h0, h1, a0, a1, region, n, ahead, k;
+        unsigned seed, seed2;
+        char *b, *a, *t;
+        static u8 msg[600];
+        static const s8 step[4] = {-32, 1, 32, -1};
+
+        if (sscanf(s, "Q %d %d %d %d %d %d %d %d %d %d %d %x %x %n", &slot, &cell, &dir, &front, &wall, &flags, &h0,
+                   &h1, &a0, &a1, &region, &seed, &seed2, &n) != 13 || slot < 0 || slot > 3) {
+            lv_differ(file, line, 8, "unreadable, or a slot outside 0 to 3");
+            return;
+        }
+        if (front != ((dir + 2) & 3)) {
+            snprintf(what, sizeof what, "ClickFloorItem: gViewFrontSide %d, not the side the party faces (%d)", front,
+                     (dir + 2) & 3);
+            lv_differ(file, line, 8, what);
+            return;
+        }
+        b = s + n;
+        a = strchr(b, ' ');
+        t = a ? strchr(a + 1, ' ') : 0;
+        if (t == 0) {
+            lv_differ(file, line, 8, "unreadable");
+            return;
+        }
+        *a++ = 0;
+        *t++ = 0;
+        if (!lv_state(b, (u8 *)&g_state) || !lv_state(a, after)) {
+            lv_differ(file, line, 8, "unreadable state");
+            return;
+        }
+        n = strcmp(t, "-") ? (int)strlen(t) / 2 : 0;
+        if (n >= (int)sizeof msg || (n > 0 && !unhex(t, msg, n))) {
+            lv_differ(file, line, 8, "unreadable text");
+            return;
+        }
+        msg[n] = 0;
+        ahead = (cell + step[dir & 3]) & 1023;
+        memset(r_heads, 0, sizeof r_heads);
+        r_heads[cell & 1023] = (s16)h0;
+        r_heads[ahead] = (s16)h1;
+        memset(k_maze, 0, sizeof k_maze);
+        memset(k_flags, 0, sizeof k_flags);
+        k_maze[ahead * 4 + ((dir + 2) & 3)] = (u8)wall;
+        k_flags[(u8)wall] = (u8)flags;
+        k_cell = (u16)cell;
+        k_dir = (u8)dir;
+        r_srand((u16)(seed >> 16), (u16)seed);
+        r_textwin = region == 7 ? 7 : 0;
+        k_msgbuf[0] = 0;
+        r_click_floor((u8)slot);
+        for (k = 0; k < (int)sizeof after; k++) {
+            if (((u8 *)&g_state)[k] != after[k]) {
+                snprintf(what, sizeof what, "ClickFloorItem(%d): the state's byte %04x is %02x, the port's %02x", slot, k,
+                         ((u8 *)&g_state)[k], after[k]);
+                lv_differ(file, line, 8, what);
+                return;
+            }
+        }
+        if (r_heads[cell & 1023] != a0 || r_heads[ahead] != a1 || strcmp(k_msgbuf, (char *)msg) || r_seed != seed2) {
+            snprintf(what, sizeof what, "ClickFloorItem(%d): heads %d %d, the port's %d %d; printed \"%.40s\", the "
+                     "port \"%.40s\"", slot, r_heads[cell & 1023], r_heads[ahead], a0, a1, k_msgbuf, (char *)msg);
+            lv_differ(file, line, 8, what);
+            return;
+        }
+        lv_same[8]++;
+    } else if (s[0] == 'R') {
+        int level, n, k;
+        unsigned v;
+        char *hb, *b, *a, *ha;
+
+        if (sscanf(s, "R %d %n", &level, &n) != 1) {
+            lv_differ(file, line, 9, "unreadable");
+            return;
+        }
+        hb = s + n;
+        b = strchr(hb, ' ');
+        a = b ? strchr(b + 1, ' ') : 0;
+        ha = a ? strchr(a + 1, ' ') : 0;
+        if (ha == 0) {
+            lv_differ(file, line, 9, "unreadable");
+            return;
+        }
+        *b++ = 0;
+        *a++ = 0;
+        *ha++ = 0;
+        for (k = 0; k < 1024; k++) {
+            if (sscanf(hb + 4 * k, "%4x", &v) != 1 || v != 0) {
+                lv_differ(file, line, 9, "RebuildItemList: a head not 0 before it (the level's maze had lists)");
+                return;
+            }
+        }
+        if (!lv_state(b, (u8 *)&g_state) || !lv_state(a, after)) {
+            lv_differ(file, line, 9, "unreadable state");
+            return;
+        }
+        r_level((u8)level);
+        for (k = 0; k < (int)sizeof after; k++) {
+            if (((u8 *)&g_state)[k] != after[k]) {
+                snprintf(what, sizeof what, "RebuildItemList(%d): the state's byte %04x is %02x, the port's %02x", level,
+                         k, ((u8 *)&g_state)[k], after[k]);
+                lv_differ(file, line, 9, what);
+                return;
+            }
+        }
+        for (k = 0; k < 1024; k++) {
+            if (sscanf(ha + 4 * k, "%4x", &v) != 1 || (u16)r_heads[k] != (u16)v) {
+                snprintf(what, sizeof what, "RebuildItemList(%d): cell %d's head %d, the port's %d", level, k,
+                         r_heads[k], (s16)v);
+                lv_differ(file, line, 9, what);
+                return;
+            }
+        }
+        lv_same[9]++;
     } else if (s[0] == 'S') {
         int head, target, type, count, a, off;
         s16 got;

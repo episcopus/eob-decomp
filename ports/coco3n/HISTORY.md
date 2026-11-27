@@ -520,3 +520,13 @@ kind of item; the quiver keeps its arrows in a list, one taken or added at a tim
 rations on the pointer. The rules for these live in the second bank beside the item names. On the way the program
 in high memory had quietly grown past its end into the page that holds the interrupt vectors' jumps; the build now
 refuses that, and the kernel's two dispatchers moved into C to make room.
+
+## N5b6: the floor (2026-11-26)
+
+Items can now be picked up from the floor and put down again, and the view shows them where the game keeps them,
+not where a new game had them. The rules keep each cell's items in the same circular lists the PC uses, and write
+the view's lists after every change; the program copies them where the drawing code reads them. Any item can be
+dropped on any level, but each level's pack holds only its own items' pictures, so the card now carries all of
+them for every level and the program reads a missing one into the spare page the first time it lies on the floor.
+On the way the order a cell's items are drawn in turned out not to be item order but the order the PC's list walk
+gives, which matters once three items share a place.

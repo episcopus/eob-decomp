@@ -10,6 +10,7 @@
 PHYS_RCOM       EQU     $1F             the common bank's physical block
 PHYS_RB1        EQU     $1E             the first switched bank's
 PHYS_RB2        EQU     $1D             the second's (the names, step N5b2)
+PHYS_RB3        EQU     $1C             the third's (the floor, step N5b6)
 PHYS_STATE      EQU     $39             the game state's first block (and $3A)
 RCOM_BASE       EQU     $8000
 RB_BASE         EQU     $6000
@@ -27,6 +28,7 @@ R_CLICK_SLOT    EQU     $801B           r_click_slot(slot): ClickInventorySlot (
 R_EAT           EQU     $801E           r_eat(): FeedInventoryMember (0ACD:08D1)
 R_PRESS         EQU     $8021           r_press(kind, slot, y, button): a press n1.asm's loop hands the rules
 R_TEST          EQU     $8024           r_test(code, buffer): the harness's checks (H_RUL)
+R_LEVEL         EQU     $8027           r_level(n): a level entered: its cells' lists, the view's (src/rules/floor.c)
 * the game state's blocks (src/rules/state.h struct GameState), then the rules' own
 ST_BASE         EQU     $A000           the characters, the header, the items, the options, the spell items
 R_BSS           EQU     $C200           the C's variables (src/rules/*.c), to R_BSS_END
@@ -40,3 +42,4 @@ K_PARTY         EQU     $1700           the kernel's party table (src/kern/ui.as
 K_INV           EQU     $1910           its inventories (src/kern/inv.inc INV), 32 bytes a member
 K_INFO          EQU     $1F00           its character information (INFO), 26 bytes a member
 K_UIDIRTY       EQU     $10F0           2: the party blocks drawn again (src/kern/n1.asm uidirty)
+K_VDIRTY        EQU     $10F3           1: the view drawn again (gViewDirty; src/rules/floor.c)

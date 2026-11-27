@@ -21,6 +21,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import nbake as nb  # noqa: E402
 import npal  # noqa: E402
+import nslots  # noqa: E402
 from gime import GAMUT  # noqa: E402
 from PIL import Image  # noqa: E402
 
@@ -104,12 +105,15 @@ def main(argv) -> int:
         cell, d, n = int(cell), int(d), int(n)
         if n not in levels:
             levels[n] = nb.Baked(n, play)
+            levels[n].floor = nslots.Floor(levels[n].lv, SAVE)     # the rules' floor (step N5b6)
             mazes[n] = bytes(levels[n].lv.maze)
             monsters[n] = list(levels[n].decor.mons.recs)
         b = levels[n]
         if prev is not None and prev[0] != n:
             b.lv.maze[:] = mazes[n]           # a level's pack read again: its maze and monsters as the file has them
             b.decor.mons.recs = list(monsters[n])
+            b.floor = nslots.Floor(b.lv, SAVE)    # and its floor rebuilt (RebuildItemList: the save's, as the
+                                                  # clicks that change it come after the last level change)
         game = None
         ptr = jreq = click = inv = info = sel = camp = None
         closed = False
@@ -120,6 +124,7 @@ def main(argv) -> int:
                 it = int(e[2:])
                 cg = nui.Game(b.lv, (nb.REPO / "eob" / "EOBDATA.SAV").read_bytes())
                 CARRY_ICON = nui.s8(cg.items[it][3]) if it else 0
+                clicker.mouse_item = it               # (the clicks after it carry it: N1_DROPS, step N5b6)
                 if it:
                     tw.draw(nui.item_name(cg, it) + b" taken.\r")
                     ver += 1
@@ -178,6 +183,9 @@ def main(argv) -> int:
                 want_calls, move = [], None
                 nui.camp_step(clicker, "move" if bt == "0" else "click", ptr[0], ptr[1], int(bt))
             else:
+                if sel is not None:             # (N1_DROPS: the member the harness's checks left selected)
+                    clicker.inventory_member = sel
+                clicker.floor, clicker.lv, clicker.cell, clicker.dir = levels[plv].floor, levels[plv].lv, pc, pd
                 want_calls, move = nui.dispatch_click(nui.screen_nodes(clicker), clicker, ptr[0], ptr[1], int(bt),
                                                       nui.wall_ahead_handler(levels[plv].lv, pc, pd))
                 if clicker.camp is not None:
@@ -415,8 +423,8 @@ def click_specs():
 
     for n in nui.map_nodes():
         click(n)
-        if n.callback == "hand":
-            click(n)                                    # a hand's item taken, then put back (step N5b3)
+        if n.callback in ("hand", "floor"):
+            click(n)                                    # an item taken, then put back (steps N5b3, N5b6)
         if g.panel_mode:
             click(inv[30])                              # the portrait: closed
     click(nui.map_nodes()[12])                          # the first face: its inventory
@@ -530,16 +538,53 @@ def pointer_over(g: bytearray, b, x: int, y: int):
             g[i] = (g[i] & 0x0F) | (s << 4) if (x + c) % 2 == 0 else (g[i] & 0xF0) | s
 
 
+SAVE = (nb.REPO / "eob" / "EOBDATA.SAV").read_bytes()   # the saved game on the card (SAVE.DAT)
 POINTER = PICS = None
 CARRY_ICON = 0                                # the carried item's icon (an I= tag), 0 the arrow
+
+
+def drop_specs() -> str:
+    """lua/n1.lua's N1_DROPS (step N5b6): after the carried items (carry_specs ends carrying CACHED, an item whose
+    picture level 1's pack does not hold), clicks on the floor nodes of the party's cell: dropped on the first, taken
+    from it, dropped on the second, taken, dropped on the first again"""
+    import nui
+    fl = [n for n in nui.map_nodes() if n.callback == "floor" and n.slot < 2]
+    spots = []
+    for n in fl:
+        best = None
+        for jx in range(64):
+            for jy in range(64):
+                x, y = nui.stick_pointer(jx, jy)
+                if n.hit(x, y):
+                    dd = (2 * x - 2 * n.x - n.w) ** 2 + (2 * y - 2 * n.y - n.h) ** 2
+                    if best is None or dd < best[0]:
+                        best = (dd, jx, jy)
+        spots.append(best[1:])
+    a, b2 = spots
+    return " ".join("%d,%d,1" % s for s in (a, a, b2, b2, a))
+
+
+def cached_item() -> int:
+    """an item of the fixture save whose floor picture level 1's pack does not hold (step N5b6)"""
+    lv = nb.Level(1)
+    b = nb.Baked(1)
+    t = nslots.tables()
+    for i in range(1, 500):
+        icon = SAVE[0x5F2 + 14 * i + 3]
+        p = t.pic_index[icon] if icon < 90 else -1
+        if p >= 0 and p not in b.decor.pics and p in b.decor.items.pictures:
+            return i
+    raise SystemExit("n1check: every picture of the save's items is in level 1's pack")
 
 
 def carry_specs() -> str:
     """lua/n1.lua's N1_CARRY: items of the fixture save, each carried (SetMouseItem) with the stick then moved, over
     the corners, the edges, the split and the guard lines (x 5 and the corner's x odd below 0: the PC's left clip
-    quirk), then nothing carried: "item,jx,jy ..." (the pointer at 5 * jx, 25 * jy / 8)"""
+    quirk), then nothing carried, then an item whose floor picture level 1's pack lacks, for N1_DROPS: "item,jx,jy
+    ..." (the pointer at 5 * jx, 25 * jy / 8)"""
     return " ".join("%d,%d,%d" % s for s in ((356, 1, 0), (18, 0, 10), (23, 30, 19), (372, 35, 38), (359, 20, 39),
-                                              (52, 63, 40), (357, 63, 63), (95, 1, 62), (0, 40, 30)))
+                                              (52, 63, 40), (357, 63, 63), (95, 1, 62), (0, 40, 30),
+                                              (cached_item(), 40, 30)))
 
 
 def pokes(lv, k=40):
@@ -551,6 +596,9 @@ def pokes(lv, k=40):
 if __name__ == "__main__":
     if sys.argv[1:2] == ["pokes"]:
         print(pokes(nb.Level(1), int(sys.argv[2])))
+        sys.exit(0)
+    if sys.argv[1:2] == ["drops"]:
+        print(drop_specs())
         sys.exit(0)
     if sys.argv[1:2] == ["carry"]:
         print(carry_specs())

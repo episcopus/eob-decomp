@@ -18,11 +18,12 @@ what=${1:-build}
 build() {
   mkdir -p $O/rules
   RULES_C=$("$PY" tools/nrules.py files)  # the rules' C (src/rules/), in their banks (tools/nrules.py BANKS)
-  "$PY" tools/nrules.py gdata $O         # and the game's data they read, from the pinned files ($O/rules/gdata.c)
   # the saved game, native (step N5b): the fixture, or for play SAVE= (a PC EOBDATA.SAV) and CARRY= (an item on the
   # pointer at the start); the check always takes the fixture, which its model draws
   "$PY" tools/nsave.py import "${N1_SAVE:-$ROOT/../../eob/EOBDATA.SAV}" $O/SAVE.DAT ${N1_CARRY:+--carry $N1_CARRY}
   "$PY" tools/nbake.py level 1 $O --png > $O/bake.log
+  "$PY" tools/nrules.py gdata $O         # the game's data the rules read, from the pinned files ($O/rules/gdata.c
+                                         # and the others), and the level's addresses from level.inc (glevel.h)
   if [ ! -f $O/LEVELS.PAK ] || [ tools/nbake.py -nt $O/LEVELS.PAK ] || [ tools/npal.py -nt $O/LEVELS.PAK ] || [ tools/nslots.py -nt $O/LEVELS.PAK ] || [ tools/nui.py -nt $O/LEVELS.PAK ]; then
     "$PY" tools/nbake.py levels $O/LEVELS.PAK
   fi
@@ -34,9 +35,9 @@ build() {
     lwasm --6809 -fobj -I$O -Isrc/kern -o $O/ptr.o --list=$O/ptr.lst --symbols src/kern/ptr.asm
     lwasm --6809 -fobj -I$O -Isrc/kern -o $O/pcut.o --list=$O/pcut.lst --symbols src/kern/pcut.asm
     lwasm --6809 -fobj -I$O -Isrc/kern -o $O/inv.o --list=$O/inv.lst --symbols src/kern/inv.asm
-    lwasm --6809 -fobj -I$O -Isrc/kern -o $O/menu.o --list=$O/menu.lst --symbols src/kern/menu.asm
+    lwasm --6809 -fobj -I$O -Isrc/kern -Isrc/rules -o $O/menu.o --list=$O/menu.lst --symbols src/kern/menu.asm
     lwlink --format=decb --script=src/kern/n1.link --map=$O/n1.map -o $O/GAME.BIN $O/n1.o $O/ui.o $O/text.o $O/ptr.o $O/inv.o $O/menu.o $O/ide.o $O/pcut.o
-    (cd $O/rules && for c in $RULES_C; do s=/work/src/rules/\$c.c; [ -f \$s ] || s=\$c.c; cmoc --void-target $CMOC_FLAGS -I/work/src/rules -S \$s; done)
+    (cd $O/rules && for c in $RULES_C; do s=/work/src/rules/\$c.c; [ -f \$s ] || s=\$c.c; cmoc --void-target $CMOC_FLAGS -I/work/src/rules -I. -S \$s; done)
     lwasm --6809 -fobj -Isrc/kern -o $O/boot1.o src/boot/boot1.asm
     lwlink --format=decb --script=src/boot/boot1.link --map=$O/boot1.map -o $O/BOOT1.BIN $O/boot1.o $O/ide.o
     rm -f $O/BOOT.DSK
@@ -73,7 +74,8 @@ case $what in
     inv=$("$PY" tools/n1check.py inv)
     rules=$("$PY" tools/nrules.py specs)
     carry=$("$PY" tools/n1check.py carry)
-    docker_run env N1_OUT=/work/$O/shots ${N1_DEBUG:+N1_DEBUG=1} ${KEYS:+N1_KEYS="$KEYS"} N1_POKES="$pokes" N1_DOORS="$doors" N1_MAZE="$maze" N1_MONS="$mons" N1_MONSAT="$monsat" N1_PARTY="$party" N1_TEXT="$text" N1_CLICKS="$clicks" N1_INV="$inv" N1_RULES="$rules" N1_CARRY="$carry" \
+    drops=$("$PY" tools/n1check.py drops)
+    docker_run env N1_OUT=/work/$O/shots ${N1_DEBUG:+N1_DEBUG=1} ${KEYS:+N1_KEYS="$KEYS"} N1_POKES="$pokes" N1_DOORS="$doors" N1_MAZE="$maze" N1_MONS="$mons" N1_MONSAT="$monsat" N1_PARTY="$party" N1_TEXT="$text" N1_CLICKS="$clicks" N1_INV="$inv" N1_RULES="$rules" N1_CARRY="$carry" N1_DROPS="$drops" \
       mame coco3 -rompath /work/roms -ramsize 512K -ext multi -ext:multi:slot1 ide -ext:multi:slot4 fdc \
         -flop1 /work/$O/BOOT.DSK -hard3 /work/$O/CARD.chd -video none -sound none -nothrottle -skip_gameinfo -window \
         -nvram_directory /tmp/mame -cfg_directory /tmp/mame -homepath /tmp/mame -diff_directory /tmp/mamediff \

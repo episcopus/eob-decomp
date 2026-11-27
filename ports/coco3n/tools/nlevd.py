@@ -52,6 +52,8 @@ PROBES = (
     ("ComputeArmourClass", "E0DE8", "void ComputeArmourClass(s16 who)"),
     ("UseSelectedItem", "E0BD2", "void UseSelectedItem(s16 slot)"),
     ("EatFood", "E0ACD", "void EatFood(s16 index)"),
+    ("ClickFloorItem", "E0ACD", "s16 ClickFloorItem(farptr action)"),
+    ("RebuildItemList", "EOV3", "void RebuildItemList(void)"),
 )
 # faults of the decomp's port that level D's copy corrects, until the decomp's own fix: (unit, the generated text,
 # what replaces it, why); a patch that finds nothing stops the build (fixed in the decomp: drop it). None now. The
@@ -218,6 +220,43 @@ def inventory_clicks() -> tuple[str, str]:
     return inv, eat_s
 
 
+# "floor" (step N5b6): copies of six items on the party's cell and the cell ahead, at each place in the cell
+# (RebuildItemList makes their lists when the save is read), then the floor's four nodes clicked in a chain: each
+# place's first item taken and put at the next place, twice round
+FLOOR_ITEMS = (356, 95, 23, 10, 1, 4)
+STEP = (-32, 1, 32, -1)
+
+
+def floor_save(base: bytes) -> bytes:
+    import struct
+
+    s = bytearray(base)
+    cell, d = struct.unpack_from("<hh", s, 0x5B2 + 2)
+    cells = (cell, (cell + STEP[d & 3]) & 1023)
+    free = [i for i in range(1, 500) if struct.unpack_from("<h", s, ITEMS + ITEM * i + 6)[0] == -1]
+    for k, t in enumerate(FLOOR_ITEMS):
+        i = free.pop(0)
+        r = bytearray(s[ITEMS + ITEM * t:ITEMS + ITEM * (t + 1)])
+        r[5] = k & 3                                    # the place in the cell
+        struct.pack_into("<hhh", r, 6, cells[k // 4 if k < 4 else 1], i, i)
+        r[12] = s[0x5B2]                                # the level
+        s[ITEMS + ITEM * i:ITEMS + ITEM * (i + 1)] = r
+    return bytes(s)
+
+
+def floor_clicks() -> str:
+    sys.path.insert(0, str(ROOT / "tools"))
+    import nui
+
+    nodes = sorted((n for n in nui.map_nodes() if n.callback == "floor"), key=lambda n: n.slot)
+    at = ["click %d %d\nwait 1200\n" % (n.x + n.w // 2, n.y + n.h // 2) for n in nodes]
+    out = ""
+    for _ in range(2):
+        for k in range(4):
+            out += at[k] + at[(k + 1) % 4]
+    return out + "shot floor changed\n"
+
+
 def identified_save(base: bytes) -> bytes:
     """every item identified (flags bit 6) and given a value, as tools/nrules.py names tests the names: -3 to 9 for
     weapons and armour (cursed, plain, "+n"), 0 to 12 for the rest"""
@@ -256,7 +295,8 @@ def scenes(replay) -> tuple[list, dict]:
     inv, eat = inventory_clicks()
     for name, save, clicks in (("heal", heal_save(base), heal), ("take", base, take),
                                ("take-ided", identified_save(base), take), ("use", use_save(base), heal),
-                               ("inv", hostshots.inventory_save(base, 0), inv), ("eat", eat_save(base), eat)):
+                               ("inv", hostshots.inventory_save(base, 0), inv), ("eat", eat_save(base), eat),
+                               ("floor", floor_save(base), floor_clicks())):
         sp = saves / (name + ".SAV")
         sp.write_bytes(save)
         dirs[name] = replay.game_dir(OUT / ("scene-%s-game" % name), sp)
@@ -337,7 +377,8 @@ def cmd_run() -> int:
 
 # the record kinds (src/rules/host/main.c levd) and the functions they are
 KINDS = (("D", "RollDice"), ("M", "MemberIs"), ("H", "HealCharacter"), ("C", "ItemClassAllowed"),
-         ("U", "CanUseHand"), ("S", "ScanListItem"), ("P", "SetMouseItem"), ("X", "state rules"))
+         ("U", "CanUseHand"), ("S", "ScanListItem"), ("P", "SetMouseItem"), ("X", "state rules"),
+         ("Q", "ClickFloorItem"), ("R", "RebuildItemList"))
 
 
 def cmd_check() -> int:
@@ -345,7 +386,7 @@ def cmd_check() -> int:
 
     nrules.cmd_host()
     rows, total, bad = [], {k: [0, 0] for k, _ in KINDS}, []
-    calls = {n: 0 for _, n in KINDS}
+    calls = {}                          # the probe's counts (its N lines)
     strays = skipped = 0
     for d in sorted(RUNS.iterdir()):
         files = sorted(str(f) for f in d.glob("*.levd"))
@@ -356,7 +397,7 @@ def cmd_check() -> int:
             for ln in Path(f).read_text().splitlines():
                 if ln.startswith("N "):
                     n, c, _k = ln[2:].rsplit(" ", 2)
-                    calls[n] += int(c)
+                    calls[n] = calls.get(n, 0) + int(c)
         r = subprocess.run([str(nrules.HOST), "levd"] + files, capture_output=True, text=True)
         got = {}
         for ln in r.stdout.splitlines():
@@ -380,10 +421,11 @@ def cmd_check() -> int:
             continue
         print("%-24s" % name + "".join("%*s" % (w, "%d/%d" % got.get(k, (0, 0))) for k, _ in KINDS))
     print("%-24s" % "all" + "".join("%*s" % (w, "%d/%d" % tuple(total[k])) for k, _ in KINDS))
-    print("(same/differ; the calls made: %s; MemberIs, ItemClassAllowed, CanUseHand and ScanListItem one record a "
-          "distinct call, %d of MemberIs's of members -1 or 6, outside the party; %d calls not compared: the mouse off "
-          "(N5b7), a remapped icon (N5f), uses of later steps: attacks, spells, the timed potions)" % (", ".join("%s %d" % (n, calls[n]) for _, n in KINDS), strays,
-                                                          skipped))
+    print("(same/differ; the calls made: %s (the state rules', ClickFloorItem's and RebuildItemList's counted together); "
+          "MemberIs, ItemClassAllowed, CanUseHand and ScanListItem one record a distinct call, %d of MemberIs's of "
+          "members -1 or 6, outside the party; %d calls not compared: the mouse off (N5b7), a remapped icon (N5f), "
+          "uses of later steps: attacks, spells, the timed potions)"
+          % (", ".join("%s %d" % (n, c) for n, c in calls.items()), strays, skipped))
     for b in bad[:20]:
         print("nlevd: " + b.replace(str(RUNS) + "/", ""))
     nbad = sum(v[1] for v in total.values())

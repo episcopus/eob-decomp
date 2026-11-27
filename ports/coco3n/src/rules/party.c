@@ -171,5 +171,6 @@ void r_enter(void)
 {
     r_sync();
     r_set_mouse_item(G->hdr.mouseItem);
+    r_level(*K_LEVEL);                          /* (LoadLevel: the cells' lists, step N5b6) */
     r_textwin = 7;
 }

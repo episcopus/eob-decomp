@@ -30,6 +30,14 @@
                                                  for A); gPanelMode (ds:FB44), gTextRegion, gMouseDisabled; rand's
                                                  state before and after; the whole game state before and after; what
                                                  DrawText printed (- none)
+     Q slot cell dir front wall flags h0 h1 h0' h1' region seed seed' STATE STATE' TEXT
+                                                 ClickFloorItem (0ACD:0644, step N5b6): its slot (the action's
+                                                 +38h), gPartyCell and gPartyDir, gViewFrontSide (ds:A9C6), the
+                                                 wall the cell ahead shows it (gMaze) and its gWallTypeFlags; the
+                                                 heads of the party's cell and the cell ahead (gMazeItems, ds:B899
+                                                 + 9 a cell) before and after
+     R level HEADS STATE STATE' HEADS'           RebuildItemList (ovl3:0951): gCurLevel, the 1024 heads before
+                                                 and after, the state before and after
      N name calls kept                           at the end: the calls of each, and how many were written
    M, C, U and S keep one record a distinct call (the same arguments, answer and bytes).
    LEVD_OUT names the directory; each process writes <pid>.levd there. Without it the probe writes nothing. */
@@ -56,6 +64,8 @@ void REAL_ApplyItemEffect(s16 who, s16 slot);
 void REAL_UseItemSlot(s16 who, s16 slot);
 void REAL_UseSelectedItem(s16 slot);
 void REAL_EatFood(s16 index);
+s16 REAL_ClickFloorItem(farptr action);
+void REAL_RebuildItemList(void);
 
 #define RAND_SEED 0x8784u           /* port/runtime/tcdos.c, Borland's rand state */
 #define STATE_SIZE 0x21AD
@@ -440,3 +450,83 @@ void UseItemSlot(s16 who, s16 slot) { X_PROBE('U', REAL_UseItemSlot(who, slot), 
 /* (step N5b4) UseSelectedItem's member is gInventoryMember (ds:A99A), recorded as `who`; EatFood's its argument */
 void UseSelectedItem(s16 slot) { X_PROBE('I', REAL_UseSelectedItem(slot), (s8)peek(TC_MKFP(tc_ds, 0xA99A)), slot); }
 void EatFood(s16 index) { X_PROBE('F', REAL_EatFood(index), index, 0); }
+
+/* ---- the floor (step N5b6) */
+#define HEAD(c) peek16((u16)(0xB899u + (u16)(c) * 9u))
+static const s8 STEP[4] = {-32, 1, 32, -1};
+
+s16 ClickFloorItem(farptr action)
+{
+    FILE *f = file();
+    s16 slot = (s16)(peek(tc_fp_add(action, 0x38)) | peek(tc_fp_add(action, 0x39)) << 8);
+    s16 cell = peek16(0xFBCA), dir = peek16(0xFBCC) & 3;
+    s16 ahead = (s16)((cell + STEP[dir]) & 1023);
+    s8 front = (s8)peek(TC_MKFP(tc_ds, 0xA9C6));
+    u8 wall = peek(TC_MKFP(tc_ds, (u16)(0xB894u + (u16)ahead * 9u + (u16)front)));
+    u8 flags = peek(TC_MKFP(tc_ds, (u16)(0x194Bu + wall)));
+    s16 h0 = HEAD(cell), h1 = HEAD(ahead), r;
+    char *before = f != 0 && kept[7] < CAP_H ? x_before() : 0;
+    unsigned start = smi_n, k;
+    u32 seed = peek32(TC_MKFP(tc_ds, RAND_SEED));
+
+    calls[7]++;
+    in_smi++;
+    r = REAL_ClickFloorItem(action);
+    in_smi--;
+    if (before != 0) {
+        kept[7]++;
+        fprintf(f, "Q %d %d %d %d %d %d %d %d %d %d %d %08x %08x%s", slot, cell, dir, front, wall, flags, h0, h1,
+                HEAD(cell), HEAD(ahead), peek16(0x811F), (unsigned)seed, (unsigned)peek32(TC_MKFP(tc_ds, RAND_SEED)),
+                before);
+        state(f);
+        fputc(' ', f);
+        if (smi_n == start) {
+            fputc('-', f);
+        }
+        for (k = start; k < smi_n; k++) {
+            fprintf(f, "%02x", (u8)smi_text[k]);
+        }
+        fputc('\n', f);
+        free(before);
+    }
+    if (in_smi == 0) {
+        smi_n = 0;
+    }
+    return r;
+}
+
+static void heads(FILE *f)
+{
+    unsigned c;
+
+    fputc(' ', f);
+    for (c = 0; c < 1024; c++) {
+        fprintf(f, "%04x", (u16)HEAD(c));
+    }
+}
+
+void RebuildItemList(void)
+{
+    FILE *f = file();
+    char *before = f != 0 && kept[7] < CAP_H ? x_before() : 0;
+    char *hb = 0;
+    size_t n = 0;
+    FILE *mem;
+
+    if (before != 0) {
+        mem = open_memstream(&hb, &n);
+        heads(mem);
+        fclose(mem);
+    }
+    calls[7]++;
+    REAL_RebuildItemList();
+    if (before != 0) {
+        kept[7]++;
+        fprintf(f, "R %d%s%s", peek16(0xFBC8), hb, before);
+        state(f);
+        heads(f);
+        fputc('\n', f);
+        free(before);
+        free(hb);
+    }
+}
