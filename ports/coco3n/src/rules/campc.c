@@ -12,7 +12,7 @@ s16 r_cx, r_cy;                                 /* gCursorX, gCursorY */
 /* DispatchKeyWait(list) on menu 3, 4 or 5's list: a frame, the pointer moved; a left press on one of the menu's nodes
    (DispatchNodeEvent's box: x to x + w - 1) is 8000h and the node's key, its button's index plus one; (step N5b7) so
    is a key that a node of the menu has as its key word, and any other key is itself. Buttons 17 to
-   23 are menu 3's, 24 to 31 menu 4's, 32 and 33 menu 5's (g_bx's 0 to 16) */
+   23 are menu 3's, 24 to 31 menu 4's, 32 and 33 menu 5's, (step N7b) 34 and 35 menu 6's (g_bx's 0 to 18) */
 s16 r_key(u8 menu)
 {
     u8 p, k, first, last;
@@ -21,8 +21,8 @@ s16 r_key(u8 menu)
     p = c_input(1);
     r_cx = (s16)*K_PX;
     r_cy = (s16)*K_PY;
-    first = menu == 3 ? 0 : (menu == 4 ? 7 : 15);
-    last = menu == 3 ? 7 : (menu == 4 ? 15 : 17);
+    first = menu == 3 ? 0 : (menu == 4 ? 7 : (menu == 5 ? 15 : 17));
+    last = menu == 3 ? 7 : (menu == 4 ? 15 : (menu == 5 ? 17 : 19));
     key = *K_KEY;                               /* (step N5b7) a key (src/kern/inv.asm pkey): a node whose key word */
     if (key != 0) {                             /* (+06, or +08 its 100h more) is it, else the key itself */
         *K_KEY = 0;

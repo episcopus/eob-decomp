@@ -866,7 +866,7 @@ static void lv_monsters(const char *file, long line, char *s)
             return;
         }
     }
-    if (strchr("KMRQ", f)) {                   /* (step N5g) the camp's globals before and after, the input, the mouse */
+    if (strchr("KMRQV", f)) {                  /* (step N5g) the camp's globals before and after, the input, the mouse */
         char *g2 = cm + strlen(cm) + 1;        /* (past TICKS' and the spells' globals before, cut above) */
 
         g2 += strlen(g2) + 1;
@@ -1105,7 +1105,7 @@ static void lv_monsters(const char *file, long line, char *s)
             return;
         }
         hf_have = 0;
-    } else if (strchr("KMRQ", f)) {
+    } else if (strchr("KMRQV", f)) {
         memcpy(r_cs, cs1, CS_SIZE);
         r_mouse_off = (u8)mouse;
         in_start(inp);
@@ -1115,6 +1115,8 @@ static void lv_monsters(const char *file, long line, char *s)
             r_spell_screen((s8)a[0], (u8)a[1]);
         } else if (f == 'R') {
             ans = r_rest();
+        } else if (f == 'V') {                  /* (step N7b) ScribeScrolls */
+            r_scribe();
         } else {
             r_sort_spells((u8)a[0]);
         }

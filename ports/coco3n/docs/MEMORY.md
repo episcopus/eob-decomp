@@ -366,3 +366,24 @@ The coldest code went to the card, as section 6's M3 planned:
 | bank 10 | 1,648 |
 | the camp's page ($28) | 191 |
 | the resident program | 110 |
+
+## 15. N7b: Scribe Scrolls (2026-11-28)
+
+- `src/rules/scribe.c` in bank 10 (1.1 KB of code, the 33 names 0.4 KB): bank 10 has 73 bytes left.
+- The camp's messages grew by the 13 the Game Options and Scribe Scrolls show (540 bytes, bank 2); the spell panel's
+  code (`spellui.c`, 0.7 KB) went from bank 2 to bank 9 to make room.
+- The harness's scroll and spell book codes (H_RUL 137, 138) are in the common bank (234 bytes).
+- The camp's page: menu 6 baked (37 bytes of data), the code at $5340.
+
+| Where | Free after N7b |
+|---|---|
+| the common bank | 1,172 bytes |
+| bank 2 | 551 |
+| bank 9 | 377 |
+| bank 10 | 73 |
+| the camp's page ($28) | 159 |
+| the resident program | 110 |
+
+The banks are nearly full. The harness's own checks (the scripts' check `stest.c`, 1.1 KB in bank 10; the digests in
+save.c and kern.c; the other banks' r_*test) take room the game will need for N7c and N7d. The next room is a second
+card overlay for them, read into $3E only when the harness asks, as the camp's is (M3).

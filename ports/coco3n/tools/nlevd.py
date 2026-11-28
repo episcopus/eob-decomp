@@ -104,6 +104,7 @@ PROBES = (
     ("LoadGame", "EOV3", "s16 LoadGame(void)"),
     ("DropCharacter", "EOV1", "void DropCharacter(s16 who)"),
     ("AgeCharTimers", "EOV3", "void AgeCharTimers(void)"),
+    ("ScribeScrolls", "EOV1", "void ScribeScrolls(void)"),
 )
 # faults of the decomp's port that level D's copy corrects, until the decomp's own fix: (unit, the generated text,
 # what replaces it, why); a patch that finds nothing stops the build (fixed in the decomp: drop it). None now. The
@@ -420,6 +421,7 @@ def spells_clicks(hands) -> str:
 # tabs, rows, Clear and Exit, and the yes and no of AskYesNo (tools/nui.py's places)
 CAMP = (300, 185)
 C_REST, C_MEM, C_PRAY, C_EXIT = (60, 27), (60, 44), (60, 61), (148, 129)
+C_SCRIBE = (60, 78)                             # (step N7b)
 BLOCK = {0: (210, 25), 1: (280, 25), 2: (210, 75), 3: (280, 75)}
 TAB = {k: (20 + 32 * k, 25) for k in range(5)}
 CLEAR, S_EXIT, YES, NO = (30, 132), (148, 132), (32, 64), (144, 64)
@@ -450,6 +452,16 @@ def camp_save(base: bytes, kind: str) -> bytes:
         s[CHAR * 1 + 0x24] = 3
         book = s[CHAR * 2 + 0x77 + 2] | s[CHAR * 2 + 0x77 + 3] << 8
         s[ITEMS + ITEM * book + 4] = 28
+    elif kind == "camp-scribe":                 # (step N7b) nine scrolls (type 22h) in members 0's and 1's places
+        import struct
+        book = struct.unpack_from("<l", s, CHAR * 3 + 0x73)[0] | 1 << 13      # (member 3 knows Fireball too, so
+        struct.pack_into("<l", s, CHAR * 3 + 0x73, book)                       # a known spell's scroll comes after
+        new = [k for k in range(1, 26) if not book & (1 << (k - 1))]
+        old = [k for k in range(1, 26) if book & (1 << (k - 1)) and k > new[5]]
+        vals = new[:6] + old[:1] + [27] + new[6:7]
+        for item, v in zip((356, 357, 358, 359, 361, 362, 363, 364, 360), vals):
+            s[ITEMS + ITEM * item + 4] = 0x22
+            s[ITEMS + ITEM * item + 0x0D] = v
     elif kind == "camp-dead":
         for who in (2, 3):
             s[CHAR * who + 0x1B] = 0
@@ -472,6 +484,15 @@ def camp_clicks(kind: str) -> str:
     if kind == "camp-poison":
         return (clicks(CAMP, C_REST, NO, C_REST, YES, wait=2000) + clicks(NO, wait=2000) + clicks(YES, wait=2000)
                 + "wait 20000\n" + clicks(NO, wait=3000) + clicks(C_EXIT) + "shot after changed\n")
+    if kind == "camp-scribe":
+        # (step N7b) Scribe Scrolls: member 3's list (rows pressed, one below them: spells 2, 1, 9, 5), member 2's
+        # (8, and below), member 3's again (11, 12, 27: Fireball's scroll struck off now), "none this Mage needs"
+        # (member 3: Fireball known), member 2 scribes Fireball, "no scrolls"
+        return (clicks(CAMP, C_SCRIBE, BLOCK[3]) + clicks(row(1), row(0), (40, 115), row(2), row(0), S_EXIT)
+                + clicks(C_SCRIBE, BLOCK[2]) + clicks(row(0), row(5), S_EXIT)
+                + clicks(C_SCRIBE, BLOCK[3]) + clicks(row(0), row(0), row(0))
+                + clicks(C_SCRIBE, BLOCK[3], wait=3000) + clicks(C_SCRIBE, BLOCK[2]) + clicks(row(0))
+                + clicks(C_SCRIBE, wait=3000) + clicks(C_EXIT, wait=3000) + "shot after changed\n")
     if kind == "camp-none":
         return (clicks(CAMP, C_MEM, BLOCK[2], wait=2000) + "wait 3000\n" + clicks(C_PRAY, BLOCK[1], wait=2000)
                 + "wait 3000\n" + clicks(C_EXIT) + "shot after changed\n")
@@ -479,7 +500,7 @@ def camp_clicks(kind: str) -> str:
             + clicks(C_EXIT) + "shot after changed\n")
 
 
-CAMP_SCENES = ("camp-mage", "camp-cleric", "camp-poison", "camp-none", "camp-dead")
+CAMP_SCENES = ("camp-mage", "camp-cleric", "camp-poison", "camp-none", "camp-dead", "camp-scribe")
 
 
 def fresh_save(base: bytes) -> bytes:

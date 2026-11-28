@@ -220,6 +220,10 @@ u8 r_flying(void)
 u16 r_test(u8 code, u16 *buf)
 {
 #ifndef RULES_HOST
+    struct ItemRecord *rec;
+    u8 i;
+#endif
+#ifndef RULES_HOST
     if (code == 132) {
         return r_ftest((u8 *)buf);              /* (step N5h) the things in flight drawn (src/rules/fly.c) */
     }
@@ -231,6 +235,22 @@ u16 r_test(u8 code, u16 *buf)
     }
     if (code == 136) {
         return r_gtest(buf);                    /* (step N7a) a save's state (src/rules/save.c) */
+    }
+    if (code == 137) {                          /* (step N7b) member buf[0]'s place buf[1]: its item a scroll (22h) of */
+        rec = &G->items[G->chars[(u8)buf[0]].items[(u8)buf[1]]];   /* spell buf[2] (lua/n1.lua N1_SCRIBE) */
+        rec->type = 0x22;
+        rec->value = (s8)buf[2];
+        k_inv((u8)buf[0]);
+        return 0;
+    }
+    if (code == 138) {                          /* the six spell books, then member 0's two hands */
+        for (i = 0; i < 6; i++) {
+            buf[2 * i] = (u16)((u32)G->chars[i].spellBook >> 16);
+            buf[2 * i + 1] = (u16)G->chars[i].spellBook;
+        }
+        buf[12] = (u16)G->chars[0].items[0];
+        buf[13] = (u16)G->chars[0].items[1];
+        return 0;
     }
 #endif
     if (code == 129) {

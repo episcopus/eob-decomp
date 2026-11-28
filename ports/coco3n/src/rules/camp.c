@@ -42,11 +42,11 @@ void r_box(u8 message)
     }
 }
 
-/* BuildMenuButtons for menus 3 to 5 with the header the PC gives gMenus[menu].message (menu 3's colour 0Fh, 4's 9,
-   5's 0Fh) */
+/* BuildMenuButtons for menus 3 to 6 with the header the PC gives gMenus[menu].message (menu 3's colour 0Fh, 4's 9,
+   5's 0Fh, 6's 9) */
 static void build(u8 menu, u8 message)
 {
-    c_build(menu, menu == 4 ? 9 : 0x0F, msg(message));
+    c_build(menu, (menu == 4 || menu == 6) ? 9 : 0x0F, msg(message));
 }
 
 void r_build(u8 menu, u8 message)
@@ -118,7 +118,7 @@ u8 r_ask(u8 message)
    block drawn again: here only the blocks that change, the others' pixels being the same); 0 Rest Party (CampLoop:
    1, monsters near, leaves the camp; else gNeedsRest cleared); 1 Memorize Spells and 2 Pray for Spells
    (SpellSlotScreen on SelectPartyMember's pick); 6 Exit ("Your party needs to rest to gain spells." while
-   gNeedsRest); (step N7a) 7 Load Game, 8 Save Game, 9 Drop Character, 10 Quit Game (save.c). After any, while members
+   gNeedsRest); (step N7b) 3 Scribe Scrolls (scribe.c); (step N7a) 7 Load Game, 8 Save Game, 9 Drop Character, 10 Quit Game (save.c). After any, while members
    were marked or the party is to be drawn again, every block drawn again and every member's slots sorted. The answer:
    1 the camp left (a rest cut short, a game loaded) */
 static const u8 ovl[1] = {23};
@@ -158,6 +158,8 @@ u8 r_camp(u8 button)
         r_spell_screen(r_select_member(0x17), 0);
     } else if (button == 2) {
         r_spell_screen(r_select_member(0x1A), 1);
+    } else if (button == 3) {                   /* (step N7b) Scribe Scrolls (scribe.c) */
+        r_scribe();
     } else if (button == 6) {
         if (r_cs[CS_REST] | r_cs[CS_REST + 1]) {
             r_box(0x2C);

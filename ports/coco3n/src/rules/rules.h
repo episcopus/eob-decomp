@@ -360,12 +360,12 @@ extern s16 r_cx, r_cy;
 extern const u8 g_camp_msg[];
 extern const u16 g_camp_at[60];
 extern const s8 g_cbits[15];
-extern const s16 g_bx[17];
-extern const u8 g_bk[17];                 /* (step N5b7) the buttons' keys' low bytes */
-extern const s16 g_bw[17];
-extern const u8 g_by[17];
-extern const u8 g_bh[17];
-extern const u8 g_bf[17];
+extern const s16 g_bx[19];                /* (menus 3 to 6's buttons, 17 to 35: step N7b) */
+extern const u8 g_bk[19];                 /* (step N5b7) the buttons' keys' low bytes */
+extern const s16 g_bw[19];
+extern const u8 g_by[19];
+extern const u8 g_bh[19];
+extern const u8 g_bf[19];
 extern const s16 g_frame[24];
 extern const s8 g_frame_col[32];
 extern const s8 g_stab[284];
@@ -477,6 +477,9 @@ void r_drop(s8 who);
 void r_quit(void);
 void r_levels_from_save(void);
 u16 r_gtest(u16 *out);
+void r_scribe(void);                            /* (step N7b) scribe.c, bank 10 */
+extern const u8 g_mnames[];
+extern const u16 g_mnames_at[33];
 u8 k_rsec(u8 *buf, u32 lba);
 u8 k_wsec(const u8 *buf, u32 lba);
 #ifdef RULES_HOST

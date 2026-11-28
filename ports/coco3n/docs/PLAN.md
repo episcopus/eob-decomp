@@ -1345,7 +1345,7 @@ loads and plays the same. The steps:
 | Step | What |
 |---|---|
 | N7a | the camp's Game Options: Save Game and Load Game (SaveGame ovl3:1368, LoadGame ovl3:15B9: the CoCo's own save on the card, the state and the twelve levels' slots), Drop Character (DropCharacter ovl1:0000), Quit Game (ShutdownGame: the CoCo started again) (done 2026-11-28) |
-| N7b | Scribe Scrolls (ovl1:1691) |
+| N7b | Scribe Scrolls (ovl1:1691) (done 2026-11-28) |
 | N7c | the event panels (CallOverlayOp's overlay 5, `CharOverlay` modes 0 to 7: the members who join, the resurrection, the choices), with the portraits read from the card |
 | N7d | the start: the title's menu (LoadGamePanel ovl2:0846: the saved game or a new party) and character creation (overlay 0: CreateCharacter, the race, class, alignment, abilities, portrait and name) |
 | N7e | the exit test: a PC save loads and plays the same, and the CoCo's save goes back to the PC's format (`tools/nsave.py export`) and loads in the PC's game |
@@ -1401,6 +1401,32 @@ model's (four boxes shot and looked at, not modelled; level 9's dart apart); the
 scripts' checks the host build's. Yes to the view after a load: 3.7 s; Save Game's box 6.9 s after Yes (the card's
 writes, and the box's own wait).
 
+**N7b, Scribe Scrolls (2026-11-28).** `src/rules/scribe.c` (bank 10) is ScribeScrolls: the party's scrolls (item type
+22h) found, the mage picked (SelectPartyMember 31h), the candidates listed on menu 6, one lit, a press or a confirm key
+scribing it (the spell's bit in the book, the scroll gone, its record freed, the owner's block drawn again). What it
+needed and what it found:
+
+- Menu 6 (its Exit, button 34, and the list's area, 35) baked into the camp's page (`nui.py menu_bake` through menu 6,
+  36 buttons; the code at $5340 for the 37 bytes) and in the rules' button tables (`g_bx` and the others, 19 entries).
+- The names are gMageSpellNames' 26 and, for a scroll of spell 26 to 32, the 7 after them in gClericSpellNames (QUIRK
+  ovl1:1691: the PC indexes past the table); `gwall.c g_mnames`.
+- QUIRK ovl1:1691: the search for candidates stops at the sixth, so a scroll past it of a spell the book has is not
+  struck off and comes into the list as others are scribed (level D's scene reaches it).
+- A fault of N7a's, found here: the camp's messages are generated only for the numbers in `tools/nrules.py CAMP_MSGS`,
+  and N7a's (the save, load, drop and quit questions and boxes) were not there, so those boxes showed no text. The host
+  build draws nothing, so level D could not see it, and the MAME boxes are not modelled. Now `nrules.py gdata` reads
+  the rules' C for the numbers passed to r_box, r_ask, r_select_member, r_build and r_msg_text and stops the build when
+  one is missing. The spell panel's code (`spellui.c`) moved to bank 9 for the room.
+
+Proof. Level D: the probe records ScribeScrolls (V, a camp record with its input); the camp records now nest (each has
+the input its own call read, SelectPartyMember's inside ScribeScrolls'). A new camp scene, "camp-scribe": nine scrolls
+in members 0's and 1's places (six candidates, a known spell's after them, spell 27, one more), member 3's list (rows
+pressed, a press below them), member 2's, member 3's again, "none this Mage needs", member 2 scribing the last, "no
+scrolls": 6 ScribeScrolls, 541,073 checkpoints, none different. MAME (`lua/n1.lua N1_SCRIBE`): member 0's two hands
+made scrolls of Armor and Burning Hands (H_RUL 137), Scribe Scrolls for member 3, both rows pressed: its book from 26Ch
+to 26Fh, the hands empty (H_RUL 138, `nrules.py scribe`); the list's screens looked at (Armor lit, then Burning Hands
+alone), as were the Game Options' boxes, now with their texts.
+
 ## 5. How each piece is proven
 
 The project's rule holds here: evidence or it did not happen, and tools write the verdicts.
@@ -1424,7 +1450,7 @@ The project's rule holds here: evidence or it did not happen, and tools write th
 | N4 | the interface: portraits, panels, text and fonts, the pointer (save-under on two screens), the mouse and joystick, the inventory and character screens | the playtests' menus and screens on the CoCo against the host's. Done so far: N4a, the party blocks; N4b, the message window; N4c, the pointer and the mouse; N4d, the inventory; N4e, the character information; N4f, the camp menu's frames and buttons (section 4.4) |
 | N5 | the rules: characters, items, combat, spells, monsters' turns, in native C, with the host build beside the decomp's port | level D passes on the goldens and playtests. First N5.0, the compiler bake-off (section 4.5): CMOC chosen, with its GPLv3 runtime. N5a: the banks (common and switched, farcall), the game state's pages, the kernel's services from C, the page budget; the dice and the first party rules; level D's tool (`tools/nlevd.py`), every checkpoint the same. N5a is done. N5b (section 4.5's table): N5b1 done, the saved game as the state and the kernel's tables from it; N5b2 done, the carried item; N5b3 done, the hands; N5b4 and N5b5 done, the inventory's places and the eat box; N5b6 done, the floor. N5c done: the clock and the timed effects. N5d done: the monsters' turns. N5e's rules done: the party's blows, things in flight (not yet drawn while they fly). N5f's rules done: the spells; the spell panel done. N5g done: the camp's memorizing, praying and resting. N5h done: things in flight, bursts, the cone, the flashes and the flames drawn. Lists 2a and 3a done: the spell panel with the inventory or the information up. N5b7a and N5b7b done: the keys through the nodes, the camp's keys. Deferred: the mouse off (N5b7c), until M3's overlay |
 | N6 | the level scripts (Westwood's bytecode, 26 opcodes), timers, level state | the scripts' effects equal the decomp's on every level. Done (2026-11-28): N6a to N6d (section 4.6) |
-| N7 | camp, rest, saves (native; a host tool imports a PC `EOBDATA.SAV`), character generation | a save from the PC loads and plays the same. Section 4.7's steps: N7a done, the camp's Game Options (Save Game, Load Game, Drop Character, Quit Game) |
+| N7 | camp, rest, saves (native; a host tool imports a PC `EOBDATA.SAV`), character generation | a save from the PC loads and plays the same. Section 4.7's steps: N7a done, the camp's Game Options (Save Game, Load Game, Drop Character, Quit Game); N7b done, Scribe Scrolls |
 | N8 | sound (the speaker effects on the DAC, `../coco3/docs/SOUND-STUDY.md`), the intro and the ending (cold, packed) | listened to by the host |
 | N9 | real hardware: HDB-DOS on the SuperIDE, XRoar's and the CoCo's GIME revisions | played on the host's CoCo 3 |
 

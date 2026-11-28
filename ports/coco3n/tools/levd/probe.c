@@ -122,6 +122,7 @@ void REAL_TurnUndead(void);
 void REAL_UseWandItem(s16 who, s16 slot);
 s16 REAL_SelectPartyMember(s16 message);
 void REAL_SpellSlotScreen(s16 who, s16 pray);
+void REAL_ScribeScrolls(void);
 s16 REAL_CampLoop(void);
 void REAL_SortSpellSlots(s16 who);
 s16 REAL_DispatchKeyWait(farptr head);
@@ -823,6 +824,8 @@ static size_t in_n;
 static char in_last[48];
 static long in_cnt;
 
+static size_t in_from;                          /* (step N7b) where the record being written starts in in_buf */
+
 static void in_flush(void)
 {
     if (in_cnt != 0 && in_n + 64 < sizeof in_buf) {
@@ -1005,13 +1008,14 @@ static void w_record(struct wbefore *w, char f_, const s16 *a)
         spell_globals(sg, sizeof sg);
         fprintf(f, " %s %s", w->sg, sg);
     }
-    if (strchr("KMRQ", f_)) {                  /* (step N5g) the camp's globals before and after, the input, the mouse */
+    if (strchr("KMRQV", f_)) {                 /* (step N5g) the camp's globals before and after, the input, the mouse */
         u8 cs[0x94];
 
         put_hex(f, w->cs, 0x94);
         grab(cs, 0xFD9A, 0x94);
         put_hex(f, cs, 0x94);
-        fprintf(f, " %s %d", in_n ? in_buf : "-", peek16(0x814A));
+        fprintf(f, " %s %d", in_n > in_from ? in_buf + in_from + (in_from != 0 && in_buf[in_from] == '/') : "-",
+                peek16(0x814A));
     }
     {                                           /* (step N6a) the scripts' globals before and after: every kind's
                                                    since N6, as the floor's and the flights' rules run scripts too */
@@ -1125,19 +1129,30 @@ void UseWandItem(s16 who, s16 slot)
 }
 
 /* (step N5g) the camp's screens: K SelectPartyMember(a message; a[10] its answer), M SpellSlotScreen(a who, b pray), R
-   CampLoop (a[10] its answer), Q SortSpellSlots(a who); the input they read recorded meanwhile */
+   CampLoop (a[10] its answer), Q SortSpellSlots(a who), (step N7b) V ScribeScrolls; the input they read recorded
+   meanwhile. (Step N7b) They nest (ScribeScrolls calls SelectPartyMember): each record has the input read in its own
+   call, from in_from on, the outer one the inner one's too */
 #define C_PROBE(F, CALL, A) do { \
         struct wbefore *w_ = w_take(); \
+        int outer_ = in_camp; \
+        size_t from_; \
         calls[9]++; \
         in_smi++; \
+        if (outer_) { \
+            in_flush(); \
+        } else { \
+            in_n = 0; \
+            in_cnt = 0; \
+        } \
+        from_ = in_n; \
         in_camp = 1; \
-        in_n = 0; \
-        in_cnt = 0; \
         CALL; \
         in_flush(); \
-        in_camp = 0; \
+        in_camp = outer_; \
         in_smi--; \
+        in_from = from_; \
         w_record(w_, F, A); \
+        in_from = 0; \
     } while (0)
 
 s16 DispatchKeyWait(farptr head)
@@ -1162,6 +1177,13 @@ s16 ReadKey(void)
         in_add(t);
     }
     return k;
+}
+
+void ScribeScrolls(void)
+{
+    s16 a[11] = {0};
+
+    C_PROBE('V', REAL_ScribeScrolls(), a);
 }
 
 s16 SelectPartyMember(s16 message)

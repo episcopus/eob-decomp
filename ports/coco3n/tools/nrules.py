@@ -41,15 +41,15 @@ PAGE = 0x2000
 BANKS = (
     ("com", 0x1F, 0x8000, ("dice", "kern", "campc", "gcampc", "gkeys", "gposx"), ("rcom",)),
     ("b1", 0x1E, 0x6000, ("party", "items", "sync", "gdata"), ()),
-    ("b2", 0x1D, 0x6000, ("names", "gnames", "inv", "spellui", "camp", "gcamp"), ()),
+    ("b2", 0x1D, 0x6000, ("names", "gnames", "inv", "camp", "gcamp"), ()),
     ("b3", 0x1C, 0x6000, ("floor", "gfloor", "clock", "enter", "fly", "gfly"), ()),
     ("b4", 0x1B, 0x6000, ("monst", "gmons", "mlevel"), ()),
     ("b5", 0x3E, 0x6000, ("slots", "gslots", "rest", "select"), ()),
     ("b6", 0x3B, 0x6000, ("combat", "flight", "gcombat"), ()),
     ("b7", 0x3C, 0x6000, ("spells", "gspell"), ()),
     ("b8", 0x3D, 0x6000, ("spellhit", "gspell2", "flash", "gflash", "keys"), ()),
-    ("b9", 0x1A, 0x6000, ("script",), ()),
-    ("b10", 0x27, 0x6000, ("burst", "gburst", "wall", "gwall", "stest", "save"), ()),
+    ("b9", 0x1A, 0x6000, ("script", "spellui"), ()),   # (step N7b: the spell panel from bank 2)
+    ("b10", 0x27, 0x6000, ("burst", "gburst", "wall", "gwall", "stest", "save", "scribe"), ()),
 )
 # (step N5e) the banks in pages boot1 runs in ($39 to $3E: docs/MEMORY.md section 9), which START.IMG cannot carry: read
 # from the card after the boot (src/kern/menu.asm mlsave, the card's fifth file, RULES3B.BIN: the page flat)
@@ -753,7 +753,9 @@ def gspell_split() -> tuple[str, str]:
 # (step N5g) the gCampStrings messages the camp's screens show (src/rules/camp.c r_box, r_ask, r_build): the member's
 # prompts (17h, 1Ah), the boxes (18h, 19h, 1Bh, 1Ch, 2Bh, 2Ch), the rest's questions (28h, 29h, 2Fh, 3Bh) and title
 # (2Ah), the spells' header (25h)
-CAMP_MSGS = (0x17, 0x18, 0x19, 0x1A, 0x1B, 0x1C, 0x25, 0x28, 0x29, 0x2A, 0x2B, 0x2C, 0x2F, 0x3B)
+CAMP_MSGS = (0x17, 0x18, 0x19, 0x1A, 0x1B, 0x1C, 0x25, 0x28, 0x29, 0x2A, 0x2B, 0x2C, 0x2F, 0x3B,
+             0x0E, 0x0F, 0x10, 0x2D, 0x2E, 0x35, 0x36, 0x37,     # (step N7a) the Game Options'
+             0x30, 0x31, 0x32, 0x33, 0x34)                       # (step N7b) Scribe Scrolls'
 
 
 def gcamp() -> tuple[str, str]:
@@ -769,6 +771,22 @@ def gcamp() -> tuple[str, str]:
 
     menus, defs, strings = nui.camp_tables()
     dg = nslots.dg()
+    # (step N7b) every message the rules' C hands the camp's screens as a number (r_box, r_ask, r_select_member, r_build's
+    # second argument, r_msg_text's last) must be one of CAMP_MSGS: the others are the empty string, which the host
+    # build cannot see (it draws nothing). N7a's boxes were empty until this check
+    used = set()
+    for f in sorted((ROOT / "src" / "rules").glob("*.c")):
+        text = f.read_text()
+        for m in re.finditer(r"\br_(box|ask|select_member|build|msg_text)\(([^;]*)", text):
+            args = m.group(2)
+            if m.group(1) == "build":
+                args = args.split(",", 1)[1] if "," in args else ""
+            elif m.group(1) == "msg_text":
+                args = args.rsplit(",", 1)[-1]
+            used |= {int(v, 16) for v in re.findall(r"0x([0-9A-Fa-f]+)", args)}
+    if used - set(CAMP_MSGS):
+        raise SystemExit("nrules: the rules use camp messages %s, which CAMP_MSGS does not have"
+                         % ", ".join("%02Xh" % v for v in sorted(used - set(CAMP_MSGS))))
     blob, at = b"\0", []
     for k in range(0x3C):
         if k in CAMP_MSGS:
@@ -777,7 +795,7 @@ def gcamp() -> tuple[str, str]:
         else:
             at.append(0)
     lst = lambda v: ", ".join(str(x) for x in v)      # noqa: E731
-    first, last = menus[3][2], menus[5][2] + menus[5][3]
+    first, last = menus[3][2], menus[6][2] + menus[6][3]     # (step N7b: through menu 6, Scribe Scrolls')
     rects = [struct.unpack_from("<4h", dg, 0x5482 + 8 * i) for i in range(6)]
     return ("/* gcamp.c: written by tools/nrules.py gdata from the game's files (do not edit, never commit) */\n"
             '#include "rules.h"\n\n'
@@ -873,9 +891,22 @@ def gwall() -> str:
     v = nslots.swords(0x59B0, 36)
     # (step N7a) gViewToCellPos again (ds:1A1B), for RemovePartyMember in save.c (no bank reads another's constants)
     vtc = nslots.sbytes(0x1A1B, 16)
+    # (step N7b) the 33 names ScribeScrolls reads at gMageSpellNames (ds:1278, 26 far pointers into DGROUP): spells 26
+    # to 32 read on into gClericSpellNames (ds:12E0), as the PC does (QUIRK ovl1:1691)
+    import struct
+    dg = nslots.dg()
+    names = []
+    for k in range(33):
+        off = struct.unpack_from("<H", dg, 0x1278 + 4 * k)[0]
+        names.append(dg[off:dg.index(b"\0", off)])
+    blob = b"".join(n + b"\0" for n in names)
+    at = [sum(len(n) + 1 for n in names[:k]) for k in range(33)]
+    lst = lambda w: ", ".join(str(x) for x in w)      # noqa: E731
     return ("/* gwall.c: written by tools/nrules.py gdata from the game's files (do not edit, never commit) */\n"
             '#include "rules.h"\n\nconst s16 g_force_roll[36] = {%s};\n' % ", ".join(str(x) for x in v)
-            + "const s8 g_w_view_to_cell[16] = {%s};\n" % ", ".join(str(x) for x in vtc))
+            + "const s8 g_w_view_to_cell[16] = {%s};\n" % ", ".join(str(x) for x in vtc)
+            + "const u8 g_mnames[%d] = {%s};\n" % (len(blob), lst(blob))
+            + "const u16 g_mnames_at[33] = {%s};\n" % lst(at))
 
 
 def gkeys() -> str:
@@ -1149,6 +1180,32 @@ def cmd_saves(path: str, card: str) -> int:
     return 1 if bad else 0
 
 
+def cmd_scribe(path: str, spec: str) -> int:
+    """(step N7b) Scribe Scrolls on the CoCo (lua/n1.lua N1_SCRIBE): member 3's book after it has the scrolls' spells
+    too, the other books are as before, the scrolls are gone from member 0's hands"""
+    w = {}
+    for ln in Path(path).read_text().splitlines():
+        p = ln.split()
+        w[p[0]] = [int(x, 16) for x in p[1:]]
+    if "BEFORE" not in w or "AFTER" not in w:
+        print("nrules: Scribe Scrolls' check made no records")
+        return 1
+    books = {k: [(v[2 * i] << 16) | v[2 * i + 1] for i in range(6)] for k, v in w.items()}
+    want = list(books["BEFORE"])
+    for t in spec.split():
+        want[3] |= 1 << (int(t.split(":")[2]) - 1)
+    bad = []
+    if books["AFTER"] != want:
+        bad.append("the books %s, the rule %s" % (["%x" % b for b in books["AFTER"]], ["%x" % b for b in want]))
+    if w["AFTER"][12:14] != [0, 0]:
+        bad.append("member 0's hands hold %d and %d" % tuple(w["AFTER"][12:14]))
+    for b in bad:
+        print("nrules: Scribe Scrolls on the CoCo: " + b)
+    print("nrules: Scribe Scrolls on the CoCo: member 3's book %x to %x, the scrolls %s" % (
+        books["BEFORE"][3], books["AFTER"][3], "gone" if not bad else "NOT as the rule"))
+    return 1 if bad else 0
+
+
 def cmd_stest(path: str) -> int:
     """(step N6) the scripts on the CoCo (lua/n1.lua N1_STEST, a session of its own from the boot: src/rules/script.c
     r_stest on each level in turn, the clock stopped) against the host build's from the saved game the CoCo booted,
@@ -1258,6 +1315,8 @@ def main(argv) -> int:
         return cmd_stest(argv[2])
     if what == "saves" and len(argv) == 4:
         return cmd_saves(argv[2], argv[3])
+    if what == "scribe" and len(argv) == 4:
+        return cmd_scribe(argv[2], argv[3])
     if what == "check" and len(argv) in (3, 4, 5):
         return cmd_check(argv[2], argv[3] if len(argv) >= 4 else None, argv[4] if len(argv) == 5 else None)
     print(__doc__)

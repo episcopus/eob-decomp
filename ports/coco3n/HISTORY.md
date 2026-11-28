@@ -762,3 +762,35 @@ steps and goes to level 2, then loads: it is back on level 1 where it saved, and
 the card. Quit Game then lands on Disk BASIC's OK prompt.
 
 Next is N7b, scribing scrolls.
+
+## N7b: scribing scrolls (2026-11-28)
+
+The Scribe Scrolls function in the camp works on the CoCo. The mage copies the spells from scrolls the party is
+carrying to their spell book.
+
+The display lists up to six scrolls the mage can use. You can point at a scroll to highlight it, and then click it to
+scribe it. The spell is copied to the mage's spell book and the scroll is consumed.
+
+The PC's display has a few quirks that I copied. It reads spell names beyond the end of the mage's name table, so a
+scroll for spell 26 or higher will display a cleric spell's name. Also, after the sixth candidate, the check against
+the spell book is skipped. This means a scroll for a spell the mage already has can appear in the list after other
+scrolls have been scribed.
+
+In the process of looking at the screenshots, I noticed an issue with N7a. The yes/no questions and messages for Save,
+Load, Drop and Quit were not displaying text on the CoCo. The port only carries the camp messages that are on a list,
+and those were missing from it. My comparison test could not catch this because it compares game state rather than what
+is drawn, and the boxes were not part of the screen model.
+
+I fixed this by adding the messages, and now the build checks that all message numbers used by the code are in the
+list, so this cannot happen silently again.
+
+In order to make room for this, I moved the spell panel's code to another bank. The code banks are now getting pretty
+full. Before N7c needs more room, I plan to move the test-only code into its own overlay that loads from the card on
+demand when the test harness calls for it, similar to how the camp's code works.
+
+As proof, I created a new test scene in my port of the decompiled game that sets up nine scrolls and runs Scribe Scrolls
+six times, including both "nothing to scribe" messages. With it, level D has 541,073 checkpoints, none different. In
+the emulated CoCo, two scrolls are scribed by the mage, their spells are added to the mage's spell book and the scrolls
+are used up.
+
+Next up is N7c, the event panels, for instance when characters join the party.

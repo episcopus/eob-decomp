@@ -2133,7 +2133,7 @@ def ui_bake(lv, save: bytes, top, bottom, view, play: bytes, screen: bytes):
 
 
 PHYS_MENU = 0x28             # the camp menu's page (step N4f): its data from $4000, its code at MENU_CODE
-MENU_BASE, MENU_CODE = 0x4000, 0x5320   # (src/kern/menu.asm, put there by tools/bank.py; n1.asm's camp maps it)
+MENU_BASE, MENU_CODE = 0x4000, 0x5340   # (src/kern/menu.asm, put there by tools/bank.py; n1.asm's camp maps it)
 PREF_OF = {0x11: 1, 0x12: 2, 0x13: 3, 0x14: 4}   # a Preferences label's setting: tunes, sounds, bar graphs, mouse
 
 
@@ -2144,8 +2144,8 @@ def prefs_byte(g: Game) -> int:
 
 def menu_bake(g: Game, lv=None):
     """the camp menu's page (step N4f), from MENU_BASE: the 8 by 8 font (128 glyphs of 8 lines, a byte a line),
-    menus 0 to 5 (first button, count, the header's colour and its string: for menus 3 to 5 (step N5g) the one the
-    rules pass, in M_ARG), their 34 buttons (box, flags, the Preferences setting the label shows, the label's place,
+    menus 0 to 6 (first button, count, the header's colour and its string: for menus 3 to 6 (steps N5g, N7b) the one the
+    rules pass, in M_ARG), their 36 buttons (box, flags, the Preferences setting the label shows, the label's place,
     the label: for a setting, its ON and OFF forms), the strings, each menu's window (M_MWIN: x, y, w, h; menu 5's is
     text window 11, the others' 10); then two buffers, the option field's (24 lines of 88 bytes, under the camp's
     window) and a copy's (8 lines of 88); (step N5g) the rules' block (M_ARG, 100 bytes: src/kern/menu.asm mserv) and
@@ -2167,9 +2167,9 @@ def menu_bake(g: Game, lv=None):
         at += len(b)
 
     put("M_FONT", b"".join(r[0:1] for c in range(128) for r in f.rows(c)))
-    nbtn = menus[5][2] + menus[5][3]
+    nbtn = menus[6][2] + menus[6][3]     # (step N7b) through menu 6, Scribe Scrolls' (its Exit and its list)
     strings = bytearray()
-    sbase = at + 5 * 6 + 13 * nbtn          # (M_MENUS, M_DEFS, M_KEYS: the strings after them)
+    sbase = at + 5 * 7 + 13 * nbtn          # (M_MENUS, M_DEFS, M_KEYS: the strings after them)
 
     def sref(t: bytes) -> int:
         if t not in strs:
@@ -2179,7 +2179,7 @@ def menu_bake(g: Game, lv=None):
 
     arg = MENU_CODE - MENU_BASE - 100 - (16 * 8 + 2) - 3  # M_ARG, then M_DIS and M_DISR, below the code
     rec = b""
-    for m in range(6):
+    for m in range(7):
         head = sref(camp_label(g, CAMP_HEADERS[m])) if m < 3 else MENU_BASE + arg + 3
         rec += bytes([menus[m][2], menus[m][3], menus[m][4]]) + struct.pack(">H", head)
     put("M_MENUS", rec)
@@ -2220,7 +2220,7 @@ def menu_bake(g: Game, lv=None):
         raise SystemExit("nui: the camp menu's strings are not where their references point")
     put("M_STR", bytes(strings))
     put("M_WIN", bytes(CAMP_WINDOW))
-    put("M_MWIN", b"".join(bytes(CAMP_WINDOW if menus[m][1] == 10 else MSG_BOX) for m in range(6)))
+    put("M_MWIN", b"".join(bytes(CAMP_WINDOW if menus[m][1] == 10 else MSG_BOX) for m in range(7)))
     sym["M_SAVE"] = MENU_BASE + at
     at += 24 * 88
     sym["M_BUF"] = MENU_BASE + at

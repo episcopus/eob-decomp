@@ -8,15 +8,15 @@
 * (ptr.asm ptick, whose pdisp leaves a press here while c_on is set) and one pass of the PC's loop runs: the menu
 * asked for built; a press on a button flashes it and acts; else the selectable button under the pointer is the
 * one to light; then it is lit. The buttons that act: the Exits, Preferences, Game Options, and the tunes, the
-* sounds and the bar graphs (the blocks drawn again, n1.asm mpanel). The others (the scrolls: step N7b; the mouse,
-* which would leave keyboard play) are flashed and do nothing; since step N7a Load Game, Save Game, Drop Character and
-* Quit Game are the rules' (src/rules/camp.c, save.c). On the way
+* sounds and the bar graphs (the blocks drawn again, n1.asm mpanel). The mouse (which would leave keyboard play) is
+* flashed and does nothing; since step N7a Load Game, Save Game, Drop Character and Quit Game are the rules'
+* (src/rules/camp.c, save.c), and since N7b Scribe Scrolls (scribe.c). On the way
 * out the option field goes back on both screens; n1.asm's camp then draws the view (DrawViewFrame). Since step
 * N5g Rest Party, Memorize Spells, Pray for Spells and the Camp menu's Exit are the rules' (src/rules/camp.c
 * r_camp, called through n1.asm mrules), and so is the camp's start (each member's last damage cleared); the rules
 * draw their screens through mserv, below.
 *
-* This code lives in the camp's page (PHYS_MENU) at $5320 (step N7a; $5400 before), above its data (M_ symbols,
+* This code lives in the camp's page (PHYS_MENU) at $5340 (step N7b; $5400 before N7a), above its data (M_ symbols,
 * tools/nui.py menu_bake), mapped at $4000 by n1.asm's camp; it calls the primitives of ui.asm (which leave $4000
 * alone) and the pointer's routines, in the interface's data page at $3800.
 
@@ -311,8 +311,8 @@ flash   lda     #1
 
 * act: what button m_i does (RunCampMenu's switch)
 act     lda     m_i
-        cmpa    #3                      (step N5g) Rest Party, Memorize Spells, Pray for Spells: the rules'
-        bhs     @nr
+        cmpa    #4                      (step N5g) Rest Party, Memorize Spells, Pray for Spells, (N7b) Scribe
+        bhs     @nr                     Scrolls: the rules'
         lbsr    mr
         clr     c_next                  nextMenu MENU_CAMP
         tstb                            CampLoop's 1 (monsters near): out of the camp

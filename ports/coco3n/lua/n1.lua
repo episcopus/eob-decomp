@@ -788,11 +788,14 @@ if os.getenv("N1_SAVES") then
   sclick("save")
   sshot("BOX")
   local t0 = m.time:as_double()
-  sclick("yes", 1)
-  sshot("BOX")
-  print(string.format("n1: Save Game, from Yes to the box: %.1f s", m.time:as_double() - t0))
+  spress("yes")
+  for i = 1, 3 do                       -- ("Game saved.", up for 120 frames after the card's writes: one of these)
+    emu.wait(i == 1 and 1.5 or 1)
+    sshot("BOX")
+  end
   emu.wait(3)                           -- (the box gone by itself: Game Options again)
   campwait()
+  print(string.format("n1: Save Game, from Yes to Game Options again: %.1f s", m.time:as_double() - t0))
   sclick("oexit")
   sclick("exit")
   sshot("SAVED")
@@ -826,6 +829,44 @@ if os.getenv("N1_SAVES") then
   sclick("oexit")
   sclick("exit")
   sshot("QUITNO")
+  sf:close()
+end
+-- (step N7b) N1_SCRIBE "member:place:spell ...": after the saves block, each of those places' items made a scroll of
+-- the spell (H_RUL 137, src/rules/kern.c r_test), then Scribe Scrolls, member 3 (its portrait), the list's first row
+-- pressed as many times, out of the camp: SCRIBED (the place's view). The list after each press is shot as BOX (not
+-- modelled). The six spell books and member 0's two hands before and after (H_RUL 138) to scribe.txt as "BEFORE
+-- word ..." and "AFTER word ..." (tools/nrules.py scribe)
+local function rtest(code, words)
+  for i, v in ipairs(words or {}) do
+    sp:write_u8(0x1A00 + 2 * (i - 1), v >> 8)
+    sp:write_u8(0x1A01 + 2 * (i - 1), v & 0xFF)
+  end
+  sp:write_u8(0x10FB, code)
+  local w0 = m.time:as_double()
+  while sp:read_u8(0x10FB) ~= 0 and m.time:as_double() - w0 < 20 do emu.wait(0.05) end
+  local w = {}
+  for i = 0, 13 do w[#w + 1] = string.format("%04x", (sp:read_u8(0x1A00 + 2 * i) << 8) | sp:read_u8(0x1A01 + 2 * i)) end
+  return table.concat(w, " ")
+end
+if os.getenv("N1_SCRIBE") and at.camp then
+  local sf = assert(io.open(out .. "/scribe.txt", "w"))
+  local k = 0
+  for mm, pl, sv in string.gmatch(os.getenv("N1_SCRIBE"), "(%d+):(%d+):(%d+)") do
+    rtest(137, {tonumber(mm), tonumber(pl), tonumber(sv)})
+    k = k + 1
+  end
+  sf:write("BEFORE " .. rtest(138) .. "\n")
+  sclick("camp")
+  sclick("scribe")
+  sclick("mage")
+  sshot("BOX")
+  for i = 1, k do
+    sclick("row")
+    sshot("BOX")
+  end
+  sclick("exit")
+  sshot("SCRIBED")
+  sf:write("AFTER " .. rtest(138) .. "\n")
   sf:close()
 end
 -- (step N6) N1_STEST "STATE": the scripts' check (src/rules/script.c r_stest, H_RUL 135), a session of its own
