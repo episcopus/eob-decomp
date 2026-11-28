@@ -23,7 +23,12 @@ s16 r_steps;                                    /* gStepCount (ds:F540) */
 u8 r_tmode;                                     /* gLevelTimerMode (ds:F51B) */
 u16 r_tperiod, r_tsteps;                        /* gLevelTimerPeriod (ds:F510), gLevelTimerSteps (ds:FB32) */
 u32 r_deadline;                                 /* gDeadline (ds:F512) */
+#ifdef RULES_HOST
 u8 r_attr1 = 0x0F, r_attr2 = 0x0C;              /* gTextAttr1, gTextAttr2 (ds:811D, ds:811B) */
+#else
+#define r_attr1 0x0F                            /* (the CoCo's rules have no initialised variables: the PC's two keep */
+#define r_attr2 0x0C                            /* these values but while its message code runs, src/E1C0E.C) */
+#endif
 u8 r_sfar;                                      /* (a level change or an overlay's panel reached: not done here) */
 
 #ifdef RULES_HOST
@@ -31,11 +36,56 @@ long r_opcount[26], r_excount[39];              /* (level D's coverage: each opc
                                                    literal, then DAh to FFh) */
 #endif
 
+static char r_stext[96];                        /* (a ShowText's text, out of the INF) */
+
 static const u8 launch_pos[8] = {2, 3, 0, 2, 1, 0, 3, 1};      /* gLaunchPositions (ds:5A40) */
+
+#ifdef RULES_HOST
+#define IB(at) r_inf[at]
+#else
+/* (step N6) the INF on the card: LEVMON.BIN's sectors after the twelve levels' monsters, 18 a level, each holding 436
+   of its bytes (k_mread's sector: tools/nrules.py levmon); the one last read kept in r_sec, which the level's
+   monsters are read through too (mlevel.c, which then clears r_sec_level) */
+u8 r_sec[436];
+u8 r_sec_level;                                 /* the level whose INF r_sec holds a part of (0: none) */
+static u16 ibase;                               /* and the INF's offset of its first byte */
+
+static u8 ib(u16 at)
+{
+    u8 k;
+
+    if (r_sec_level != (u8)G->hdr.curLevel || (u16)(at - ibase) >= 436) {
+        k = (u8)(at / 436);
+        ibase = (u16)k * 436;
+        r_sec_level = (u8)G->hdr.curLevel;
+        r_sec[0] = (u8)(13 + (r_sec_level - 1) * 18 + k);
+        k_mread(r_sec);
+    }
+    return r_sec[at - ibase];
+}
+#define IB(at) ib(at)
+#endif
 
 static u16 w16(u16 at)
 {
-    return (u16)(r_inf[at] | (u16)r_inf[at + 1] << 8);
+    return (u16)(IB(at) | (u16)IB(at + 1) << 8);
+}
+
+/* the place in the INF a script reads next (each RunCellScript's own: r_script keeps the caller's), a byte and a word
+   read from it */
+static u16 ip;
+
+static u8 nb(void)
+{
+    return IB(ip++);
+}
+
+static u16 nw(void)
+{
+    u16 v;
+
+    v = nb();
+    return v | (u16)nb() << 8;
 }
 
 #define MAZE(c, s) (K_MAZE[(u16)(c) * 4 + (s)])
@@ -153,29 +203,60 @@ void r_toggle_door(s16 cell, s8 slot)
 
 /* MoveParty: the party to `cell`, the old cell's script run for leaving (2) and the new one's for entering (1), the
    monsters alerted round both, a step counted, the view to draw again, a line of the messages, the flights moved */
-void r_move_party(s16 cell)
+static u8 move(s16 cell)
 {
     s16 old;
+    u8 ran;
 
     r_alert_all();
     old = r_party_cell;
     r_party_cell = cell;
     *K_CELL = (u16)cell;
     G->hdr.partyCell = cell;
-    r_script(old, 2);
-    r_script(cell, 1);
+    ran = r_script(old, 2);
+    ran |= r_script(cell, 1);
     r_alert_all();
     r_steps++;
+    return ran;
+}
+
+void r_move_party(s16 cell)
+{
+    move(cell);
     *K_VIEWDIRTY = 1;
     k_msg("\r");
     r_update_flights();
 }
 
-/* SpawnMonster (08E6:1505): into the first free record (hit points 0 or less), unless the cell has a monster */
-static void spawn(s8 kind, s16 id, s8 frame, s8 orient, s8 b0, s8 m07, s8 type, s8 timer, s16 m12, s16 m14)
+/* (step N6) the kernel's step (src/kern/n1.asm step: StepIfOpen, MoveParty's new line, the view drawn): the rest of
+   MoveParty, the view drawn again only when a script ran */
+void r_kernel_move(s16 cell)
 {
+    if (move(cell)) {
+        *K_VIEWDIRTY = 1;
+    }
+    r_update_flights();
+}
+
+/* SpawnMonsterOp (122E:0B8D): a byte not read, then the ten fields; SpawnMonster (08E6:1505) into the first free
+   record (hit points 0 or less), unless the cell has a monster */
+static void spawn(void)
+{
+    s8 kind, frame, orient, b0, m07, type, timer;
+    s16 id, m12, m14;
     u8 i;
 
+    nb();
+    kind = (s8)nb();
+    id = (s16)nw();
+    frame = (s8)nb();
+    orient = (s8)nb();
+    b0 = (s8)nb();
+    m07 = (s8)nb();
+    type = (s8)nb();
+    timer = (s8)nb();
+    m12 = (s16)nw();
+    m14 = (s16)nw();
     if (r_count(id) != 0) {
         return;
     }
@@ -233,16 +314,14 @@ static void identify_list(s16 item)
     }
 }
 
-/* the IF's postfix expression (EvaluateScriptExpr 122E:147F) from `at`, to its EEh; its answer */
-static s16 expr(u16 *at)
+/* the IF's postfix expression (EvaluateScriptExpr 122E:147F) from ip, to its EEh; its answer */
+static s16 expr(void)
 {
-    u16 p, cell;
     u8 op, t, i, yes;
     s16 lhs, rhs, v;
     struct CharRec *rec;
 
-    p = *at;
-    while ((op = r_inf[p++]) != 0xEE) {
+    while ((op = nb()) != 0xEE) {
 #ifdef RULES_HOST
         if (op < 0x80 || op >= 0xDA) {
             r_excount[op < 0x80 ? 0 : op - 0xDA + 1]++;
@@ -261,52 +340,45 @@ static s16 expr(u16 *at)
             v = (s16)*K_DIR;
             break;
         case 0xF7:
-            v = (s8)MAZE(w16(p), 0);
-            p += 2;
+            v = (s8)MAZE(nw(), 0);
             break;
         case 0xF5:
-            t = r_inf[p++];
-            cell = w16(p);
-            p += 2;
-            v = r_scan_list(r_heads[cell], -1, (s8)t, 1);
+            t = nb();
+            v = r_scan_list(r_heads[nw()], -1, (s8)t, 1);
             break;
         case 0xF3:
-            v = r_count(w16(p)) & 1;
-            p += 2;
+            v = r_count((s16)nw()) & 1;
             break;
         case 0xF2:
-            cell = w16(p + 2);
-            v = r_scan_list(r_heads[cell], (s16)w16(p), -1, 0);
-            p += 4;
+            lhs = (s16)nw();
+            v = r_scan_list(r_heads[nw()], lhs, -1, 0);
             break;
         case 0xF1:
-            v = r_party_cell == (s16)w16(p);
-            p += 2;
+            v = r_party_cell == (s16)nw();
             break;
         case 0xF0:
-            v = (G->hdr.gameFlags & (1UL << r_inf[p++])) != 0;
+            v = (G->hdr.gameFlags & (1UL << nb())) != 0;
             break;
         case 0xEF:
-            v = (*level_flags() & (1UL << r_inf[p++])) != 0;
+            v = (*level_flags() & (1UL << nb())) != 0;
             break;
         case 0xE7:
             lhs = r_get_item();
-            t = r_inf[p++];
+            t = nb();
             v = t == 0xE1 ? G->items[lhs].type : (t == 0xF5 ? lhs : G->items[lhs].value);
             break;
         case 0xE9:
-            t = r_inf[p++];
-            v = (s8)MAZE(w16(p), t);
-            p += 2;
+            t = nb();
+            v = (s8)MAZE(nw(), t);
             break;
         case 0xDD:
         case 0xDC:
-            t = r_inf[p++];
+            t = nb();
             yes = 0;
             for (i = 0; i < 6; i++) {
                 rec = &G->chars[i];
                 if ((rec->status & 1) && (op == 0xDD ? (u8)(rec->race >> 1) == t
-                                                     : (g_class_bits[(u8)rec->classIndex] & t) != 0)) {
+                                                     : ((u8)r_class_bits((u8)rec->classIndex) & t) != 0)) {
                     yes = 1;
                     break;
                 }
@@ -314,8 +386,10 @@ static s16 expr(u16 *at)
             v = yes;
             break;
         case 0xDB:
-            v = r_roll((s8)r_inf[p], (s8)r_inf[p + 1], (s8)r_inf[p + 2]);
-            p += 3;
+            t = nb();
+            i = nb();
+            yes = nb();
+            v = r_roll((s8)t, (s8)i, (s8)yes);
             break;
         case 0xDA:
             yes = 0;
@@ -363,7 +437,6 @@ static s16 expr(u16 *at)
         }
         r_eval[r_etop++] = v;
     }
-    *at = p;
     return r_eval[--r_etop];
 }
 
@@ -390,7 +463,7 @@ static void steal(s8 who, s16 cell, s8 tag)
     for (count = 0; count < 0x1B; count++) {
         if ((*K_IMODE != 0 || idx > 1) && idx != 0x10) {
             item = G->chars[who].items[idx];
-            if (item != 0 && g_icon_pic[(u8)G->items[item].icon] >= 0x0F) {
+            if (item != 0 && r_icon_pic((u8)G->items[item].icon) >= 0x0F) {
                 break;
             }
         }
@@ -404,8 +477,8 @@ static void steal(s8 who, s16 cell, s8 tag)
     }
 }
 
-/* one opcode at `p` (past its byte): the next opcode's place */
-static u16 op(u8 o, u16 p)
+/* one opcode, its operands from ip (past its byte), ip left at the next */
+static void op(u8 o)
 {
     u8 t, a, b, i;
     s8 s;
@@ -419,29 +492,27 @@ static u16 op(u8 o, u16 p)
 #endif
     switch (o) {
     case 0xFF:                                  /* SetWallTypeOp */
-        t = r_inf[p++];
+        t = nb();
         if (t == 0xF7) {
-            cell = (s16)w16(p);
-            a = r_inf[p + 2];
-            p += 3;
+            cell = (s16)nw();
+            a = nb();
             for (i = 0; i < 4; i++) {
                 MAZE(cell, i) = a;
             }
         } else if (t == 0xE9) {
-            cell = (s16)w16(p);
-            MAZE(cell, r_inf[p + 2]) = r_inf[p + 3];
-            p += 4;
+            cell = (s16)nw();
+            a = nb();
+            MAZE(cell, a) = nb();
         } else if (t == 0xED) {
-            set_dir(r_inf[p++]);
+            set_dir(nb());
         }
         break;
     case 0xFE:                                  /* ToggleWallTypeOp */
-        t = r_inf[p++];
+        t = nb();
         if (t == 0xF7) {
-            cell = (s16)w16(p);
-            a = r_inf[p + 2];
-            b = r_inf[p + 3];
-            p += 4;
+            cell = (s16)nw();
+            a = nb();
+            b = nb();
             if (MAZE(cell, 0) == a) {
                 a = b;
             }
@@ -449,32 +520,25 @@ static u16 op(u8 o, u16 p)
                 MAZE(cell, i) = a;
             }
         } else if (t == 0xEA) {
-            r_toggle_door((s16)w16(p), -1);
-            p += 2;
+            r_toggle_door((s16)nw(), -1);
         }
         break;
     case 0xFD:
-        r_open_door((s16)w16(p));
-        p += 2;
+        r_open_door((s16)nw());
         break;
     case 0xFC:
-        r_close_door((s16)w16(p));
-        p += 2;
+        r_close_door((s16)nw());
         break;
-    case 0xFB:                                  /* SpawnMonsterOp: a byte not read, then the ten fields */
-        spawn((s8)r_inf[p + 1], (s16)w16(p + 2), (s8)r_inf[p + 4], (s8)r_inf[p + 5], (s8)r_inf[p + 6],
-              (s8)r_inf[p + 7], (s8)r_inf[p + 8], (s8)r_inf[p + 9], (s16)w16(p + 10), (s16)w16(p + 12));
-        p += 14;
+    case 0xFB:                                  /* SpawnMonsterOp */
+        spawn();
         break;
     case 0xFA:                                  /* TeleportOp */
-        t = r_inf[p++];
+        t = nb();
         src = 0;
         if (t != 0xF1) {
-            src = (s16)w16(p);
-            p += 2;
+            src = (s16)nw();
         }
-        cell = (s16)w16(p);
-        p += 2;
+        cell = (s16)nw();
         if (t == 0xE8) {
             r_move_party(cell);
         } else if (t == 0xF3) {
@@ -500,59 +564,61 @@ static u16 op(u8 o, u16 p)
         *K_VIEWDIRTY = 1;
         break;
     case 0xF9:                                  /* MoveCarriedItemOp */
-        steal((s8)r_inf[p], (s16)w16(p + 1), (s8)r_inf[p + 3]);
-        p += 4;
+        s = (s8)nb();
+        cell = (s16)nw();
+        steal(s, cell, (s8)nb());
         break;
     case 0xF8:                                  /* ShowTextOp: the text in its two colours, then theirs again */
-        n = (s16)p;
-        while (r_inf[p] != 0) {
-            p++;
+        for (n = 0; (r_stext[n] = (char)nb()) != 0; n++) {
+            if (n == (s16)sizeof r_stext - 1) { /* (the INFs' longest is 81) */
+                r_stext[n] = 0;
+                while (nb() != 0) {
+                }
+                break;
+            }
         }
-        p++;
         buf[0] = 6;
-        buf[1] = (char)r_inf[p];
+        buf[1] = (char)nb();
         buf[2] = 2;
-        buf[3] = (char)r_inf[p + 1];
+        buf[3] = (char)nb();
         buf[4] = 0;
-        p += 2;
         k_msg(buf);
-        k_msg((const char *)r_inf + n);
+        k_msg(r_stext);
         buf[1] = (char)r_attr1;
         buf[3] = (char)r_attr2;
         k_msg(buf);
         k_msg("\r");
         break;
     case 0xF7:                                  /* SetFlagOp */
-        t = r_inf[p++];
+        t = nb();
         if (t == 0xEF) {
-            *level_flags() |= 1UL << r_inf[p++];
+            *level_flags() |= 1UL << nb();
         } else if (t == 0xF0) {
-            G->hdr.gameFlags |= 1UL << r_inf[p++];
+            G->hdr.gameFlags |= 1UL << nb();
         } else if (t == 0xF3) {
-            a = r_inf[p];
+            a = nb();
+            b = nb();
             if (a < 30) {
                 obj = &r_mons[a];
-                obj->flags |= (u8)(1 << r_inf[p + 1]);
+                obj->flags |= (u8)(1 << b);
                 obj->mode = 0;
             } else if (a == 30) {               /* QUIRK (level 3's 03B6h): record 30 is past gMonsters, at gLevelInf
                                                    (ds:8DCA): its mode (+08) is item 0's flags, its flags (+16h) item
                                                    1's (gItems, ds:8DD0) */
                 G->items[0].flags = 0;
-                G->items[1].flags |= (u8)(1 << r_inf[p + 1]);
+                G->items[1].flags |= (u8)(1 << b);
             }
-            p += 2;
         } else if (t == 0xE4) {
             r_unread = 1;
         }
         break;
     case 0xF6:                                  /* PlaySoundOp: the sound is N8's; the clock runs meanwhile */
-        p += 3;
+        ip += 3;
         r_now();
         break;
     case 0xF5:                                  /* ClearFlagOp */
-        t = r_inf[p];
-        a = r_inf[p + 1];
-        p += 2;
+        t = nb();
+        a = nb();
         if (t == 0xEF) {
             *level_flags() &= ~(1UL << a);
         } else if (t == 0xF0) {
@@ -560,9 +626,8 @@ static u16 op(u8 o, u16 p)
         }
         break;
     case 0xF4:                                  /* HealPartyMember */
-        s = (s8)r_inf[p];
-        a = r_inf[p + 1];
-        p += 2;
+        s = (s8)nb();
+        a = nb();
         if (s == -1) {
             for (i = 0; i < 6; i++) {
                 r_heal(i, (s8)a);
@@ -572,11 +637,10 @@ static u16 op(u8 o, u16 p)
         }
         break;
     case 0xF3:                                  /* DamagePartyMember (QUIRK 122E:12CE: one member takes the count) */
-        s = (s8)r_inf[p];
-        a = r_inf[p + 1];
-        b = r_inf[p + 2];
-        t = r_inf[p + 3];
-        p += 4;
+        s = (s8)nb();
+        a = nb();
+        b = nb();
+        t = nb();
         if (s == -1) {
             for (i = 0; i < 6; i++) {
                 n = b != 0 ? r_roll((s8)a, (s8)b, (s8)t) : (s8)a;
@@ -592,40 +656,39 @@ static u16 op(u8 o, u16 p)
         }
         break;
     case 0xF2:                                  /* JumpToScriptOffset */
-        p = w16(p);
+        ip = nw();
         break;
     case 0xF1:                                  /* ScriptStop */
         r_sdone = 1;
         break;
     case 0xF0:                                  /* PopScriptPointer */
         if (r_sdepth != 0) {
-            p = r_sstack[--r_sdepth];
+            ip = r_sstack[--r_sdepth];
         }
         break;
     case 0xEF:                                  /* PushScriptPointer */
         if (r_sdepth < 10) {
-            r_sstack[r_sdepth++] = p + 2;
-            p = w16(p);
+            r_sstack[r_sdepth++] = ip + 2;
+            ip = nw();
         } else {
-            p += 2;
+            ip += 2;
         }
         break;
     case 0xEE:                                  /* EvaluateScriptExpr: the IF */
-        if (expr(&p) != 0) {
-            p += 2;
+        if (expr() != 0) {
+            ip += 2;
         } else {
-            p = w16(p);
+            ip = nw();
         }
         break;
     case 0xED:                                  /* DrainItemOp */
-        t = r_inf[p++];
+        t = nb();
         if (t == 0xFF) {
             item = r_get_item();                /* TakeItemFromSlot(0, -1): the pointer's item freed */
             G->items[item].key = -1;
             r_set_mouse_item(0);
         } else {
-            drain((s16)w16(p), t == 0xFE ? -1 : (s8)t);
-            p += 2;
+            drain((s16)nw(), t == 0xFE ? -1 : (s8)t);
         }
         break;
     case 0xEC:                                  /* LoadLevelOp: step N6b */
@@ -634,31 +697,30 @@ static u16 op(u8 o, u16 p)
         r_sdone = 1;
         break;
     case 0xEB:                                  /* AddExperienceOp */
-        if (r_inf[p++] == 0xE2) {
-            r_party_xp((s16)w16(p));
-            p += 2;
+        if (nb() == 0xE2) {
+            r_party_xp((s16)nw());
         }
         break;
     case 0xEA:                                  /* CreateItemOp */
-        item = r_copy_item((s16)w16(p));
-        cell = (s16)w16(p + 2);
+        item = r_copy_item((s16)nw());
+        cell = (s16)nw();
+        t = nb();
         if (item != 0) {
             if (cell == -1 && G->hdr.mouseItem == 0) {
                 r_set_mouse_item(item);
             } else if (cell >= 0) {             /* (with an item held, the PC puts it in the list before the
                                                    maze's, ds:B890: none of the INFs asks it) */
-                r_insert_list(&r_heads[cell], cell, item, (s8)r_inf[p + 4]);
+                r_insert_list(&r_heads[cell], cell, item, (s8)t);
             }
         }
-        p += 5;
         break;
     case 0xE9:                                  /* LaunchProjectileOp: a spell (DFh) or a copy of an item */
-        t = r_inf[p];
-        a = r_inf[p + 1];
-        cell = (s16)w16(p + 3);
-        b = r_inf[p + 5];
-        i = r_inf[p + 6];
-        p += 7;
+        t = nb();
+        a = nb();
+        nb();
+        cell = (s16)nw();
+        b = nb();
+        i = nb();
         s = (s8)launch_pos[(u8)(b * 2 + i) & 7];
         if (t != 0xDF) {
             item = r_copy_item((s8)a);
@@ -673,9 +735,8 @@ static u16 op(u8 o, u16 p)
         }
         break;
     case 0xE8:                                  /* TurnOp */
-        t = r_inf[p];
-        a = r_inf[p + 1];
-        p += 2;
+        t = nb();
+        a = nb();
         if (t == 0xF1) {
             set_dir((u8)((*K_DIR + a) & 3));
             *K_VIEWDIRTY = 1;
@@ -689,8 +750,7 @@ static u16 op(u8 o, u16 p)
         }
         break;
     case 0xE7:                                  /* IdentifyItemsOp */
-        cell = (s16)w16(p);
-        p += 2;
+        cell = (s16)nw();
         if (cell == r_party_cell) {
             for (i = 0; i < 6; i++) {
                 if (G->chars[i].status & 1) {
@@ -707,40 +767,87 @@ static u16 op(u8 o, u16 p)
         identify_list(r_heads[cell]);
         break;
     }
-    return p;
+}
+
+#ifndef RULES_HOST
+u8 r_trig[524];                                 /* (step N6) the level's trigger table, out of its INF at its entry */
+#endif
+
+/* the level entered (r_level): LoadLevel's (ovl3:0A7C) part of it here: the level's timer from its INF's header (the
+   mode at 2Ah, the period and the steps after it: gLevelTimerMode, gLevelTimerPeriod, gLevelTimerSteps), its deadline
+   and the step count; and (the CoCo) the trigger table copied out of the card's INF (the largest, level 5's, is 522
+   bytes) */
+void r_script_level(void)
+{
+#ifdef RULES_HOST
+    if (r_inf == 0) {                           /* (level D's records of a level whose INF it has not) */
+        return;
+    }
+#endif
+    r_tmode = IB(0x2A);
+    r_tperiod = w16(0x2B);
+    r_tsteps = w16(0x2D);
+    r_deadline = *K_TICKS + r_tperiod;
+    r_steps = 0;
+#ifndef RULES_HOST
+    {
+    u16 t, n, k;
+
+    t = w16(0);
+    n = 2 + 5 * w16(t);
+    if (n > sizeof r_trig) {
+        n = 2;
+        r_trig[0] = r_trig[1] = 0;
+    }
+    for (k = 0; k < n; k++) {
+        r_trig[k] = IB(t + k);
+    }
+    }
+#endif
 }
 
 /* RunCellScript: the cell's script, if it has one and listens for `mode` (its mask's bits 3 to 7 shifted down, with
-   20h, 40h and 80h always), run to its END */
-void r_script(s16 cell, u8 mode)
+   20h, 40h and 80h always), run to its END; 1 when it ran */
+u8 r_script(s16 cell, u8 mode)
 {
-    u16 n, p, at, off;
+    u16 n, p, off;
     u8 mask, o;
+    const u8 *t;
 
     off = 0;
     mask = 0;
-    at = w16(0);
-    n = w16(at);
-    for (at += 2; n != 0; n--, at += 5) {
-        if ((s16)w16(at) == cell) {
-            mask |= r_inf[at + 2];
-            off = w16(at + 3);
+#ifdef RULES_HOST
+    if (r_inf == 0) {                           /* (level D: a record of a level whose INF it has not) */
+        return 0;
+    }
+    t = r_inf + w16(0);
+#else
+    t = r_trig;
+#endif
+    n = (u16)(t[0] | (u16)t[1] << 8);
+    for (t += 2; n != 0; n--, t += 5) {
+        if ((s16)(t[0] | (u16)t[1] << 8) == cell) {
+            mask |= t[2];
+            off = (u16)(t[3] | (u16)t[4] << 8);
         }
     }
     if (off == 0 || (mode & (u8)(((mask & 0xF8) >> 3) | 0xE0)) == 0) {
-        return;
+        return 0;
     }
     r_unread = 0;
     r_scell = cell;
     r_strig = mode;
     r_sdone = 0;
-    p = off;
+    p = ip;                                     /* (a script run by one: the caller's place kept) */
+    ip = off;
     do {
-        o = r_inf[p++];
+        o = nb();
         if (o >= 0xE6) {
-            p = op(o, p);
+            op(o);
         }
     } while (!r_sdone);
+    ip = p;
+    return 1;
 }
 
 /* TickLevelScriptTimer: the level's timer (1 by the clock, 2 by the party's steps, 3 either: QUIRK 08E6:1410, mode 3
@@ -776,4 +883,110 @@ fire:
     }
     r_deadline = *K_TICKS + r_tperiod;
     r_steps = 0;
+}
+
+/* (step N6) the harness's check of the scripts (H_RUL 135: lua/n1.lua N1_STEST; tools/nrules.py stest against the host
+   build's rules-host stest): on the level on view, with the clock stopped, the level entered again (r_level: its
+   monsters from its file, its timer and triggers), the clock at 5000, the effects as at a start and nothing in flight;
+   the INF read in order (the scripts' jumps read it out of order), its timer and trigger table; then, twice over,
+   every trigger in each
+   mode its mask has and in 40h, the members alive with 100 hit points before each, the party put on the cell for 1 and
+   2 (level D's scene), then cell 0's script and the timer. Out, words: the INF, the timer, the table, the scripts run,
+   then sums of the maze, the monsters, the items, the flags and the carried item, the members (hit points, status,
+   experience, items), the lists, the flights, the scripts' globals, and the party's cell. A sum weighs each byte by its four-byte group, so a word or a long reads the
+   same in either byte order (by groups of 4 from the area's start, or of 2 for an array of words at an odd place). The clock is
+   left at 0, so no effect falls due between two checks */
+static u16 dsum(const void *v, u16 n, u8 sh)
+{
+    const u8 *p;
+    u16 s, k;
+
+    p = (const u8 *)v;
+    s = 0;
+    for (k = 0; k < n; k++) {
+        s += (u16)p[k] * ((k >> sh) + 1);
+    }
+    return s;
+}
+
+static void heal_all(void)
+{
+    struct CharRec *c;
+
+    for (c = G->chars; c != G->chars + 6; c++) {
+        if (c->status & 1) {
+            c->hp = 100;
+            c->maxHp = 100;
+        }
+    }
+}
+
+static const u8 test_modes[6] = {1, 2, 4, 8, 0x10, 0x40};
+
+u16 r_stest(u16 *out)
+{
+    const u8 *t, *e;
+    u16 k, n, s;
+    u8 j, b;
+    s16 cell;
+    struct CharRec *c;
+
+    *K_TICKS = 5000;
+    r_mons_saved = 0;
+    r_level((u8)G->hdr.curLevel);
+    r_fx_init();
+    r_zero((u8 *)r_flights, sizeof r_flights);
+    s = 0;
+    for (k = 0; k < 7500; k++) {
+        s += (u16)IB(k) * ((k >> 2) + 1);
+    }
+    out[0] = s;
+    out[1] = r_tmode + 3 * r_tperiod + 5 * r_tsteps;   /* (the timer, from the INF's header) */
+#ifdef RULES_HOST
+    t = r_inf + w16(0);
+#else
+    t = r_trig;
+#endif
+    n = (u16)(t[0] | (u16)t[1] << 8);
+    out[2] = dsum(t, 2 + 5 * n, 2);
+    out[3] = 0;
+    for (j = 0; j < 12; j++) {
+        b = test_modes[j < 6 ? j : j - 6];
+        for (k = 0, e = t + 2; k < n; k++, e += 5) {
+            if ((((e[2] & 0xF8) >> 3) | 0x40) & b) {
+                cell = (s16)(e[0] | (u16)e[1] << 8);
+                heal_all();
+                if (b <= 2) {
+                    r_party_cell = cell;
+                    *K_CELL = (u16)cell;
+                    G->hdr.partyCell = cell;
+                }
+                out[3] += r_script(cell, b);
+                r_sfar = 0;
+            }
+        }
+    }
+    heal_all();
+    out[3] += r_script(0, 0x20);
+    r_steps = 1000;
+    r_level_timer();
+    out[4] = dsum(K_MAZE, 4096, 2);
+    out[5] = dsum(r_mons, 840, 2);
+    out[6] = dsum(G->items, sizeof G->items, 2);
+    out[7] = dsum(G->hdr.levelFlags, 52, 2) + (u16)G->hdr.mouseItem;  /* (and gameFlags after them) */
+    s = 0;
+    for (c = G->chars; c != G->chars + 6; c++) {      /* (by each field's group: the items at an odd place) */
+        s += c->hp + 3 * c->status + dsum(c->experience, 12, 2) + dsum(c->items, 54, 1);
+    }
+    out[8] = s;
+    out[9] = dsum(r_heads, 2048, 1);
+    out[10] = 0;
+    for (j = 0; j < 10; j++) {
+        out[10] += dsum(&r_flights[j], 14, 2) * (j + 1);   /* (not +0Eh, the PC's far pointer: N5f's callback) */
+    }
+    out[11] = (u16)(r_etop + 3 * r_sdepth + 5 * r_steps + 7 * r_scell + 11 * r_strig) + dsum(r_sstack, 20, 1)
+              + dsum(r_eval, 60, 1);
+    out[12] = (u16)r_party_cell;
+    *K_TICKS = 0;
+    return (u16)(r_seed >> 16);                 /* (the random state's high word, as the other checks') */
 }

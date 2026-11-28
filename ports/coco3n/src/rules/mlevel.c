@@ -11,7 +11,7 @@
 u8 r_mons_saved;                                /* the level entered is the saved game's: its monsters ST_MONS */
 
 #ifndef RULES_HOST
-static u8 lv[436];
+#define lv r_sec                                /* (step N6) the card's sector buffer, shared with the scripts' INF */
 #endif
 
 void r_mlevel(u8 n, u8 saved)
@@ -30,6 +30,7 @@ void r_mlevel(u8 n, u8 saved)
 #else
     lv[0] = n;
     k_mread(lv);
+    r_sec_level = 0;
     p = lv + 420;
     recs = lv;
 #endif

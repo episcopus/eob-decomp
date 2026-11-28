@@ -841,6 +841,7 @@ struct wbefore {
 };
 
 static void script_globals(char *b, size_t n);
+static void inf_dump(void);
 
 static struct wbefore *w_take_k(int k)
 {
@@ -849,6 +850,7 @@ static struct wbefore *w_take_k(int k)
     if (file() == 0 || kept[k] >= (k == 10 ? CAP_X : CAP_H)) {
         return 0;
     }
+    inf_dump();                                 /* (step N6) the level's INF before any record of it */
     w = malloc(sizeof *w);
     w->k = k;
     script_globals(w->sx, sizeof w->sx);
@@ -965,7 +967,8 @@ static void w_record(struct wbefore *w, char f_, const s16 *a)
         put_hex(f, cs, 0x94);
         fprintf(f, " %s %d", in_n ? in_buf : "-", peek16(0x814A));
     }
-    if (strchr("SPTE", f_)) {                  /* (step N6a) the scripts' globals before and after */
+    {                                           /* (step N6a) the scripts' globals before and after: every kind's
+                                                   since N6, as the floor's and the flights' rules run scripts too */
         char sx[640];
 
         script_globals(sx, sizeof sx);
@@ -1189,7 +1192,7 @@ static void inf_dump(void)
     FILE *f = file();
     int lv = peek16(0xFBC8);
 
-    if (f == 0 || lv == inf_level) {
+    if (f == 0 || lv == inf_level || lv < 1 || lv > 12) {
         return;
     }
     inf_level = lv;

@@ -649,3 +649,33 @@ matched.
 
 There is still more keyboard work to do: playing with the mouse turned off (the PC's "Mouse is ON" switch, and the
 keyboard cursor for items). That is about 1 KB of interface code I don't have room for yet.
+
+## N6: the level scripts (2026-11-28)
+
+The level scripts now run on the CoCo, not just in my host build. Each level of the PC game has a little program in its
+INF file, written in Westwood's bytecode with 26 instructions. It runs when the party steps on or off a cell, puts down
+or picks up an item there, something flies into it, a wall is clicked, or on a timer. The scripts open doors, change
+walls, show text, set flags, spawn monsters, throw darts, give experience, move the party and change the level.
+
+First step (N6a): I wrote the interpreter as native C and proved it against my port of the decompiled game: 509,141
+checkpoints, none different. A new test scene runs every trigger of all twelve levels.
+
+Two quirks of the original kept: a script on level 3 sets a flag on monster number 30 when there are only 30 (0 to 29),
+which on the PC writes into the item table, so the CoCo does the same; and one damage instruction hurts a single member
+by the dice count instead of the roll.
+
+The problem was memory: the interpreter is about 7 KB of 6809 code and a level's script data up to 7.4 KB, and there
+was not one free 8 KB page left on a 512 KB CoCo 3. I freed a page by drawing wall decorations and doors mirrored at
+draw time, as the monsters already are, instead of storing a mirrored copy: that saves 3 to 14 KB a level and brought
+the worst levels (3 and 6) from 27 pages to 26. The scripts' data stays on the card: the rules read a 512-byte sector
+when a script needs bytes they don't have, and each level's trigger table is copied into memory when the level is
+entered.
+
+Squeezing it in: the interpreter at first did not fit its page, so I rewrote how it reads its operands (one read cursor
+instead of an address computed for every byte), which saved about 1 KB and proved the same on all the checkpoints. A
+real fix found on the way: the CoCo drew the view after a step and then again after the step's script ran, and a key
+pressed during the second draw was lost; now the scripts run first and the view is drawn once, as on the PC.
+
+Checked on the emulated CoCo: on each of the twelve levels the CoCo runs every trigger (3,209 scripts in all) and the
+result matches the host build exactly: the maze, the monsters, the items, the flags, the party. Next: changing levels
+by the stairs and remembering each level's state on the card, then the wall buttons and levers.

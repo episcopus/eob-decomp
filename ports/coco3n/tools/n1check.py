@@ -27,6 +27,11 @@ from gime import GAMUT  # noqa: E402
 from PIL import Image  # noqa: E402
 
 TOP = 22
+# (step N6) a level script's effect the model does not draw, on a step of the walk: (level, cell) and what it is. Only a
+# difference inside the view there is put down to it, and it is reported apart, never as the same
+SCRIPT_DRAWN = {
+    (9, 445): "the thieves' hall trap: level 9's script at 1011h (cell 445, on entering) throws a dart from cell 413",
+}
 MSG_LINES, MSG_BYTES = range(176, 200), 144     # the message window and its frame: x 0 to 287 (nui.MSG_AREA)
 
 
@@ -86,7 +91,7 @@ def main(argv) -> int:
     shots = Path(argv[1])
     play = nb.playfield_page()
     levels = {}
-    bad = moves = 0
+    bad = moves = scripted = 0
     rows = [ln.split() for ln in (shots / "shots.txt").read_text().splitlines() if ln.strip()]
     if not rows:
         print("n1check: no snapshots")
@@ -324,14 +329,20 @@ def main(argv) -> int:
                 if px[2 * x, TOP + y] != want:
                     diff += 1
                     box = [min(box[0], x), min(box[1], y), max(box[2], x), max(box[3], y)]
+        why = SCRIPT_DRAWN.get((n, cell)) if diff and box[2] < 176 and box[3] < 120 else None
+        if why:
+            print("n1check: %-14s level %2d cell %4d: %d pixels in the view are a script's, not modelled: %s"
+                  % (name, n, cell, diff, why))
+            scripted += 1
+            continue
         bad += diff != 0
         if diff and os.environ.get("N1CHECK_DUMP"):          # the expected screen beside the shot, for a look
             npal.gime_png(bytes(g), top, bottom, Path(os.environ["N1CHECK_DUMP"]) / ("want-" + name))
         print("n1check: %-14s level %2d cell %4d (x %2d, y %2d) facing %d: %s" % (
             name, n, cell, cell & 31, cell >> 5, d, "the same" if diff == 0 else "%d pixels differ (x %d to %d, y %d to %d)"
             % (diff, box[0], box[2], box[1], box[3])))
-    print("n1check: %d snapshots (%d clicks), %d differ from the baker's screen, %d moves or clicks off the rule"
-          % (len(rows), clicks, bad, moves))
+    print("n1check: %d snapshots (%d clicks), %d differ from the baker's screen (%d more a script's drawing, not "
+          "modelled), %d moves or clicks off the rule" % (len(rows), clicks, bad, scripted, moves))
     return 1 if bad or moves else 0
 
 

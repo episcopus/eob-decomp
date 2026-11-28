@@ -91,6 +91,14 @@ case $what in
         -seconds_to_run 900 -autoboot_script /work/lua/n1.lua 2>&1 | grep -v -E "^Average|^ALSA" | tee $O/mame.log
     "$PY" tools/n1check.py $O/shots
     "$PY" tools/nrules.py check $O/shots/rules.txt $O/shots/timed.txt $O/shots/mtest.txt
+    # (step N6) the scripts' check, a session of its own from the boot (lua/n1.lua N1_STEST)
+    rm -rf $O/stest && mkdir -p $O/stest
+    docker_run env N1_OUT=/work/$O/stest N1_KEYS=" " N1_STEST="$("$PY" tools/nrules.py stest)" N1_MAZEAT="$maze" N1_FLAGSAT="$flagsat" \
+      mame coco3 -rompath /work/roms -ramsize 512K -ext multi -ext:multi:slot1 ide -ext:multi:slot4 fdc \
+        -flop1 /work/$O/BOOT.DSK -hard3 /work/$O/CARD.chd -video none -sound none -nothrottle -skip_gameinfo -window \
+        -nvram_directory /tmp/mame -cfg_directory /tmp/mame -homepath /tmp/mame -diff_directory /tmp/mamediff \
+        -seconds_to_run 900 -autoboot_script /work/lua/n1.lua 2>&1 | grep -v -E "^Average|^ALSA" | tee $O/stest.log
+    "$PY" tools/nrules.py stest $O/stest/stest.txt
     ;;
   play)
     N1_SAVE=${SAVE:+$(realpath "$SAVE")} N1_CARRY=${CARRY:-}       # SAVE: absolute, or from ports/coco3n

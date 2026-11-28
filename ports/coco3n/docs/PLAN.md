@@ -1217,8 +1217,9 @@ flags, spawn monsters, launch spells and items, move the party, give experience 
 | Step | What |
 |---|---|
 | N6a | the interpreter and its opcodes as native rules (`src/rules/script.c`): `RunCellScript`, `EvaluateScriptExpr`, `MoveParty`, the doors (`OpenDoor`, `CloseDoor`, `ToggleDoor` and effect 12's `StepDoor`), `TickLevelScriptTimer`; proven on the host build (level D) |
-| N6b | the level change (LOAD LEVEL, ECh: `ResetLevel`, `SaveLevelState`, `LoadLevel`), each level's state kept (the PC's `LEVELS.TMP`: the walls and the monsters, on the card), the stairs instead of N and P |
-| N6c | the wall handlers (`DispatchWallHandler` 122E:0896: the door buttons, the levers, the niches, forcing a door) and the CoCo: the scripts run from the kernel's moves, clicks and keys, the INF's scripts and trigger table baked per level, the text's colours |
+| N6b | the scripts on the CoCo: a page for them (the decorations and doors drawn mirrored), the INFs on the card, the trigger tables at a level's entry, the scripts run from the kernel's steps, the floor and the flights, the door's effect and the level's timer; proven against the host build on all twelve levels (done 2026-11-28) |
+| N6c | the level change (LOAD LEVEL, ECh: `ResetLevel`, `SaveLevelState`, `LoadLevel`), each level's state kept (the PC's `LEVELS.TMP`: the walls and the monsters, on the card), the stairs instead of N and P |
+| N6d | the wall handlers (`DispatchWallHandler` 122E:0896: the door buttons, the levers, the niches, forcing a door, SPACE), the text's colour codes (6 and 2) |
 
 **N6a, the interpreter (2026-11-27).** `src/rules/script.c` follows src/E122E.C handler by handler, on the level's
 INF (`r_inf`). A cell's trigger is found by searching the INF's trigger table, as `LoadLevel` builds the maze's bytes
@@ -1242,6 +1243,34 @@ alive), then cell 0's script and the level's timer; `CharOverlay` does nothing m
 a cell (F2h), `>=` and `<=` (they sit behind conditions the fixture's party and the harness do not meet; N6c's CoCo
 check is to reach them). Result: 509,059 checkpoints, none different from the host build, 150,617 of them the
 scripts' (6,280 from the scene).
+
+**N6b, the scripts on the CoCo (2026-11-28).** the host's choice (2026-11-27): find the page by drawing decorations and
+doors mirrored, and keep the INFs on the card (`docs/MEMORY.md` section 12). What changed:
+
+- Memory. A mirrored decoration or door is its unmirrored sprite drawn mirrored (`tools/nbake.py decor_cmd`, the
+  kernel's `spr` as for monsters since M2); the model flips the dither's columns there (`tools/nslots.py DECOR_MIRROR`).
+  Levels 3 and 6 go from 27 pages of blocks and sprites to 26, so physical $1A is the rules' bank 9, the scripts.
+  All 49,152 views of the twelve levels equal the model; the model without the flip is caught (313 views of level 1).
+- The INFs on the card: `LEVMON.BIN` carries each level's INF after the monsters, 18 sectors of 436 bytes a level
+  (`tools/nrules.py levmon`), read through `k_mread` a sector at a time (`script.c ib`, the buffer shared with the
+  monsters' read); the trigger table (up to 522 bytes) and the timer are read at the level's entry (`r_script_level`).
+- Where scripts run: the kernel's step now runs the rules' pass before it draws (`n1.asm`: `inc K_VDIRTY`, `hand`),
+  so MoveParty's scripts change the maze before the one view is drawn, as on the PC (before, a scripted step drew
+  twice and a key pressed meanwhile was lost); ClickFloorItem (8, 4), ClearDDEffect (4) and MoveDDEffects (10h) run
+  their cells' scripts; effect 12 is StepDoor; TickLevelScriptTimer runs on every pass, after the effects. A place the
+  harness sets (`H_PLACE`, $10FC) is taken without MoveParty.
+- The interpreter reads its operands through a cursor (`nb`, `nw`; each RunCellScript keeps its caller's place),
+  which saved 1 KB of 6809 code; bank 9 has 992 bytes free with the check in it.
+
+Proof. Level D: the probe now records the level's INF and the scripts' globals for every record, so the floor's and
+the flights' rules run their scripts on the host build too; 509,141 checkpoints, none different (the text colours,
+which the PC's message code changes while it runs, left out of the records the scripts do not make). On the CoCo,
+`scripts/n1.sh check` runs a second MAME session from the boot (`lua/n1.lua N1_STEST`, `r_stest`, H_RUL 135): on each
+level the INF read from the card, its timer and trigger table, then every trigger twice in each mode as level D's
+scene, cell 0 and the timer; sums of the maze, monsters, items, flags, members, lists, flights and the scripts'
+globals against the host build's run of the same (`tools/nrules.py stest`): 3,209 scripts run, all twelve levels the
+same. The first session's 433 screens equal the baker's but one: level 9's step onto cell 445 springs the thieves'
+hall trap, whose dart the model does not draw (`tools/n1check.py SCRIPT_DRAWN`, reported apart).
 
 ## 5. How each piece is proven
 

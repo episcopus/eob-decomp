@@ -71,6 +71,7 @@ void r_level(u8 n)
     r_party_cell = (s16)*K_CELL;
     r_mlevel(n, r_mons_saved);                  /* its monsters (step N5d) */
     r_mons_saved = 0;
+    r_script_level();                           /* its timer and triggers (step N6) */
     for (k = 0; k < 1024; k++) {
         r_heads[k] = 0;
     }
@@ -88,7 +89,7 @@ void r_level(u8 n)
    the cell ahead, when its side facing the party lets the hand through: gWallTypeFlags bits 0, 1 or 3). The place in
    the cell by the facing (slotKind). With nothing carried, the place's first item taken (RemoveListItem) and
    carried; else the carried item put there, first in the cell's list (InsertListItem). The cell's script runs
-   either way on the PC (RunCellScript with 8 or 4: N6's, nothing here yet); the view drawn again (gViewDirty) */
+   either way (RunCellScript with 8 or 4, step N6); the view drawn again (gViewDirty) */
 static const s8 step_offset[4] = {-32, 1, 32, -1};
 static const s8 slot_kind[4][4] = {
     {0, 1, 2, 3},
@@ -116,14 +117,22 @@ void r_click_floor(u8 slot)
     if (held == 0) {
         removed = r_remove_list(&r_heads[cell], (s8)slot, -1);
         if (removed) {
+            r_script((s16)cell, 8);             /* (step N6) the cell's script: an item taken */
             r_set_mouse_item(removed);
             *K_VIEWDIRTY = 1;
             r_post();
         }
     } else {
         r_insert_list(&r_heads[cell], (s16)cell, held, (s8)slot);
+        r_script((s16)cell, 4);                 /* (step N6) an item put down */
         r_set_mouse_item(0);
         *K_VIEWDIRTY = 1;
         r_post();
     }
+}
+
+/* (step N6) an icon's floor picture (gIconPictures) for another bank's rules (src/rules/script.c's MoveCarriedItem) */
+s8 r_icon_pic(u8 icon)
+{
+    return g_icon_pic[icon];
 }

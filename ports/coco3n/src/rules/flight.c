@@ -7,8 +7,8 @@
    (ClearDDEffect 1414:020F). UpdateDDEffects (1414:0D63) tests every record where it is: after the monsters' turns
    and the party's step. The hands' uses: UseCarriedItem (0DE8:0537, a dagger or a dart thrown, the hand refilled from
    the belt: MoveCarriedItem 0DE8:0474) and UseItemByKind (0DE8:05BB, a bow's arrow or a sling's rock found and shot).
-   Not here: a spell's record (state 2, its callback, N5f); the walls' handlers and the cells' scripts a flight
-   raises (N6); sounds (N8). */
+   Not here: a spell's record (state 2, its callback, N5f); the walls' handlers a flight raises (N6c; the cells'
+   scripts run, step N6); sounds (N8). */
 #include "rules.h"
 
 struct Flight r_flights[10];
@@ -120,12 +120,13 @@ static u8 test_flight(struct Flight *rec, s16 index, s8 sel)
     return 0;
 }
 
-/* ClearDDEffect (1414:020F): an item put down where it is (its tag less the flying bit; the cell's script, mode 4:
-   N6) and the record freed */
+/* ClearDDEffect (1414:020F): an item put down where it is (its tag less the flying bit; the cell's script, mode 4,
+   step N6) and the record freed */
 static void clear_flight(struct Flight *rec)
 {
     if (rec->active == 1) {
         G->items[rec->item].cellPos &= 3;
+        r_script(rec->cell, 4);
         r_post();
     }
     rec->active = 0;
@@ -198,6 +199,9 @@ void r_move_flights(void)
             value = rec->cell;
         }
         if (step_flight(rec, value, sel)) {
+            if (high) {
+                r_script(value, 0x10);          /* (step N6) a cell entered: its script */
+            }
             if (test_flight(rec, value, sel)) {
                 clear_it = 1;
             }

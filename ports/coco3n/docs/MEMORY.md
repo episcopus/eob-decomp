@@ -275,3 +275,48 @@ and the view's draw lists, and art in the level's colours. No page was free, so:
 What is left for N5b7c, N6 to N8 (after N5b7b, 2026-11-27): 13 bytes resident, 2 in the effects' page, 287 in the
 camp's page, 4 in the interface's code page, 215 in the inventory's; the rules' banks 61 to 695 bytes each (about 2.9 KB in all). M3's
 overlay (rarely run code read from the card) is still the way to find more.
+
+## 12. N6b: a page for the level scripts (2026-11-28)
+
+The scripts' interpreter needed a bank (6.2 KB of 6809 code) and the INFs a home (up to 7.4 KB a level), with no page
+free. the host's choice (2026-11-27): draw the decorations and doors mirrored, as section 8 kept in reserve, and keep the
+INFs on the card.
+
+- Mirrored as drawn: a mirrored decoration or door is its unmirrored sprite with the command's MIRROR bit, as a monster's
+  since M2 (`tools/nbake.py decor_cmd`). Measured by the baker (bytes of sprites, then pages of blocks and sprites):
+
+| Level | sprites before | after | saved | blocks and sprites, pages |
+|---:|---:|---:|---:|---:|
+| 1 | 90,674 | 78,162 | 12.5 KB | 22 to 20 |
+| 2 | 116,200 | 102,414 | 13.8 KB | 25 to 23 |
+| 3 | 136,586 | 124,492 | 12.1 KB | 27 to 26 |
+| 4 | 110,604 | 99,620 | 11.0 KB | 26 to 25 |
+| 5 | 97,774 | 87,372 | 10.4 KB | 24 to 23 |
+| 6 | 119,702 | 109,300 | 10.4 KB | 27 to 26 |
+| 7 | 98,520 | 93,500 | 5.0 KB | 23 to 22 |
+| 8 | 121,488 | 115,632 | 5.9 KB | 25 |
+| 9 | 122,360 | 116,504 | 5.9 KB | 25 |
+| 10 | 103,212 | 99,794 | 3.4 KB | 25 |
+| 11 | 113,288 | 109,870 | 3.4 KB | 26 |
+| 12 | 111,094 | 102,776 | 8.3 KB | 24 to 23 |
+
+  The worst levels (3, 6, 11) take 26 pages, so $1A leaves the pool (`RESERVED`) for the rules' bank 9. Its cost,
+  counted by the baker over a quarter of each level's views: the decorations and doors add 15 to 42 mirrored bytes to
+  the average view (levels 1, 3, 6, 9), up to about 470 at the 95th percentile and 500 at most, at 22 cycles more a
+  byte: under 1 ms on average, about 6 ms for the busiest views, against a redraw of about 114 ms. Dithering the
+  decorations from their own top line too (as items) would have saved under 1 KB more a level, none on levels 3 and 6.
+- The INFs on the card: `LEVMON.BIN` goes from 12 sectors to 228 (each level's INF in 18 sectors of 436 bytes after
+  the monsters), read through `k_mread` (no kernel change); the scripts keep the sector last read in `r_sec`, the
+  buffer the level's monsters are read through too. A step onto a scripted cell reads a sector or two (two of the
+  card's reads each: the directory, then the sector); the trigger table (up to 522 bytes, `r_trig`) and the timer are
+  read once at the level's entry.
+
+| Where | Free after N6b |
+|---|---|
+| bank 9 ($1A) | 992 bytes (the interpreter and the harness's check, `r_stest`) |
+| the common bank | 2 bytes (a far entry costs it a stub: new entries into other banks need room found there first) |
+| the rules' variables ($C600 to $DEFF) | 87 bytes (the trigger table 524, the text 96; the sector buffer shared) |
+| the resident program | 7 bytes (the rules' pass before a step's draw) |
+
+The common bank is now the tightest: N6c (the level change) will add far entries. CMOC's runtime (1,597 bytes) and the
+interface's tables there are the candidates to move.

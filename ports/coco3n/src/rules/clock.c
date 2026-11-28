@@ -74,6 +74,8 @@ static void run(u8 i, s16 arg)
         r_monster_offsets();
     } else if (i == 1) {
         r_move_flights();                       /* MoveDDEffects (step N5e) */
+    } else if (i == 12) {
+        r_step_door(arg);                       /* StepDoor (step N6) */
     }
 }
 

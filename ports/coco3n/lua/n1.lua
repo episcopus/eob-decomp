@@ -191,6 +191,7 @@ for c0, d0 in string.gmatch(os.getenv("N1_POKES") or "", "(%d+):(%d+)") do
   n = n + 1
   c0, d0 = tonumber(c0), tonumber(d0)
   sp:write_u8(0x80, c0 >> 8)
+  sp:write_u8(0x10FC, 1)                -- (step N6) a place the harness set: not a step (H_PLACE)
   sp:write_u8(0x81, c0 & 255)
   sp:write_u8(0x82, (d0 + 1) & 3)
   local drawn = sp:read_u8(0xF1)
@@ -245,6 +246,7 @@ for lvl, c0, d0, dc, ds, ks in string.gmatch(os.getenv("N1_DOORS") or "", "(%d+)
     settle()
     sp:write_u8(maze + dc * 4 + ds, tonumber(k))
     sp:write_u8(0x80, c0 >> 8)
+    sp:write_u8(0x10FC, 1)                -- (step N6) a place the harness set: not a step (H_PLACE)
     sp:write_u8(0x81, c0 & 255)
     sp:write_u8(0x82, (d0 + 1) & 3)
     press(6, 0x20)
@@ -274,6 +276,7 @@ for c0, d0, hx in string.gmatch(os.getenv("N1_MONS") or "", "(%d+):(%d+):(%x+)")
   settle()
   for i = 0, #hx / 2 - 1 do sp:write_u8(monsat + i, tonumber(hx:sub(2 * i + 1, 2 * i + 2), 16)) end
   sp:write_u8(0x80, c0 >> 8)
+  sp:write_u8(0x10FC, 1)                -- (step N6) a place the harness set: not a step (H_PLACE)
   sp:write_u8(0x81, c0 & 255)
   sp:write_u8(0x82, (d0 + 1) & 3)
   n = n + 1
@@ -666,6 +669,42 @@ for st in string.gmatch(os.getenv("N1_TIMED") or "", "(%x+)") do
   local name = string.format("%02d-MTEST.png", n)
   m.screens[":screen"]:snapshot(out .. "/" .. name)
   logw(string.format("%s %d %d %d\n", name, c, d, lv))
+end
+-- (step N6) N1_STEST "STATE": the scripts' check (src/rules/script.c r_stest, H_RUL 135), a session of its own
+-- (scripts/n1.sh check runs it after the main one, from the boot): the clock stopped, then on each level (N to it) the
+-- level's maze and wall flags as its pack has them and the party's place, the random state STATE, the check; logged to
+-- stest.txt as "LEVEL DIRCELL MAZE FLAGS word ... high" (tools/nrules.py stest)
+for st in string.gmatch(os.getenv("N1_STEST") or "", "(%x+)") do
+  local sf = assert(io.open(out .. "/stest.txt", "w"))
+  local v = tonumber(st, 16)
+  local maze = tonumber(os.getenv("N1_MAZEAT") or "0")
+  local flags = tonumber(os.getenv("N1_FLAGSAT") or "0")
+  sp:write_u8(0x1EFA, sp:read_u8(0x1EFA) | 1)
+  for lvl = 1, 12 do
+    local tries = 0
+    while sp:read_u8(0x91) ~= lvl and tries < 12 do
+      press(1, 0x40)
+      tries = tries + 1
+    end
+    settle()
+    local mz, fl = {}, {}
+    for i = 0, 4095 do mz[#mz + 1] = string.format("%02x", sp:read_u8(maze + i)) end
+    for i = 0, 255 do fl[#fl + 1] = string.format("%02x", sp:read_u8(flags + i)) end
+    local dc = ((sp:read_u8(0x82) & 3) << 12) | (sp:read_u8(0x80) << 8) | sp:read_u8(0x81)
+    for i = 0, 3 do sp:write_u8(0x1A00 + i, (v >> (24 - 8 * i)) & 0xFF) end
+    sp:write_u8(0x10FB, 135)
+    local w0 = m.time:as_double()
+    while sp:read_u8(0x10FB) ~= 0 and m.time:as_double() - w0 < 120 do emu.wait(0.05) end
+    local w = {}
+    for i = 0, 12 do w[#w + 1] = string.format("%04x", (sp:read_u8(0x1A00 + 2 * i) << 8) | sp:read_u8(0x1A01 + 2 * i)) end
+    w[#w + 1] = string.format("%04x", (sp:read_u8(0x1AFE) << 8) | sp:read_u8(0x1AFF))
+    sf:write(string.format("%d %d %s %s %s\n", lvl, dc, table.concat(mz), table.concat(fl), table.concat(w, " ")))
+    print(string.format("n1: the scripts' check on level %d: %.1f s", lvl, m.time:as_double() - w0))
+    emu.wait(0.5)
+    n = n + 1
+    m.screens[":screen"]:snapshot(string.format("%s/%02d-STEST.png", out, n))
+  end
+  sf:close()
 end
 log:close()
 if splitlog then splitlog:close() end

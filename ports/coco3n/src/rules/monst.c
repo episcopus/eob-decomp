@@ -892,17 +892,6 @@ void r_damage_monster(u8 index, s16 damage)
 /* the ranged attacks' spells and missiles: LaunchMonsterSpell (08E6:073F, StartCellEffect: N5f) and the drider's
    throw (an item made from template 3Ch, AddDDEffect: N5e; refused, so the item is freed as when the PC's is) */
 
-/* MoveParty's (122E:0001) monsters, once the kernel has moved the party (the pass after): the monsters alerted with
-   the party in its old cell, then in its new one (UpdateDDEffects after: N5e) */
-void r_party_moved(s16 old)
-{
-    r_party_cell = old;
-    r_alert_all();
-    r_party_cell = (s16)*K_CELL;
-    r_alert_all();
-    r_update_flights();                         /* (step N5e) */
-}
-
 /* the harness's check of the monsters (H_RUL 131, lua/n1.lua N1_MTEST; tools/nrules.py mtest): on the level entered
    at boot, the party's four first members reset (alive, 30 hit points, armour class 5, no effects or timers; the last
    two absent; no party spells), the clock at 5000, the level's

@@ -21,6 +21,7 @@ proves it equal to EOB.EXE's).
 """
 from __future__ import annotations
 
+import os
 import struct
 import sys
 from pathlib import Path
@@ -30,6 +31,10 @@ REPO = HERE.parents[2]
 sys.path.insert(0, str(HERE))
 import nbake as nb  # noqa: E402
 import wwfmt  # noqa: E402
+
+# (step N6) a mirrored decoration or door is its unmirrored sprite drawn mirrored (nbake.decor_cmd), so the dither's
+# columns run the other way across it, as a mirrored monster's; NSLOTS_DECOR_MIRROR=0 bakes the mirrored copies again
+DECOR_MIRROR = os.environ.get("NSLOTS_DECOR_MIRROR", "1") == "1"
 
 DGROUP = REPO / "build" / "port" / "dgroup.bin"
 _DG = None
@@ -809,7 +814,7 @@ def model_slots(lv, dec: Decor, cell: int, d: int, view: list[int], record=None,
             continue
         draws = decorations(lv, dec, cells, sides, parity, slot)
         for sh, x, y, fl in draws:
-            draw_shape(view, sh, x, y, clip, fl, flip=flip, fv=0)
+            draw_shape(view, sh, x, y, clip, fl, flip=flip, fv=2 if fl and DECOR_MIRROR else 0)
         if items and cells[slot] in items.cells:
             for sh, x, y, c, _ in item_draws(lv, items, cells, d, slot, clip,
                                              lambda s: span(lv, cells, sides["front"], s)):
@@ -817,7 +822,7 @@ def model_slots(lv, dec: Decor, cell: int, d: int, view: list[int], record=None,
         heading = lv.side(cells[slot], sides["front"])
         if doors and slot < 15 and lv.flags[heading] & 8:
             for sh, x, y, fl, dclip in door_draws(lv, doors, dec, heading, slot, clip):
-                draw_shape(view, sh, x, y, dclip, fl, flip=flip, fv=0)
+                draw_shape(view, sh, x, y, dclip, fl, flip=flip, fv=2 if fl and DECOR_MIRROR else 0)
         if mons and slot < 15 and mons.count(cells[slot]) & 7:
             for sh, x, y, fl in monster_draws(lv, mons, cells, d, slot):
                 # dithered from its own top line; mirrored, drawn from the unmirrored sprite (nbake.blit_sprite), so

@@ -419,6 +419,17 @@ class Decorated:
         self.__dict__.update(kw)
 
 
+def decor_cmd(sp, sh, x: int, y: int, fl: bool, clip):
+    """a decoration's or a door's draw: its sprite dithered at its line's parity; mirrored (step N6), the
+    unmirrored sprite drawn mirrored (blit_sprite), so that one copy serves both"""
+    import nslots
+    if nslots.DECOR_MIRROR and fl:
+        if sh.w & 1:
+            raise SystemExit("nbake: a mirrored decoration is %d pixels wide, not even" % sh.w)
+        return sp.sprite(sh, False, y & 1), x & -2, y, clip, True
+    return sp.sprite(sh, fl, y & 1), x & -2, y, clip, False
+
+
 def bake_decor(lv: Level, view_tables):
     """what DrawViewSlots draws over the walls (tools/nslots.py) as draw lists: for each slot, face (0 the
     slot's first decorated face, B; 1 its second, A; 2 its door) and wall type, the sprites the decorations'
@@ -453,14 +464,14 @@ def bake_decor(lv: Level, view_tables):
             for k in deco:
                 cmds = []
                 for sh, x, y, fl in nslots.face_draws(lv, dec, k, slot, face, 0):
-                    cmds.append((sp.sprite(sh, fl, y & 1), x & -2, y, (0, 22, 0, 120), False))
+                    cmds.append(decor_cmd(sp, sh, x, y, fl, (0, 22, 0, 120)))
                 if cmds:
                     lists[slot, fi, dk[k]] = cmds
         if slot < 15:
             for k in door:
                 cmds = []
                 for sh, x, y, fl, clip in nslots.door_draws(lv, doors, dec, k, slot):
-                    cmds.append((sp.sprite(sh, fl, y & 1), x & -2, y, clip, False))
+                    cmds.append(decor_cmd(sp, sh, x, y, fl, clip))
                 if cmds:
                     lists[slot, 2, dk[k]] = cmds
     # the floor's items (DrawSlotItems): every picture the level's items use, at its four sizes, dithered
@@ -736,8 +747,9 @@ RULES_PAGES = [PHYS_RULES] + [_RI["PHYS_RB%d" % k] for k in range(1, 10) if "PHY
 # CARD_BANKS), not carried by START.IMG
 START_RULES = [p for p in RULES_PAGES if not 0x39 <= p <= 0x3E]
 # the page budget (docs/MEMORY.md section 4, settled in N5a against the worst level, 3 and 6: 27 pages of blocks and
-# sprites, a window of 5): what no level may take
+# sprites, a window of 5; 26 since step N6, the decorations and doors mirrored as they are drawn): what no level may take
 RESERVED = {
+    0x1A: "rules' code (N6: the level scripts)",
     0x1B: "rules' code", 0x1C: "rules' code", 0x1D: "rules' code", 0x1E: "rules' code", 0x1F: "rules' common bank",
     0x27: "rules' code",
     _RI["PHYS_STATE"]: "game state", _RI["PHYS_STATE"] + 1: "game state",

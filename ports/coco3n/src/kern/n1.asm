@@ -72,6 +72,8 @@ H_TBUF          EQU     $1A00           (to $1AFF)
 H_MSG           EQU     $10F6           written for the harness: 1 while a message is printed, then 0
 H_PT            EQU     $10F7           written for the harness: 1 while the pointer's frame work runs, then 0
 H_PF            EQU     $10F8           and 1 while draw moves it to the screen drawn, then 0
+H_PLACE         EQU     $10FC           the harness's: 1, the party's cell set by it (a POKE, a door's or the monsters'
+*                                       shot): the rules take the place without MoveParty (src/rules/kern.c r_press)
 H_RUL           EQU     $10FB           the harness's: n, the dice rolled n times (rtest) from the state at H_TBUF;
 *                                       128, the party's check
 uidirty         EQU     $10F0           a level change: 2, the party blocks to draw on the hidden screen before
@@ -278,7 +280,8 @@ loop    lbsr    vsync
 @nc     tsta
         beq     @kb
         lbsr    act
-        lbsr    draw
+        inc     K_VDIRTY                (step N6) the rules' pass first, MoveParty's scripts, then the one draw
+        lbsr    hand
 @kb     lda     #$7F                    column 7: SPACE (row 3)
         sta     $FF02
         lda     $FF00
@@ -307,7 +310,8 @@ loop    lbsr    vsync
         lda     <keys
 @act    clr     <hold
         lbsr    act
-        lbsr    draw
+        inc     K_VDIRTY                (step N6) as the PC's MoveParty: the cells' scripts before the view is drawn
+        lbsr    hand
         bra     @next
 @none   clr     <hold
 @next   lda     <keys

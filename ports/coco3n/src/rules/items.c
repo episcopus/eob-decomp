@@ -559,3 +559,9 @@ void r_use_item_row(u8 who, u8 slot)
         break;
     }
 }
+
+/* (step N6) gClassBits for another bank's rules (src/rules/script.c's member test) */
+s8 r_class_bits(u8 cls)
+{
+    return g_class_bits[cls];
+}

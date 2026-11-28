@@ -188,7 +188,6 @@ void k_mread(u8 *buf);
 extern u8 r_mons_saved;
 void r_monster_spell(struct Monster *obj, s8 mode);
 void r_monster_throw(struct Monster *obj);
-void r_party_moved(s16 old);
 extern u8 r_defer;
 void r_kill_monster(struct Monster *obj);
 void r_damage_monster(u8 index, s16 damage);
@@ -441,12 +440,21 @@ extern s16 r_eval[30], r_etop, r_sdepth, r_scell, r_strig, r_steps;
 extern u16 r_sstack[10], r_tperiod, r_tsteps;
 extern u8 r_sdone, r_unread, r_tmode, r_attr1, r_attr2, r_sfar;
 extern u32 r_deadline;
-void r_script(s16 cell, u8 mode);
+u8 r_script(s16 cell, u8 mode);
 void r_move_party(s16 cell);
 void r_step_door(s16 cell);
 void r_open_door(s16 cell);
 void r_close_door(s16 cell);
 void r_toggle_door(s16 cell, s8 slot);
+void r_script_level(void);
+u16 r_stest(u16 *out);
+#ifndef RULES_HOST
+extern u8 r_sec[436];
+extern u8 r_sec_level;
+#endif
+void r_kernel_move(s16 cell);
+s8 r_class_bits(u8 cls);
+s8 r_icon_pic(u8 icon);
 void r_level_timer(void);
 #define K_FXC ((u8 *)L_FXC)
 #ifndef RULES_HOST
@@ -535,6 +543,7 @@ extern u8 k_maze[4096], k_flags[256];
 #define K_CELL ((u16 *)0x0080)
 #define K_DIR ((u8 *)0x0082)
 #define K_LEVEL ((u8 *)0x0091)
+#define H_PLACE ((u8 *)0x10FC)                 /* (step N6) the harness set the party's place (src/kern/n1.asm) */
 #define K_VIEWDIRTY ((u8 *)0x10F3)
 #define K_MAZE ((u8 *)L_MAZE)
 #define K_FLAGS ((u8 *)L_FLAGS)

@@ -152,7 +152,14 @@ void r_press(u8 kind, u8 slot, u8 y, u8 button)
 
     r_clock();
     if ((s16)*K_CELL != r_party_cell) {
-        r_party_moved(r_party_cell);           /* MoveParty's alerts, step N5d */
+#ifndef RULES_HOST
+        if (*H_PLACE) {                         /* (the harness set the place: no step, no script) */
+            *H_PLACE = 0;
+            r_party_cell = (s16)*K_CELL;
+            G->hdr.partyCell = r_party_cell;
+        } else
+#endif
+        r_kernel_move((s16)*K_CELL);            /* the rest of MoveParty: the alerts (step N5d), the scripts (N6) */
     }
     if (kind == 10) {
         r_click_hand(slot, y, button);
@@ -184,6 +191,7 @@ void r_press(u8 kind, u8 slot, u8 y, u8 button)
     if (r_due < *K_TICKS) {
         r_effects();
     }
+    r_level_timer();                            /* RunEffects' last (TickLevelScriptTimer, step N6): every pass */
     r_turn_undead();                            /* TurnUndead, on every pass (step N5f) */
 #ifndef RULES_HOST
     if (*F_ANY || r_flying()) {
@@ -228,6 +236,9 @@ u16 r_test(u8 code, u16 *buf)
     }
     if (code == 131) {
         return r_mtest(buf);
+    }
+    if (code == 135) {
+        return r_stest(buf);                    /* (step N6) the scripts (src/rules/script.c) */
     }
     if (code & 0x80) {
         return r_ptest(buf);

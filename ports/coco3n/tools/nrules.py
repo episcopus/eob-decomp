@@ -47,6 +47,7 @@ BANKS = (
     ("b6", 0x3B, 0x6000, ("combat", "flight", "gcombat"), ()),
     ("b7", 0x3C, 0x6000, ("spells", "gspell"), ()),
     ("b8", 0x3D, 0x6000, ("spellhit", "gspell2", "flash", "keys"), ()),
+    ("b9", 0x1A, 0x6000, ("script",), ()),
 )
 # (step N5e) the banks in pages boot1 runs in ($39 to $3E: docs/MEMORY.md section 9), which START.IMG cannot carry: read
 # from the card after the boot (src/kern/menu.asm mlsave, the card's fifth file, RULES3B.BIN: the page flat)
@@ -67,6 +68,11 @@ SPECS = ((0x00000001, 64), (0x12345678, 100), (0xDEADBEEF, 127), (0x00000000, 1)
 PTEST = 128
 # the clock's check (step N5c, lua/n1.lua N1_TIMED, src/rules/clock.c r_ttest): its random state
 TIMED = 0x0BADF00D
+# the scripts' check (step N6, lua/n1.lua N1_STEST, src/rules/script.c r_stest): its random state
+STEST = 0x5C219700
+STEST_WORDS = ("the INF", "the timer", "the trigger table", "the scripts run", "the maze", "the monsters",
+               "the items", "the flags", "the members", "the lists", "the flights", "the scripts' globals",
+               "the party's cell", "the random state")
 
 
 def rules_inc() -> dict:
@@ -495,9 +501,13 @@ def glevels() -> str:
             + "const u8 g_minit[12][420] = {\n%s\n};\n" % "\n".join(mi))
 
 
+INF_SECTORS = 18             # (step N6) a level's INF in LEVMON.BIN: up to 7,848 bytes (the largest, level 2's, 7,444)
+
+
 def cmd_levmon(o: str) -> int:
     """(step N5g) LEVMON.BIN, the card's eighth file: a sector a level, its 30 monster records of 14 bytes then its
-    speed pairs (16 bytes), as glevels() has them (src/rules/mlevel.c reads them at the level's entry)"""
+    speed pairs (16 bytes), as glevels() has them (src/rules/mlevel.c reads them at the level's entry); then (step N6)
+    the levels' INFs"""
     sys.path.insert(0, str(ROOT / "tools"))
     import nbake
     import nslots
@@ -509,6 +519,16 @@ def cmd_levmon(o: str) -> int:
         if len(sec) != 436:
             raise SystemExit("nrules: level %d's monsters are %d bytes, not 436" % (n, len(sec)))
         out += sec.ljust(512, b"\0")
+    # (step N6) then each level's INF, which the level scripts read (src/rules/script.c ib): INF_SECTORS sectors a
+    # level, each holding 436 of its bytes as k_mread copies them
+    for n in range(1, 13):
+        inf = bytes(nbake.Level(n).inf)
+        if len(inf) > INF_SECTORS * 436:
+            raise SystemExit("nrules: level %d's INF is %d bytes, more than %d sectors hold" % (n, len(inf), INF_SECTORS))
+        for k in range(INF_SECTORS):
+            out += inf[k * 436:(k + 1) * 436].ljust(512, b"\0")
+    if 13 + 12 * INF_SECTORS - 1 > 255:
+        raise SystemExit("nrules: LEVMON.BIN's sectors pass k_mread's byte")
     f = Path(o) / "LEVMON.BIN"
     if not f.exists() or f.read_bytes() != out:
         f.write_bytes(out)
@@ -957,6 +977,40 @@ def cmd_mtest(path: str, fixture: Path) -> int:
     return 1 if bad else 0
 
 
+def cmd_stest(path: str) -> int:
+    """(step N6) the scripts on the CoCo (lua/n1.lua N1_STEST, a session of its own from the boot: src/rules/script.c
+    r_stest on each level in turn, the clock stopped) against the host build's from the saved game the CoCo booted,
+    on the CoCo's mazes and wall flags as each level's pack has them, the INFs the game's own files"""
+    sys.path.insert(0, str(ROOT / "tools"))
+    import nbake
+    import nsave
+
+    cmd_host()
+    fixture = HOST.parent / "fixture.st"
+    fixture.write_bytes(bytes(nsave.state((ROOT.parent.parent / "eob" / "EOBDATA.SAV").read_bytes())))
+    rows = [ln.split() for ln in Path(path).read_text().splitlines() if ln.strip()]
+    if len(rows) != 12 or any(len(r) != 4 + 14 for r in rows):
+        print("nrules: %s is not the scripts' check (%d rows)" % (path, len(rows)))
+        return 1
+    infs = HOST.parent / "stest-infs.bin"
+    infs.write_bytes(b"".join(bytes(nbake.Level(n).inf).ljust(7500, b"\0")[:7500] for n in range(1, 13)))
+    lvs = HOST.parent / "stest-levels.bin"
+    lvs.write_bytes(b"".join(bytes.fromhex(r[2]) + bytes.fromhex(r[3]) + int(r[1]).to_bytes(2, "big") for r in rows))
+    want = [ln.split() for ln in host("stest", "%08x" % STEST, fixture, infs, lvs).splitlines()]
+    bad = runs = 0
+    for row, w in zip(rows, want):
+        got = row[4:]
+        if got != w[1:]:
+            k = next(i for i, (a, b) in enumerate(zip(got, w[1:])) if a != b)
+            print("nrules: the scripts' check on level %s: %s %s on the CoCo, %s on the host build"
+                  % (row[0], STEST_WORDS[k], got[k], w[1 + k]))
+            bad += 1
+        runs += int(got[3], 16)
+    print("nrules: the scripts on the CoCo, twelve levels (%d scripts run; the INFs read from the card), %s the host "
+          "build's" % (runs, "%d differ from" % bad if bad else "the same as"))
+    return 1 if bad else 0
+
+
 def cmd_check(path: str, timed: str | None = None, mtest: str | None = None) -> int:
     sys.path.insert(0, str(ROOT / "tools"))
     import nsave
@@ -1025,6 +1079,11 @@ def main(argv) -> int:
     if what == "timed":
         print("%08x" % TIMED)
         return 0
+    if what == "stest" and len(argv) == 2:
+        print("%08x" % STEST)
+        return 0
+    if what == "stest" and len(argv) == 3:
+        return cmd_stest(argv[2])
     if what == "check" and len(argv) in (3, 4, 5):
         return cmd_check(argv[2], argv[3] if len(argv) >= 4 else None, argv[4] if len(argv) == 5 else None)
     print(__doc__)
