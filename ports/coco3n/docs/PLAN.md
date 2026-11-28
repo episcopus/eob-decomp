@@ -1179,8 +1179,30 @@ Proof (`lua/n1.lua N1_KEYPRESS`: CoCo keys pressed with SHIFT and ALT, logged as
 
 All 427 shots and 216 presses are the model's.
 
-Still to come in N5b7: the camp's keys (its menus and the rules' screens: RunCampMenu's button keys and moves,
-AskYesNo's), and the mouse off (gMouseDisabled: "Mouse is ON", the item cursor, HandleMapKey's keys).
+**N5b7b, the camp's keys (2026-11-27).** RunCampMenu takes a key after DispatchKeyWait (ovl1:1ACD): a button of the
+menu up whose key word is the key is flashed and acts; Esc (6Eh) is the Exit, which from a menu other than the Camp's
+brings the Camp's back (with the rules' box first while the party needs rest); ENTER, SPACE and the keypad's 5 press
+the button lit; the keypad's 8 and 2 move the lit one to the previous or the next selectable button, wrapping, when
+one is lit. The pointer's hover waits until the pointer moves after a key, as the PC's loop passes on a mouse's
+event only.
+
+- **On the CoCo:** `kkey` now also runs in the camp's loop: it maps the inventory's page for `pkey` and the camp's
+  back after. With the camp up, the kernel's own keys (the arrows) are the camp's too: UP and DOWN for the keypad's 8
+  and 2, BREAK for Esc. The camp's loop (`menu.asm mpass`) takes `K_KEY` and `mkey` matches it against `M_KEYS`
+  (each button's key word's low byte, baked by `tools/nui.py menu_bake` between the buttons' records and the
+  strings).
+- **The rules' screens:** `campc.c r_key` (DispatchKeyWait on menus 3 to 5) gives a key that a button of the menu
+  has as 8000h and its node, any other as itself; `r_readkey` takes a key as a press. These are not yet driven by
+  the MAME check (its keys stop at the camp's own menus).
+- **Bugs found:** the key was lost in `mpass` (saving the pointer's place overwrote B); `M_KEYS` pushed the strings
+  34 bytes along while their references assumed them after the buttons' records (now checked by `menu_bake`).
+
+Proof (`N1_KEYPRESS`, the model `nui.camp_pass(key=)`, then a plain pass as after a click): in the camp DOWN, DOWN,
+UP moved the lit button; G opened Game Options; DOWN; BREAK brought the Camp menu back; BREAK left the camp. All 433
+shots and 222 presses are the model's.
+
+Still to come in N5b7: the mouse off (gMouseDisabled: "Mouse is ON", the item cursor, HandleMapKey's keys), about
+1 KB of interface code with no page free for it (section 4.5's budget, docs/MEMORY.md).
 
 ## 5. How each piece is proven
 
@@ -1203,7 +1225,7 @@ The project's rule holds here: evidence or it did not happen, and tools write th
 | N3 | monsters in the view: pictures pre-scaled and pre-mirrored, masked blits; their records and movement | views with monsters against the host's. Done (section 4.3) but the movement, which is the rules' (N5) |
 | M2 | the memory plan's view changes (`docs/MEMORY.md`): decorations as sprites, monsters mirrored while drawn, one window | done: every level at most 34 pages, the same proofs |
 | N4 | the interface: portraits, panels, text and fonts, the pointer (save-under on two screens), the mouse and joystick, the inventory and character screens | the playtests' menus and screens on the CoCo against the host's. Done so far: N4a, the party blocks; N4b, the message window; N4c, the pointer and the mouse; N4d, the inventory; N4e, the character information; N4f, the camp menu's frames and buttons (section 4.4) |
-| N5 | the rules: characters, items, combat, spells, monsters' turns, in native C, with the host build beside the decomp's port | level D passes on the goldens and playtests. First N5.0, the compiler bake-off (section 4.5): CMOC chosen, with its GPLv3 runtime. N5a: the banks (common and switched, farcall), the game state's pages, the kernel's services from C, the page budget; the dice and the first party rules; level D's tool (`tools/nlevd.py`), every checkpoint the same. N5a is done. N5b (section 4.5's table): N5b1 done, the saved game as the state and the kernel's tables from it; N5b2 done, the carried item; N5b3 done, the hands; N5b4 and N5b5 done, the inventory's places and the eat box; N5b6 done, the floor. N5c done: the clock and the timed effects. N5d done: the monsters' turns. N5e's rules done: the party's blows, things in flight (not yet drawn while they fly). N5f's rules done: the spells; the spell panel done. N5g done: the camp's memorizing, praying and resting. N5h done: things in flight, bursts, the cone, the flashes and the flames drawn. Lists 2a and 3a done: the spell panel with the inventory or the information up. Still to come: keyboard play (N5b7) |
+| N5 | the rules: characters, items, combat, spells, monsters' turns, in native C, with the host build beside the decomp's port | level D passes on the goldens and playtests. First N5.0, the compiler bake-off (section 4.5): CMOC chosen, with its GPLv3 runtime. N5a: the banks (common and switched, farcall), the game state's pages, the kernel's services from C, the page budget; the dice and the first party rules; level D's tool (`tools/nlevd.py`), every checkpoint the same. N5a is done. N5b (section 4.5's table): N5b1 done, the saved game as the state and the kernel's tables from it; N5b2 done, the carried item; N5b3 done, the hands; N5b4 and N5b5 done, the inventory's places and the eat box; N5b6 done, the floor. N5c done: the clock and the timed effects. N5d done: the monsters' turns. N5e's rules done: the party's blows, things in flight (not yet drawn while they fly). N5f's rules done: the spells; the spell panel done. N5g done: the camp's memorizing, praying and resting. N5h done: things in flight, bursts, the cone, the flashes and the flames drawn. Lists 2a and 3a done: the spell panel with the inventory or the information up. N5b7a and N5b7b done: the keys through the nodes, the camp's keys. Still to come: the mouse off (N5b7c) |
 | N6 | the level scripts (Westwood's bytecode, 26 opcodes), timers, level state | the scripts' effects equal the decomp's on every level |
 | N7 | camp, rest, saves (native; a host tool imports a PC `EOBDATA.SAV`), character generation | a save from the PC loads and plays the same |
 | N8 | sound (the speaker effects on the DAC, `../coco3/docs/SOUND-STUDY.md`), the intro and the ending (cold, packed) | listened to by the host |

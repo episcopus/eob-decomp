@@ -272,6 +272,6 @@ and the view's draw lists, and art in the level's colours. No page was free, so:
 | the rules | burst.c and gburst.c in the common bank (561 bytes left), fly.c and gfly.c in bank 3 (156), flash.c in bank 8 (814; SelectPartyMember went to bank 5, 61) | |
 | the resident program | 3 bytes more (slotsb, bmap), the stubs | 25 bytes |
 
-What is left for N5b7, N6 to N8: 25 bytes resident, 3 in the effects' page, 525 in the camp's page, 23 in the
-interface's code page, 395 in the inventory's; the rules' banks 61 to 814 bytes each (about 3.8 KB in all). M3's
+What is left for N5b7c, N6 to N8 (after N5b7b, 2026-11-27): 13 bytes resident, 2 in the effects' page, 287 in the
+camp's page, 4 in the interface's code page, 215 in the inventory's; the rules' banks 61 to 695 bytes each (about 2.9 KB in all). M3's
 overlay (rarely run code read from the card) is still the way to find more.

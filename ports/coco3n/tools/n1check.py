@@ -210,9 +210,17 @@ def main(argv) -> int:
                 print("n1check: %s: the pointer is at %s, the stick %s puts it at %s" % (name, ptr, jreq, nui.stick_pointer(*jreq)))
             was = clicker.panel_mode
             if kpress is not None:              # (step N5b7) a key through the nodes (src/rules/keys.c)
-                code = nui.key_code(kpress[0] * 8 + kpress[1], bool(kpress[2] & 1), bool(kpress[2] & 2))
-                want_calls, move = (nui.dispatch_key(nui.screen_nodes(clicker), clicker, code) if code else []), None
-                if clicker.camp is not None:
+                incamp = clicker.camp is not None
+                code = nui.key_code(kpress[0] * 8 + kpress[1], bool(kpress[2] & 1), bool(kpress[2] & 2), camp=incamp)
+                want_calls, move = [], None
+                if incamp:                      # (the camp's loop: src/kern/menu.asm mkey)
+                    if code:
+                        nui.camp_pass(clicker, ptr[0], ptr[1], key=code)
+                        if clicker.camp is not None:    # (and the loop's next pass: the menu asked for built)
+                            nui.camp_pass(clicker, ptr[0], ptr[1])
+                elif code:
+                    want_calls = nui.dispatch_key(nui.screen_nodes(clicker), clicker, code)
+                if not incamp and clicker.camp is not None:
                     nui.camp_pass(clicker, ptr[0], ptr[1])
             elif bt == "0" or clicker.camp is not None:     # a move, or the camp menu's loop up (step N4f)
                 want_calls, move = [], None
@@ -437,26 +445,18 @@ def key_specs():
     """(step N5b7) lua/n1.lua's N1_KEYPRESS, after N1_CLICKS (the map screen up): k:row,col,mods (mods: 1 SHIFT, 2 ALT)
     and c:jx,jy,b. I (the inventory of the member selected), ALT+3 and ALT+2 (F3, F2: members 2 and 1 directly), ALT+6
     (F6: member 5, none: refused), BREAK (Esc: closed); ALT+1 (F1: member 0 selected), SHIFT+ALT+1 (shift F1: the swap,
-    a later step's, ends the walk), Q and 1 (no node), C (the camp) and a click on its Exit"""
+    a later step's, ends the walk), Q and 1 (no node), C (the camp); in the camp (src/kern/menu.asm mkey) DOWN, DOWN, UP
+    (the button lit moved), G (Game Options), DOWN, BREAK (Esc: the Camp's menu again), BREAK (out of the camp)"""
     import nui
 
     def key(name):
         return nui.KEY_MAP.index(name) if isinstance(name, int) else name
 
     i_, q_, c_, one, three, two, six, brk = 9, 17, 3, 33, 35, 34, 38, 50   # the matrix's row * 8 + column
-    seq = [(i_, 0), (three, 2), (two, 2), (six, 2), (brk, 0), (one, 2), (one, 3), (q_, 0), (one, 0), (c_, 0)]
-    out = ["k:%d,%d,%d" % (k // 8, k % 8, m) for k, m in seq]
-    exit_ = nui.camp_tables()[1][6]                     # BTN_EXIT (the camp menu's)
-    best = None
-    for jx in range(64):
-        for jy in range(64):
-            x, y = nui.stick_pointer(jx, jy)
-            if exit_.hit(x, y):
-                dd = (2 * x - 2 * exit_.x - exit_.w) ** 2 + (2 * y - 2 * exit_.y - exit_.h) ** 2
-                if best is None or dd < best[0]:
-                    best = (dd, jx, jy)
-    out.append("c:%d,%d,1" % best[1:])
-    return " ".join(out)
+    up, down, g_ = 27, 28, 7
+    seq = [(i_, 0), (three, 2), (two, 2), (six, 2), (brk, 0), (one, 2), (one, 3), (q_, 0), (one, 0), (c_, 0),
+           (down, 0), (down, 0), (up, 0), (g_, 0), (down, 0), (brk, 0), (brk, 0)]
+    return " ".join("k:%d,%d,%d" % (k // 8, k % 8, m) for k, m in seq)
 
 
 def spell_specs():

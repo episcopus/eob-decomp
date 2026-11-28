@@ -10,20 +10,32 @@ s16 r_cx, r_cy;                                 /* gCursorX, gCursorY */
 
 #ifndef RULES_HOST
 /* DispatchKeyWait(list) on menu 3, 4 or 5's list: a frame, the pointer moved; a left press on one of the menu's nodes
-   (DispatchNodeEvent's box: x to x + w - 1) is 8000h and the node's key, its button's index plus one. Buttons 17 to
+   (DispatchNodeEvent's box: x to x + w - 1) is 8000h and the node's key, its button's index plus one; (step N5b7) so
+   is a key that a node of the menu has as its key word, and any other key is itself. Buttons 17 to
    23 are menu 3's, 24 to 31 menu 4's, 32 and 33 menu 5's (g_bx's 0 to 16) */
 s16 r_key(u8 menu)
 {
     u8 p, k, first, last;
+    u16 key;
 
     p = c_input(1);
     r_cx = (s16)*K_PX;
     r_cy = (s16)*K_PY;
+    first = menu == 3 ? 0 : (menu == 4 ? 7 : 15);
+    last = menu == 3 ? 7 : (menu == 4 ? 15 : 17);
+    key = *K_KEY;                               /* (step N5b7) a key (src/kern/inv.asm pkey): a node whose key word */
+    if (key != 0) {                             /* (+06, or +08 its 100h more) is it, else the key itself */
+        *K_KEY = 0;
+        for (k = first; k < last; k++) {
+            if (g_bk[k] == (u8)key) {
+                return (s16)(0x8000u | (u16)(k + 18));
+            }
+        }
+        return (s16)key;
+    }
     if (p != 1) {
         return 0;
     }
-    first = menu == 3 ? 0 : (menu == 4 ? 7 : 15);
-    last = menu == 3 ? 7 : (menu == 4 ? 15 : 17);
     for (k = first; k < last; k++) {
         if (g_bx[k] <= r_cx && r_cx < g_bx[k] + g_bw[k] && (s16)g_by[k] <= r_cy && r_cy < (s16)g_by[k] + g_bh[k]) {
             return (s16)(0x8000u | (u16)(k + 18));
@@ -35,7 +47,14 @@ s16 r_key(u8 menu)
 /* ReadKey: a press waits (taken); the pointer moved once a frame meanwhile */
 u8 r_readkey(void)
 {
-    return c_input(0) != 0;
+    if (c_input(0) != 0) {
+        return 1;
+    }
+    if (*K_KEY != 0) {                          /* (step N5b7) or a key */
+        *K_KEY = 0;
+        return 1;
+    }
+    return 0;
 }
 
 /* WaitFrames(1): a frame, the pointer moved, a press kept for the next ReadKey */

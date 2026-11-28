@@ -58,13 +58,17 @@ _k_pointer ldx  2,s
 * k_items(lists): the view's item lists (src/rules/floor.c r_post) into the window, through kserv: src/kern/n1.asm
 * kitems, X the lists
 _k_items ldx    2,s
-        ldy     #kitems
+        ldd     #mitems
+        std     K_FXJ
+        ldy     #kfxj
         jmp     kserv
 
 * k_end (step N5c, CheckPartyWiped): the end of the game, k_items' service with no lists (menu.asm mend): a key,
 * then the program again from the saved game. It does not come back
 _k_end  ldx     #0
-        ldy     #kitems
+        ldd     #mitems
+        std     K_FXJ
+        ldy     #kfxj
         jmp     kserv
 
 * k_view_now (step N5d, DrawViewFrame from the rules: a monster's swing, its ranged attack): the view drawn and
@@ -251,18 +255,18 @@ _k_mask ldx     2,s
 
 * k_pointer_off, k_pointer_on: the pointer off the screen on view, and on it again (fx.asm's ops 2 and 3)
 _k_pointer_off ldx #fxoff
-        ldy     #kfx
-        jmp     kserv
+        bra     kfx
 _k_pointer_on ldx #fxon
-        ldy     #kfx
-        jmp     kserv
+        bra     kfx
 fxoff   fcb     2
 fxon    fcb     3
 
 * k_fx(blk) (step N5h): the effects' kernel page (src/kern/fx.asm fxserv, through n1.asm kfx): blk[0] the op, its
 * arguments after
 _k_fx   ldx     2,s
-        ldy     #kfx
+kfx     ldd     #fxserv
+        std     K_FXJ
+        ldy     #kfxj
         jmp     kserv
 
 * k_spell_panel(buf), k_spell_unpanel (step N5f): the spell panel drawn from the rules' rows (src/rules/spellui.c post),
@@ -285,7 +289,9 @@ _k_blocks ldy   #kblk
 * k_mread(buf) (step N5g): level buf[0]'s monster records and speed pairs (436 bytes) from the card into buf
 * (src/kern/menu.asm mlrd, through n1.asm kmrd)
 _k_mread ldx    2,s
-        ldy     #kmrd
+        ldd     #mlrd
+        std     K_FXJ
+        ldy     #kfxj
         jmp     kserv
 
 * MUL168: D = X times B, the low 16 bits (X and U kept). CMOC 0.1.100's arrayIndexMul calls it for an array whose

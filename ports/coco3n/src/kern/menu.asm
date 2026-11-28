@@ -136,10 +136,31 @@ mpass   lda     c_next
         sta     c_cur
         lda     #$FF
         sta     c_next
-@np     ldb     c_prs
+@np     ldd     $1FA9                   (step N5b7) a key (inv.asm pkey: K_KEY), RunCampMenu's: a button to flash
+        beq     @pr                     and act on, or a move of the one to light
+        clr     $1FA9
+        clr     $1FAA
+        clr     c_prs
+        pshs    b
+        ldd     p_x                     (the pointer's place at the key: the hover waits for it to move, as the
+        std     m_kx                    PC's loop passes on a mouse's event only)
+        lda     p_y
+        sta     m_ky
+        lda     #1
+        sta     m_kp
+        puls    b
+        lbsr    mkey
+        cmpa    #$FF
+        beq     @end
+        sta     m_i
+        lbsr    flash
+        lbsr    act
+        bra     @end
+@pr     ldb     c_prs
         clr     c_prs
         cmpb    #1                      a left press (the nodes take only those, flags 1100h) on a button
         bne     @hv
+        clr     m_kp
         clr     m_hov
         lbsr    hit
         cmpa    #$FF
@@ -148,7 +169,16 @@ mpass   lda     c_next
         lbsr    flash
         lbsr    act
         bra     @end
-@hv     lda     #1                      else the selectable button under the pointer, the one to light
+@hv     tst     m_kp                    else the selectable button under the pointer, the one to light (not
+        beq     @hm                     since a key, until the pointer moves)
+        ldd     p_x
+        cmpd    m_kx
+        bne     @hk
+        lda     p_y
+        cmpa    m_ky
+        beq     @end
+@hk     clr     m_kp
+@hm     lda     #1
         sta     m_hov
         lbsr    hit
         cmpa    #$FF
@@ -175,6 +205,81 @@ mpass   lda     c_next
         lda     c_hot
         sta     c_lit
 @x      rts
+
+* mkey (step N5b7): D = a key (the PC's number): RunCampMenu's (ovl1:1ACD) after DispatchKeyWait: a button of the menu
+* up whose key word (+06, or +08 its 100h more) is the key; else Esc (6Eh, gKeyRemapFrom) the Exit (from a menu
+* other than the Camp, the Camp's menu again, after the box while the party needs rest: the rules' r_camp(6)); ENTER,
+* SPACE, the keypad's 5 the one lit; the keypad's 8 and 2 (the CoCo's UP and DOWN) the one to light moved to the
+* previous or the next selectable, wrapping, when one is lit; else nothing (the pointer's hover). A = the button to
+* flash and act on, $FF none
+mkey    stb     m_k
+        lbsr    menu
+        lda     ,x
+        sta     m_i
+        lda     1,x
+        sta     m_n
+@b      ldx     #M_KEYS
+        ldb     m_i
+        lda     b,x
+        beq     @bn
+        cmpa    m_k
+        bne     @bn
+        lda     m_i
+        rts
+@bn     inc     m_i
+        dec     m_n
+        bne     @b
+        lda     m_k
+        cmpa    #$6E
+        bne     @c
+        lda     #6
+        tst     c_cur
+        beq     @r
+        lbsr    mr
+        clr     c_next
+        bra     @no
+@c      cmpa    #$2B
+        beq     @l
+        cmpa    #$3D
+        beq     @l
+        cmpa    #$61
+        bne     @m
+@l      lda     c_lit
+@r      rts
+@m      ldb     #1
+        cmpa    #$62
+        beq     @mv
+        ldb     #-1
+        cmpa    #$60
+        bne     @no
+@mv     stb     m_t2                    the step
+        lbsr    menu
+        lda     c_lit
+        cmpa    #$FF
+        beq     @no
+@s      adda    m_t2                    the next selectable, wrapping within the menu's buttons
+        cmpa    ,x
+        bge     @lo
+        adda    1,x
+@lo     pshs    a
+        lda     ,x
+        adda    1,x
+        cmpa    ,s
+        puls    a
+        bgt     @hi
+        suba    1,x
+@hi     pshs    a,x
+        ldb     #12
+        mul
+        addd    #M_DEFS
+        tfr     d,x
+        ldb     4,x
+        puls    a,x
+        bitb    #2
+        beq     @s
+        sta     c_hot
+@no     lda     #$FF
+        rts
 
 * flash: button m_i pressed: the one lit let go, m_i drawn pressed, 5 frames, drawn let go and lit
 flash   lda     #1
@@ -974,6 +1079,9 @@ m_dir   FCB     0
 m_cn    FCB     0
 m_pg    FCB     0                       the page drawn on
 m_lf    FDB     0                       the frame the pointer last moved at
+m_kx    FDB     0                       (step N5b7) the pointer's place at a key, and 1 while it has not moved
+m_ky    FCB     0
+m_kp    FCB     0
 m_n2    FCB     0
 mblky   FCB     2,$36,$6A               gMemberBoxTop: the members' blocks' first lines, by row
 

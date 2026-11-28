@@ -858,12 +858,14 @@ pk_kd           EQU     $0FE3           a key: its row * 8 + its column, then it
 pk_code         EQU     $0FE4
 pk_btn          EQU     $0FE6           the rows the joystick's buttons hold low in every column
 K_KEY           EQU     $1FA9           the key for the rules (word, 0 none: src/rules/rules.h K_KEY)
+c_on            EQU     $1FA1           menu.inc's: the camp's loop up
 K_SMODE         EQU     $1EFD
 
 * pkey: the end of ptick's frame with no press (src/kern/ptr.asm): a key newly down, as the PC's key number (the AT
 * keyboard's: I_KMAP, tools/nui.py KEY_MAP; SHIFT adds 100h, ALT with 1 to 6 gives F1 to F6), left for the rules
-* (K_KEY), which offer it to the nodes of the list the screen has as DispatchNodeEvent does (src/rules/keys.c). The
-* kernel's own keys (the arrows, F1 and F2, N and P, SPACE but with the spell panel up) are not left. A = 0
+* (K_KEY), which offer it to the nodes of the list the screen has as DispatchNodeEvent does (src/rules/keys.c), or for
+* the camp's loop (menu.asm). The kernel's own keys (the arrows, F1 and F2, N and P, SPACE but with the spell panel up)
+* are left only while the camp's loop runs (the kernel's loop does not then). A = 0
 pkey    lda     #$FF
         sta     $FF02
         lda     $FF00
@@ -912,10 +914,14 @@ pkey    lda     #$FF
         ldb     pk_kd
         lda     b,x
         lbeq    @no
-        cmpb    #3*8+7                  SPACE: the kernel's door, but with the spell panel up
-        bne     @nsp
+        bpl     @nsp                    80h: the kernel's own (N, P, the arrows, F1, F2, SPACE), but in the camp's
+        tst     c_on                    loop, and SPACE with the spell panel up (the kernel's door then not)
+        bne     @kc
+        cmpb    #3*8+7
+        lbne    @no
         tst     K_SMODE
         lbeq    @no
+@kc     anda    #$7F
 @nsp    clr     pk_code
         sta     pk_code+1
         lda     pk_now+7                SHIFT (column 7, row 6): 100h

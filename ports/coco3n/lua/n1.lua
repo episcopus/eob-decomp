@@ -370,6 +370,10 @@ local function keypress(r, c, mods)
   local clk = sp:read_u8(0x1B09)
   for i = #fs, 1, -1 do fs[i]:set_value(1); emu.wait(0.02) end
   emu.wait(0.1)
+  if os.getenv("N1_DEBUG") then
+    print(string.format("key %d,%d,%d: K_KEY %02x%02x kd %02x code %02x%02x c_on %d", r, c, mods, sp:read_u8(0x1FA9),
+      sp:read_u8(0x1FAA), sp:read_u8(0x0FE3), sp:read_u8(0x0FE4), sp:read_u8(0x0FE5), sp:read_u8(0x1FA1)))
+  end
   for _, f in ipairs(fs) do f:clear_value() end
   emu.wait(0.2)
   panelwait()
@@ -381,6 +385,10 @@ local function keypress(r, c, mods)
   until sp:read_u8(0xF1) == drawn
   n = n + 1
   local cc, dd, lv = state()
+  if os.getenv("N1_DEBUG") then
+    print(string.format("  after: camp on %d cur %d next %d lit %d hot %d K_KEY %02x%02x", sp:read_u8(0x1FA1),
+      sp:read_u8(0x1FA3), sp:read_u8(0x1FA4), sp:read_u8(0x1FA5), sp:read_u8(0x1FA6), sp:read_u8(0x1FA9), sp:read_u8(0x1FAA)))
+  end
   local calls = {}
   for i = 0, math.min(sp:read_u8(0x1B0A), 8) - 1 do calls[#calls + 1] = tostring(sp:read_u8(0x1B0B + i)) end
   local name = string.format("%02d-KEY.png", n)

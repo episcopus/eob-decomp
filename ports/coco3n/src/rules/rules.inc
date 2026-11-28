@@ -45,6 +45,7 @@ F_CELL          EQU     $0101           word: the party's cell the post is for
 F_DIR           EQU     $0103           and its facing
 F_N             EQU     $0104           the sprites posted
 F_LIST          EQU     $0105           8 bytes each (10): the slot, the picture's entry (I_PICS), $80 mirrored, x, y
+K_FXJ           EQU     $1FAB           (step N5b7) the routine of the effects' page n1.asm kfxj jumps to (word)
 F_SNAP          EQU     $0158           (the harness's: a burst paused after this pass, src/rules/burst.c)
 F_PAUSE         EQU     $0159           (and while paused, 1 before the first pass, 2 after that one)
 F_EVICT         EQU     $015A           (fx.asm mevict: the pictures' cache emptied; the rules post the floor again)

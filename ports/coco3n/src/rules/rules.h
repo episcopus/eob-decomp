@@ -363,6 +363,7 @@ extern const u8 g_camp_msg[];
 extern const u16 g_camp_at[60];
 extern const s8 g_cbits[15];
 extern const s16 g_bx[17];
+extern const u8 g_bk[17];                 /* (step N5b7) the buttons' keys' low bytes */
 extern const s16 g_bw[17];
 extern const u8 g_by[17];
 extern const u8 g_bh[17];

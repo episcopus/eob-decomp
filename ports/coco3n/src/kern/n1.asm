@@ -20,7 +20,8 @@
 *   $1A00-$1AFF  the harness's message (H_TBUF); $1B00-$1ED2 the pointer's state (ptr.asm)
 *   $1F00-$1F9B  the party's character information (inv.inc INFO); $1FA0-$1FA6 the camp menu's (menu.inc)
 *   $1FA7-$1FA8  mrules' return (step N5g); $1FC0-$1FFF  a message from the rules (src/rules/rules.inc K_MBUF,
-*                k_msg); $1FA9 to $1FAF free
+*                k_msg); $1FA9-$1FAA a key for the rules (step N5b7: inv.asm pkey), $1FAB-$1FAC the effects' page's
+*                routine kfxj jumps to (K_FXJ); $1FAD to $1FAF free
 *   $2000-$5FFF  the level's tables (physical $20, $21); while the interface draws, $2000 the interface's
 *                data page (PHYS_UI) with its banked code at $3800 (text.asm, ptr.asm), $4000 the
 *                inventory's page (PHYS_UIC, $29: inv.asm and its data, mapped by bank) or a shape's page
@@ -60,9 +61,8 @@
         IMPORT  pinit,ptick,pnew,pold,pshoff,pshon,pcut,mitems,mlsave
         IMPORT  mcamp,spanel,sclose,mserv,mlrd
         EXPORT  mrules
-        EXPORT  rcall,slots,monst,span,kfx,slotsb,bmap,ovl,spr,kkey
+        EXPORT  rcall,slots,monst,span,kfxj,slotsb,bmap,ovl,spr,kkey
         IMPORT  pkey
-        IMPORT  fxserv
         EXPORT  mpanel
         IMPORT  iinit,idraw,irest,itails
 u_scr           EQU     $103D           ui.asm's: the screen the interface draws on
@@ -707,9 +707,9 @@ kserv   lda     R_CUR
 
 * kitems: the rules' k_items (src/rules/rcom.asm, through kserv): X = the view's item lists (src/rules/floor.c
 * r_post), copied into the window by fx.asm mitems (in the effects' page, mapped at $4000 for it)
-kitems  lda     #PHYS_FX
-        sta     $FFA2
-        jmp     mitems
+kfxj    lda     #PHYS_FX                (step N5h) the rules' k_items, k_end, k_mread, k_fx: the effects' page
+        sta     $FFA2                   (src/kern/fx.asm) at $4000, then the routine there the rules named (mitems,
+        jmp     [$1FAB]                 mlrd, fxserv: K_FXJ), through kserv (src/rules/rcom.asm)
 
 * kspan, kspoff (step N5f): the rules' k_spell_panel and k_spell_unpanel (src/rules/rcom.asm, through kserv): the spell
 * panel drawn from X's rows, or the area under it put back (menu.asm spanel, sclose, in the camp's page at $4000)
@@ -726,9 +726,6 @@ kspoff  lda     #PHYS_MENU
 kcamp   lda     #PHYS_MENU
         sta     $FFA2
         jmp     mserv
-kmrd    lda     #PHYS_FX                (step N5g) the rules' k_mread: fx.asm mlrd
-        sta     $FFA2
-        jmp     mlrd
 mrules  ldd     ,s++
         std     M_RET
         lbsr    rcall
@@ -768,19 +765,20 @@ rmap    pshs    a
         stb     <curpg
         rts
 
-* kkey (step N5b7): the end of ptick's frame with no press (src/kern/ptr.asm): a key for the rules (inv.asm pkey, in
-* the inventory's page, which bank maps at $4000), but while the camp's loop runs (its page there instead: c_on)
-kkey    tst     c_on
-        bne     @z
-        jmp     pkey
-@z      clra
+* kkey (step N5b7): the end of ptick's frame with no press (src/kern/ptr.asm): a key for the rules or the camp's loop
+* (inv.asm pkey, in the inventory's page, which bank maps at $4000; while the camp's loop runs, c_on, its page is
+* there: mapped back after)
+kkey    lda     #PHYS_UIC               (the camp's page there then: inv.asm's mapped for pkey, and back)
+        sta     $FFA2
+        jsr     pkey
+        ldb     #PHYS_UIC
+        tst     c_on
+        beq     @s
+        ldb     #PHYS_MENU
+@s      stb     $FFA2
+        clra
         rts
 
-* kfx (step N5h): the rules' k_fx (src/rules/rcom.asm, through kserv): X = their block, fx.asm fxserv (the
-* effects' page at $4000)
-kfx     lda     #PHYS_FX                (step N5h) the rules' k_fx: fx.asm fxserv
-        sta     $FFA2
-        jmp     fxserv
 
 * rtest: the harness's checks of the rules (H_RUL, lua/n1.lua N1_RULES): the random state set from the four bytes at
 * H_TBUF (big-endian), then for H_RUL 1 to 127, H_RUL rolls of r_selftest's dice into H_TBUF as words; for 128,

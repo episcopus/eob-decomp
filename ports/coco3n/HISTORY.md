@@ -628,3 +628,24 @@ die! Rest anyway?", "Someone is still injured. Rest until healed?"). The compari
 screen and rest of five new scenes, each replaying the PC's own clicks. Memory was the hard part: the screens are
 10.6 KB of code and text and no page was free, so the twelve levels' monster lists, which are read only when a level
 is entered, moved to the card, as the levels themselves are. A rest of 16 hours takes the CoCo about 12 seconds.
+
+## N5b7: playing with the keyboard (2026-11-27)
+
+The port now takes the PC's keys, not just the pointer on the joystick. On the PC a key goes to the same list of
+on-screen buttons a mouse click goes to, and the button that has that key acts as if it was clicked. The CoCo does
+the same now: I opens the inventory of the selected member, BREAK (the Esc key) closes it, and C opens the camp. The
+CoCo does not have F1 to F6 keys, so ALT with 1 to 6 does what they do on the PC, selecting one of the party members
+directly. The PC has a quirk where F1 and F2 select an empty place without checking, so I have kept that as well.
+
+In the camp, a button's letter presses it, the up and down arrows move the lit button, and ENTER or SPACE press the
+lit one. BREAK goes back to the Camp menu, and from there out of the camp.
+
+The bugs of the day: the key was read and then lost, because saving the position of the pointer wiped the register
+that held it; the table of the buttons' keys pushed the camp's labels 34 bytes along, so the menus came out garbled;
+and for a while I was testing an old disk image, as the emulator reads a hard disk file the build had not refreshed.
+
+I checked it in the emulator against my model of the PC's code: every key did what the PC does and every screenshot
+matched.
+
+There is still more keyboard work to do: playing with the mouse turned off (the PC's "Mouse is ON" switch, and the
+keyboard cursor for items). That is about 1 KB of interface code I don't have room for yet.

@@ -58,8 +58,8 @@ ENTRIES = ("r_srand", "r_rand", "r_roll", "r_selftest", "r_ptest", "r_sync", "r_
 GENERATED = ("gdata", "gnames", "gfloor", "gmons", "glevels", "gcombat", "gspell", "gspell2", "gcamp", "gcampc",
              "gslots", "gfly", "gburst", "gkeys")
 # the kernel's addresses the rules' assembly uses (src/rules/rcom.asm)
-KERNEL = ("kserv", "umsg", "kptr", "kitems", "draw", "irq", "firq", "kspan", "kspoff", "kcamp", "kblk", "kmrd",
-          "rcall", "slots", "monst", "span", "kfx", "slotsb", "bmap", "ovl")
+KERNEL = ("kserv", "umsg", "kptr", "draw", "irq", "firq", "kspan", "kspoff", "kcamp", "kblk",
+          "rcall", "slots", "monst", "span", "kfxj", "slotsb", "bmap", "ovl", "mitems", "mlrd", "fxserv")
 SECTIONS = ("code", "rodata", "rwdata", "initgl")
 CALLS = ("LBSR", "JSR")
 SPECS = ((0x00000001, 64), (0x12345678, 100), (0xDEADBEEF, 127), (0x00000000, 1), (0x7FFFFFFF, 40),
@@ -677,6 +677,7 @@ def gcamp() -> tuple[str, str]:
             + "const u8 g_by[%d] = {%s};\n" % (last - first, lst(defs[i].y for i in range(first, last)))
             + "const u8 g_bh[%d] = {%s};\n" % (last - first, lst(defs[i].h for i in range(first, last)))
             + "const u8 g_bf[%d] = {%s};\n" % (last - first, lst(defs[i].flags & 0xFF for i in range(first, last)))
+            + "const u8 g_bk[%d] = {%s};\n" % (last - first, lst(defs[i].key & 0xFF for i in range(first, last)))
             + "const s16 g_frame[24] = {%s};\n" % lst(v for r in rects for v in r)
             + "const s8 g_frame_col[32] = {%s};\n" % lst(nslots.sbytes(0x1CE7, 32)))
 
@@ -762,6 +763,8 @@ def gkeys() -> str:
             if n.flags & nui.NODE_INACTIVE:
                 continue
             kind, arg = t[9 * i + 7], t[9 * i + 8]
+            if kind == 2:                       # (the moves' keypad keys: no CoCo key is one outside the camp)
+                continue
             if n.callback in ("next", "prev"):
                 arg = n.slot
             for k, right in ((n.key06, 0), (n.key08, 0x80)):

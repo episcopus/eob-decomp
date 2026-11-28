@@ -1476,10 +1476,14 @@ def dispatch_click(nodes, g: Game, x: int, y: int, button: int, handler: int = 0
     return calls, move
 
 
-def key_code(key: int, shift: bool = False, alt: bool = False) -> int:
-    """(step N5b7) the PC's key number src/kern/inv.asm pkey makes of a CoCo key (its matrix row * 8 + column): KEY_MAP,
-    ALT with 1 to 6 F1 to F6 (70h to 75h), SHIFT 100h; 0 none"""
+def key_code(key: int, shift: bool = False, alt: bool = False, camp: bool = False, panel: bool = False) -> int:
+    """(step N5b7) the PC's key number src/kern/inv.asm pkey makes of a CoCo key (its matrix row * 8 + column): KEY_MAP
+    (the kernel's own only in the camp's loop, SPACE also with the spell panel up), ALT with 1 to 6 F1 to F6 (70h to
+    75h), SHIFT 100h; 0 none"""
     k = KEY_MAP[key]
+    if k & KERNEL_KEY and not (camp or (key == SPACE_KEY and panel)):
+        return 0
+    k &= 0x7F
     if k == 0:
         return 0
     if alt and 2 <= k <= 7:
@@ -1681,7 +1685,7 @@ def camp_rest(g: Game):
     g.msgs.append(None)
 
 
-def camp_pass(g: Game, x: int, y: int, press: bool = False):
+def camp_pass(g: Game, x: int, y: int, press: bool = False, key: int = 0):
     """one pass of RunCampMenu's loop with the pointer at (x, y) and, when `press`, the left button just
     pressed: the menu asked for built (the first button to light when the menu is another); a press on a
     button flashes it and acts; else the selectable button under the pointer is the one to light; then it is
@@ -1696,8 +1700,30 @@ def camp_pass(g: Game, x: int, y: int, press: bool = False):
             c.hot, c.lit = menu_buttons(c.next)[0], None
         c.cur, c.next = c.next, -1
     hit = None
+    defs = camp_tables()[1]
     if press:
-        hit = next((i for i in menu_buttons(c.cur) if camp_tables()[1][i].hit(x, y)), None)
+        c.key_at = None
+        hit = next((i for i in menu_buttons(c.cur) if defs[i].hit(x, y)), None)
+    elif key:                                   # (step N5b7) a key, src/kern/menu.asm mkey
+        c.key_at = (x, y)
+        hit = next((i for i in menu_buttons(c.cur) if defs[i].key and key in (defs[i].key, defs[i].key + 0x100)),
+                   None)
+        k = key & 0xFF
+        if hit is None and k == 0x6E:           # Esc: the Exit (gKeyRemapFrom)
+            if c.cur == MENU_CAMP:
+                hit = 6
+            else:
+                c.next = MENU_CAMP
+        elif hit is None and k in (0x2B, 0x3D, 0x61):
+            hit = c.lit
+        elif hit is None and k in (0x60, 0x62) and c.lit is not None:
+            bs = menu_buttons(c.cur)
+            i = bs.index(c.lit)
+            while True:
+                i = (i + (1 if k == 0x62 else -1)) % len(bs)
+                if defs[bs[i]].flags & 2:
+                    break
+            c.hot = bs[i]
     if hit is not None:
         draw_list_node(c.page, g, c.lit, 0, 0, 1)
         draw_list_node(c.page, g, hit, 1, 1, 1)
@@ -1724,9 +1750,10 @@ def camp_pass(g: Game, x: int, y: int, press: bool = False):
         elif hit == 14:
             g.bar_graphs_on = int(not g.bar_graphs_on)
             c.next = MENU_PREFS
-    else:
+    elif not key and getattr(c, "key_at", None) != (x, y):
+        c.key_at = None                         # (the hover waits for the pointer to move after a key)
         for i in menu_buttons(c.cur):
-            d = camp_tables()[1][i]
+            d = defs[i]
             if not g.mouse_disabled and d.flags & 2 and d.over(x, y):
                 c.hot = i
                 break
@@ -1790,15 +1817,18 @@ def node_table(nodes) -> bytes:
     return out
 
 
-# (step N5b7) the CoCo's keys, by the matrix's row * 8 + column, as the PC's key numbers (the AT keyboard's; 0 none, or
-# the kernel's own: N, P, the arrows, F1, F2; SPACE is the kernel's door but with the spell panel up): src/kern/inv.asm
-KEY_MAP = (0, 31, 50, 48, 33, 19, 34, 35,           # @ A B C D E F G
-           36, 24, 37, 38, 39, 52, 0, 25,           # H I J K L M (N) O
-           0, 17, 20, 32, 21, 23, 49, 18,           # (P) Q R S T U V W
-           47, 22, 46, 0, 0, 0, 0, 61,              # X Y Z (the arrows) SPACE
-           11, 2, 3, 4, 5, 6, 7, 8,                 # 0 to 7
-           9, 10, 41, 40, 53, 12, 54, 55,           # 8 9 : ; , - . /
-           43, 0, 110, 0, 0, 0, 0, 0)               # ENTER CLEAR BREAK (ALT CTRL F1 F2 SHIFT)
+# (step N5b7) the CoCo's keys, by the matrix's row * 8 + column, as the PC's key numbers (the AT keyboard's; 0 none);
+# with 80h the kernel's own outside the camp's loop (N, P, the arrows, F1, F2; SPACE but with the spell panel up), which
+# it stands for while the camp's loop runs: N, P, the keypad's 8, 2, 4, 6 (its moves), F1, F2: src/kern/inv.asm pkey
+KERNEL_KEY = 0x80
+KEY_MAP = (0, 31, 50, 48, 33, 19, 34, 35,                       # @ A B C D E F G
+           36, 24, 37, 38, 39, 52, 51 | 0x80, 25,               # H I J K L M N O
+           26 | 0x80, 17, 20, 32, 21, 23, 49, 18,               # P Q R S T U V W
+           47, 22, 46, 96 | 0x80, 98 | 0x80, 92 | 0x80, 102 | 0x80, 61 | 0x80,   # X Y Z UP DOWN LEFT RIGHT SPACE
+           11, 2, 3, 4, 5, 6, 7, 8,                             # 0 to 7
+           9, 10, 41, 40, 53, 12, 54, 55,                       # 8 9 : ; , - . /
+           43, 0, 110, 0, 0, 112 | 0x80, 113 | 0x80, 0)         # ENTER CLEAR BREAK (ALT CTRL) F1 F2 (SHIFT)
+SPACE_KEY = 3 * 8 + 7
 
 
 def key_table(nodes) -> bytes:
@@ -2126,7 +2156,7 @@ def menu_bake(g: Game, lv=None):
     put("M_FONT", b"".join(r[0:1] for c in range(128) for r in f.rows(c)))
     nbtn = menus[5][2] + menus[5][3]
     strings = bytearray()
-    sbase = at + 5 * 6 + 12 * nbtn
+    sbase = at + 5 * 6 + 13 * nbtn          # (M_MENUS, M_DEFS, M_KEYS: the strings after them)
 
     def sref(t: bytes) -> int:
         if t not in strs:
@@ -2172,6 +2202,9 @@ def menu_bake(g: Game, lv=None):
             continue
         rec += bytes([d.x, d.y, d.w, d.h, d.flags & 0xFF, pref, d.x + lx, d.y + ly]) + struct.pack(">HH", on, off)
     put("M_DEFS", rec)
+    put("M_KEYS", bytes(d.key & 0xFF for d in defs[:nbtn]))     # (step N5b7) each button's key word's low byte
+    if MENU_BASE + at != strs[next(iter(strs))]:
+        raise SystemExit("nui: the camp menu's strings are not where their references point")
     put("M_STR", bytes(strings))
     put("M_WIN", bytes(CAMP_WINDOW))
     put("M_MWIN", b"".join(bytes(CAMP_WINDOW if menus[m][1] == 10 else MSG_BOX) for m in range(6)))
