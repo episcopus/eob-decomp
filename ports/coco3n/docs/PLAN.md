@@ -1113,6 +1113,36 @@ Not done:
   needing more than the cache holds still drops some.
 - A burst's time on the CoCo is not measured yet.
 
+**Lists 2a and 3a (2026-11-27).** The spell panel with the inventory or the character information up. The PC's
+lists (BuildList2 and BuildList3 with gFlag set: gTable2a ds:52DA, gTable3a ds:528E):
+
+- **2a** is the inventory's list 2b with the panel's nodes after its first, less the panel's two key nodes. For
+  every press that is what the CoCo already walks: the panel's fourteen (`I_NSP`) before list 2b. The two key nodes
+  have no size, so no press reaches them, and no node of the panel meets one of 2b's (or 1b's: list 1a the same).
+  `tools/nui.py check_lists` proves both at every bake.
+- **3a** is list 3b without its own spell menu's twelve nodes and its eat box, and without the panel's. While the
+  panel is up, the information screen's spell nodes and eat box answer nothing, and the panel itself takes no press
+  until the screen is left.
+  - The CoCo keeps list 3b with those thirteen last (`nui.py info_nodes_coco`, proven to change no press: no box of
+    theirs meets another), so list 3a is its first 19.
+  - `src/kern/ptr.asm` walks that, and not the panel's nodes, when the rules' K_SMODE is 1 and the information is
+    up.
+
+Found on the way: K_SMODE ($1EFD) was never cleared at the boot (RAM above $0100 keeps what Disk BASIC left), so
+the CoCo could start as if a panel were up; `r_boot` clears it now.
+
+Proof: the MAME check's new clicks (lua/n1.lua N1_SPELLS: a click made with K_SMODE set, the model told so),
+against the model (`nui.screen_nodes` with the panel up):
+
+- the information opened from member 0's face;
+- with the panel up, its eat box and its first tab called nothing, and its corner went back to the inventory;
+- the inventory's eat box was taken as list 2a's;
+- then the portrait closed the inventory.
+
+All 416 shots and 205 clicks (the seven new ones among them) are the model's, and the rules' checks the host build's.
+
+Not done: the keys (N5b7), which list 2a's two key nodes are for.
+
 ## 5. How each piece is proven
 
 The project's rule holds here: evidence or it did not happen, and tools write the verdicts.
@@ -1134,7 +1164,7 @@ The project's rule holds here: evidence or it did not happen, and tools write th
 | N3 | monsters in the view: pictures pre-scaled and pre-mirrored, masked blits; their records and movement | views with monsters against the host's. Done (section 4.3) but the movement, which is the rules' (N5) |
 | M2 | the memory plan's view changes (`docs/MEMORY.md`): decorations as sprites, monsters mirrored while drawn, one window | done: every level at most 34 pages, the same proofs |
 | N4 | the interface: portraits, panels, text and fonts, the pointer (save-under on two screens), the mouse and joystick, the inventory and character screens | the playtests' menus and screens on the CoCo against the host's. Done so far: N4a, the party blocks; N4b, the message window; N4c, the pointer and the mouse; N4d, the inventory; N4e, the character information; N4f, the camp menu's frames and buttons (section 4.4) |
-| N5 | the rules: characters, items, combat, spells, monsters' turns, in native C, with the host build beside the decomp's port | level D passes on the goldens and playtests. First N5.0, the compiler bake-off (section 4.5): CMOC chosen, with its GPLv3 runtime. N5a: the banks (common and switched, farcall), the game state's pages, the kernel's services from C, the page budget; the dice and the first party rules; level D's tool (`tools/nlevd.py`), every checkpoint the same. N5a is done. N5b (section 4.5's table): N5b1 done, the saved game as the state and the kernel's tables from it; N5b2 done, the carried item; N5b3 done, the hands; N5b4 and N5b5 done, the inventory's places and the eat box; N5b6 done, the floor. N5c done: the clock and the timed effects. N5d done: the monsters' turns. N5e's rules done: the party's blows, things in flight (not yet drawn while they fly). N5f's rules done: the spells; the spell panel done. N5g done: the camp's memorizing, praying and resting. N5h done: things in flight, bursts, the cone, the flashes and the flames drawn. Still to come: keyboard play (N5b7), and the spell panel with the inventory or the character information up (lists 2a, 3a) |
+| N5 | the rules: characters, items, combat, spells, monsters' turns, in native C, with the host build beside the decomp's port | level D passes on the goldens and playtests. First N5.0, the compiler bake-off (section 4.5): CMOC chosen, with its GPLv3 runtime. N5a: the banks (common and switched, farcall), the game state's pages, the kernel's services from C, the page budget; the dice and the first party rules; level D's tool (`tools/nlevd.py`), every checkpoint the same. N5a is done. N5b (section 4.5's table): N5b1 done, the saved game as the state and the kernel's tables from it; N5b2 done, the carried item; N5b3 done, the hands; N5b4 and N5b5 done, the inventory's places and the eat box; N5b6 done, the floor. N5c done: the clock and the timed effects. N5d done: the monsters' turns. N5e's rules done: the party's blows, things in flight (not yet drawn while they fly). N5f's rules done: the spells; the spell panel done. N5g done: the camp's memorizing, praying and resting. N5h done: things in flight, bursts, the cone, the flashes and the flames drawn. Lists 2a and 3a done: the spell panel with the inventory or the information up. Still to come: keyboard play (N5b7) |
 | N6 | the level scripts (Westwood's bytecode, 26 opcodes), timers, level state | the scripts' effects equal the decomp's on every level |
 | N7 | camp, rest, saves (native; a host tool imports a PC `EOBDATA.SAV`), character generation | a save from the PC loads and plays the same |
 | N8 | sound (the speaker effects on the DAC, `../coco3/docs/SOUND-STUDY.md`), the intro and the ending (cold, packed) | listened to by the host |

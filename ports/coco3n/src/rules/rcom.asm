@@ -114,6 +114,7 @@ _r_boot pshs    u
         sta     $FF93
         lda     $FF92
         lda     $FF93
+        clr     $1EFD                   (K_SMODE: no spell panel up; RAM above $0100 is not cleared at the boot)
         ldx     #F_ANY                  (step N5h) nothing in flight posted, and the low code where the slot pass
 @lz     clr     ,x+                     calls it
         cmpx    #LOWC

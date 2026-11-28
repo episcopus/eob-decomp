@@ -1338,6 +1338,40 @@ def info_nodes():
     return map_nodes(0x53C6, 32)
 
 
+def info_nodes_coco():
+    """(step N5h+, lists 2a and 3a) list 3b as the CoCo keeps it (I_NODES3): its spell menu's twelve nodes and the eat
+    box (1 to 13) last, so that list 3a (BuildList3 with gFlag set, ds:528E: the spell panel up while the character
+    information is) is its first 19, which src/kern/ptr.asm walks then. No box of those 13 meets another node's, so the
+    order changes where no press goes (nui.py checks both)"""
+    n = info_nodes()
+    out = [n[0]] + n[14:] + n[1:14]
+    box = lambda m: (m.x, m.x + m.w, m.y, m.y + m.h)      # noqa: E731
+    meets = lambda a, b: a[0] < b[1] and b[0] < a[1] and a[2] < b[3] and b[2] < a[3]   # noqa: E731
+    if any(meets(box(a), box(b)) for a in n[1:14] for b in [n[0]] + n[14:]):
+        raise SystemExit("nui: a node of list 3b's spell menu meets another")
+    if [vars(m) for m in out[:19]] != [vars(m) for m in map_nodes(0x528E, 19)]:
+        raise SystemExit("nui: list 3a is not list 3b's first node and its last eighteen")
+    return out
+
+
+def check_lists():
+    """(lists 1a and 2a) src/kern/ptr.asm walks the spell panel's fourteen nodes (I_NSP) before list 1b's or 2b's:
+    the PC's lists 1a and 2a (ds:5102, ds:52DA) are 1b's or 2b's first node, the panel's (2a without its two key
+    nodes, 11 and 12, which have no size: no press reaches them), then the rest; the same for every press as long
+    as no node of the panel meets one of the screen's"""
+    sp = spell_nodes()
+    box = lambda m: (m.x, m.x + m.w, m.y, m.y + m.h)      # noqa: E731
+    meets = lambda a, b: a[0] < b[1] and b[0] < a[1] and a[2] < b[3] and b[2] < a[3]   # noqa: E731
+    for name, table, count, screen, panel in (("1a", 0x5102, 52, map_nodes(), sp), ("2a", 0x52DA, 59, inventory_nodes(),
+                                                                                    sp[:11] + [sp[13]])):
+        if [vars(m) for m in map_nodes(table, count)] != [vars(m) for m in [screen[0]] + panel + screen[1:]]:
+            raise SystemExit("nui: list %s is not its screen's first node, the panel's and the rest" % name)
+        if any(meets(box(a), box(b)) for a in sp for b in screen):
+            raise SystemExit("nui: a node of the spell panel meets one of list %s's screen" % name)
+    if any(m.w or m.h for m in sp[11:13]):
+        raise SystemExit("nui: the spell panel's key nodes have a size")
+
+
 def spell_nodes():
     """(step N5f) list 1a's nodes that list 1b lacks: the spell panel's five tabs, six rows, two keys' and ABORT
     (gTable1a, ds:5102: its first is 1b's, these the next fourteen)"""
@@ -1350,8 +1384,15 @@ def target_nodes():
 
 
 def screen_nodes(g: Game):
-    """the list the screen has: 1b on the map screen, 2b while the inventory is up, 3b the character information"""
-    return {1: inventory_nodes, 2: info_nodes}.get(g.panel_mode, map_nodes)()
+    """the list the screen has: 1b on the map screen, 2b while the inventory is up, 3b the character information (in
+    the CoCo's order: info_nodes_coco); with the spell panel up (g.spell_panel 1), 3a (3b's first 19); with 1b or
+    2b src/kern/ptr.asm walks the panel's fourteen first (lists 1a and 2a: their two key nodes no press reaches, and
+    no node of the panel meets one of the screen's), a press on one the rules' (N5f), so a click the model takes
+    reaches none of them (n1check.py checks)"""
+    nodes = {1: inventory_nodes, 2: info_nodes_coco}.get(g.panel_mode, map_nodes)()
+    if getattr(g, "spell_panel", 0) == 1 and g.panel_mode == 2:     # (list 3a: the spell panel up, gFlag)
+        return nodes[:19]
+    return nodes
 
 
 def wall_ahead_handler(lv, cell: int, d: int) -> int:
@@ -1906,8 +1947,9 @@ def ui_bake(lv, save: bytes, top, bottom, view, play: bytes, screen: bytes):
     # the character information's (step N4e): list 3b, the class slots, the names (the party's inventories and
     # information are the rules' since N5b: src/rules/sync.c, against inventory_record and info_record by
     # tools/nrules.py sync)
-    raw(5, "I_NODES3", node_table(info_nodes()))
+    raw(5, "I_NODES3", node_table(info_nodes_coco()))
     # (step N5f) the spell panel's fourteen (list 1a's after its first: before list 1b's) and list 5, the target's
+    check_lists()
     raw(5, "I_NSP", node_table(spell_nodes()))
     raw(5, "I_N5", node_table(target_nodes()))
     sym["NNODES3"] = 32

@@ -241,9 +241,14 @@ pdisp   stb     p_c
         stb     c_prs
         clra
         lbra    @end
-@g0     lda     K_SMODE                 (step N5f) the spell panel up: its fourteen nodes first (list 1a's), or
-        beq     @go                     the target's prompt: list 5 alone (the rules' K_SMODE)
-        ldx     #I_NSP
+@g0     lda     K_SMODE                 (step N5f) the spell panel up: its fourteen nodes first (list 1a's, and
+        beq     @go                     list 2a's, whose two key nodes no press reaches), or the target's prompt:
+        cmpa    #1                      list 5 alone (the rules' K_SMODE); with the character information up,
+        bne     @t                      none of them: list 3a
+        ldb     i_mode
+        cmpb    #2
+        beq     @go
+@t      ldx     #I_NSP
         ldb     #14
         cmpa    #5
         bne     @s1
@@ -282,8 +287,11 @@ pdisp   stb     p_c
         lda     #NNODES2
         decb
         beq     @l
-        ldx     #I_NODES3               (list 3b, the character information's, step N4e)
-        lda     #NNODES3
+        ldx     #I_NODES3               (list 3b, the character information's, step N4e; with the spell panel
+        lda     #NNODES3                up, list 3a: its first 19, tools/nui.py info_nodes_coco)
+        ldb     K_SMODE
+        beq     @l
+        lda     #19
 @l      sta     p_cnt
 @n      lda     6,x
         anda    p_c

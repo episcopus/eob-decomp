@@ -121,6 +121,7 @@ def main(argv) -> int:
                                                   # clicks that change it come after the last level change)
         game = None
         ptr = jreq = click = inv = info = sel = camp = burst = brows = flash = None
+        smode = 0
         closed = False
         mode = 1
         for e in row[4:]:
@@ -157,6 +158,9 @@ def main(argv) -> int:
                 continue
             if e.startswith("C="):
                 click = e[2:]
+                continue
+            if e.startswith("SM="):           # (lists 2a, 3a) the spell panel's mode the harness set for the click
+                smode = int(e[3:])
                 continue
             if e.startswith("K="):            # and the camp menu's state after it (step N4f)
                 camp = tuple(int(v) for v in e[2:].split(":"))
@@ -209,6 +213,9 @@ def main(argv) -> int:
                 if sel is not None:             # (N1_DROPS: the member the harness's checks left selected)
                     clicker.inventory_member = sel
                 clicker.floor, clicker.lv, clicker.cell, clicker.dir = levels[plv].floor, levels[plv].lv, pc, pd
+                clicker.spell_panel = smode
+                if smode == 1 and clicker.panel_mode != 2 and any(m.hit(*ptr) for m in nui.spell_nodes()):
+                    raise SystemExit("n1check: %s: a press on the spell panel (the rules', not modelled)" % name)
                 want_calls, move = nui.dispatch_click(nui.screen_nodes(clicker), clicker, ptr[0], ptr[1], int(bt),
                                                       nui.wall_ahead_handler(levels[plv].lv, pc, pd))
                 if clicker.camp is not None:
@@ -416,6 +423,35 @@ def text_specs():
         b"\r\r",
     ]
     return " ".join(t.hex() for t in out)
+
+
+def spell_specs():
+    """(lists 2a and 3a) lua/n1.lua's N1_SPELLS, after N1_CLICKS (the map screen up): jx,jy,b,s: member 0's face
+    (the inventory), the corner (the character information); then with the spell panel's mode set (K_SMODE 1: list
+    3a) the information's eat box and its spell menu's first tab, which list 3a leaves out, and its corner back to the
+    inventory; then (list 2a) the inventory's eat box with the mode set, and its portrait (closed)"""
+    import nui
+
+    def reach(n):
+        best = None
+        for jx in range(64):
+            for jy in range(64):
+                x, y = nui.stick_pointer(jx, jy)
+                if n.hit(x, y):
+                    dd = (2 * x - 2 * n.x - n.w) ** 2 + (2 * y - 2 * n.y - n.h) ** 2
+                    if best is None or dd < best[0]:
+                        best = (dd, jx, jy)
+        return best[1:]
+
+    def b(n):
+        return 1 if n.flags & nui.NODE_LEFT_PRESS else 2
+
+    m1, inv, inf = nui.map_nodes(), nui.inventory_nodes(), nui.info_nodes()
+    face = next(n for n in m1 if n.callback == "inventory" and n.slot == 0)
+    pick = lambda nodes, cb: next(n for n in nodes if n.callback == cb)      # noqa: E731
+    seq = [(face, 0), (pick(inv, "info"), 0), (pick(inf, "eat"), 1), (pick(inf, "level"), 1), (pick(inf, "info"), 1),
+           (pick(inv, "eat"), 1), (pick(inv, "close"), 0)]
+    return " ".join("%d,%d,%d,%d" % (reach(n) + (b(n), s)) for n, s in seq)
 
 
 def click_specs():
@@ -658,6 +694,9 @@ if __name__ == "__main__":
         sys.exit(0)
     if sys.argv[1:2] == ["clicks"]:
         print(click_specs())
+        sys.exit(0)
+    if sys.argv[1:2] == ["spells"]:
+        print(spell_specs())
         sys.exit(0)
     if sys.argv[1:2] == ["mons"]:
         print(mon_specs())

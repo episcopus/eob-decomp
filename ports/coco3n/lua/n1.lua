@@ -308,8 +308,9 @@ local function mem(a, len)
   return table.concat(b)
 end
 local click_state = false
-local function click(jx, jy, b)
+local function click(jx, jy, b, smode)
   jx, jy, b = tonumber(jx), tonumber(jy), tonumber(b)
+  if smode then sp:write_u8(0x1EFD, smode) end   -- (N1_SPELLS: the spell panel's mode the rules would have set)
   stick(jx, jy)
   local w0 = m.time:as_double()
   while not (sp:read_u8(0x1B06) == jx and sp:read_u8(0x1B07) == jy) and m.time:as_double() - w0 < 2 do emu.wait(0.02) end
@@ -345,6 +346,10 @@ local function click(jx, jy, b)
   local name = string.format("%02d-CLICK.png", n)
   m.screens[":screen"]:snapshot(out .. "/" .. name)
   local extra = ""
+  if smode then
+    extra = string.format(" SM=%d", smode)
+    sp:write_u8(0x1EFD, 0)
+  end
   if click_state then                   -- (N1_DROPS: the party's table and the member selected, which the checks
     extra = string.format(" P=%s S=%d", mem(0x1700, 196), sp:read_u8(0x1B08))   -- before them changed)
   end
@@ -353,6 +358,11 @@ local function click(jx, jy, b)
 end
 for jx, jy, b in string.gmatch(os.getenv("N1_CLICKS") or "", "(%d+),(%d+),(%d)") do
   click(tonumber(jx), tonumber(jy), tonumber(b))
+end
+-- N1_SPELLS "jx,jy,b,s ...": (lists 2a and 3a) clicks as N1_CLICKS', each with the spell panel's mode K_SMODE ($1EFD)
+-- set to s for it (1 the panel up: src/kern/ptr.asm walks list 1a's, 2a's or 3a's nodes), logged with SM=s
+for jx, jy, b, sm in string.gmatch(os.getenv("N1_SPELLS") or "", "(%d+),(%d+),(%d),(%d)") do
+  click(tonumber(jx), tonumber(jy), tonumber(b), tonumber(sm))
 end
 -- N1_PARTY "hex ...": on the level the party is on, the harness writes the program's party table (196
 -- bytes at $1700, src/kern/ui.asm), asks for the blocks to be drawn again ($10F0 = 2, as a level change does)

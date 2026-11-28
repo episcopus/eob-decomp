@@ -586,6 +586,18 @@ portrait. Closing the panel brings back what was under it: since the CoCo has no
 reads those lines of the play screen back from the card. The camp's screens to memorize and pray for spells are next,
 since the saved party has none memorized yet.
 
+## Lists 2a and 3a: the spell panel with the inventory or the character sheet up (2026-11-27)
+
+Fixed the spell panel so that when you have the inventory or character sheet up the panel behaves like on the PC.
+The panel's buttons and spell lines still respond to clicks when the inventory is up, as per the PC's button list for
+that screen. When the character sheet is up the PC silently removes the panel's buttons as well as the sheet's own
+spell buttons and food box until you close the sheet, and now we do the same on the CoCo. This was a reordering of
+one data table and a few bytes in the pointer code, given the lack of space left.
+
+While doing this I also found that the byte in the CoCo's memory that flags whether the spell panel is up was not
+being reset at the start of the game, meaning we could start as if a spell panel were open. Now that is taken care
+of too.
+
 ## N5h: things in flight, bursts and flashes (2026-11-27)
 
 The things that the PC draws in a fight are now drawn on the CoCo 3 port as well. When you throw a dagger, shoot an
