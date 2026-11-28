@@ -1476,6 +1476,67 @@ def dispatch_click(nodes, g: Game, x: int, y: int, button: int, handler: int = 0
     return calls, move
 
 
+def key_code(key: int, shift: bool = False, alt: bool = False) -> int:
+    """(step N5b7) the PC's key number src/kern/inv.asm pkey makes of a CoCo key (its matrix row * 8 + column): KEY_MAP,
+    ALT with 1 to 6 F1 to F6 (70h to 75h), SHIFT 100h; 0 none"""
+    k = KEY_MAP[key]
+    if k == 0:
+        return 0
+    if alt and 2 <= k <= 7:
+        k += 0x70 - 2
+    return k | (0x100 if shift else 0)
+
+
+def dispatch_key(nodes, g: Game, key: int, lim: int = 255):
+    """(step N5b7) DispatchNodeEvent's key path (16A5:00BD) on a list, its nodes up to index `lim` (list 3a: 18): each
+    node in order whose key word +06 (the left button's) or +08 (the right's) is the key runs its callback as a key
+    reaches it (gMatchedNodeKey 1 or 2: OpenInventory leaves gInventoryMember, SelectPrevMember and SelectNextMember
+    choose the member the key names, the second not when there is none); a nonzero answer ends the walk. Returns the
+    nodes called. src/rules/keys.c is the CoCo's"""
+    calls = []
+    for i, n in enumerate(nodes):
+        if i > lim:
+            break
+        if n.flags & NODE_INACTIVE:
+            continue
+        if n.key06 == key:
+            button = 1
+        elif n.key08 == key:
+            button = 2
+        else:
+            continue
+        calls.append(i)
+        cb = n.callback
+        if cb == "select":
+            r = 0 if member_is(g, n.slot, 1) else 1
+            if not r:
+                g.inventory_member = n.slot
+        elif cb == "inventory":
+            g.panel_mode, r = 1, n.key
+        elif cb == "prev":
+            g.inventory_member, r = button - 1, n.key
+        elif cb == "next":
+            old = g.inventory_member
+            g.inventory_member, r = (2 if n.slot == 2 else 0) + button + 1, n.key
+            if not member_is(g, g.inventory_member, 1):
+                g.inventory_member, r = old, 1
+        elif cb == "close":
+            g.panel_mode, g.cursor_slot, r = 0, 0, n.key
+            g.tails = tailed(g)
+        elif cb == "info":
+            g.panel_mode, r = (2 if g.panel_mode == 1 else 1), n.key
+        elif cb == "camp":
+            r = 1
+            camp_open(g)
+        elif cb in ("level", "list", "unpanel", "target"):
+            raise NotImplementedError("nui: a key on the spell menu's node %d (it casts: step N5)" % i)
+        else:
+            r = n.key
+        if r:
+            break
+    return calls
+
+
 # ---- the camp menu (step N4f): RunCampMenu (ovl1:1ACD) and the button lists it builds, src/EOV1.C
 
 MENU_CAMP, MENU_OPTIONS, MENU_PREFS = 0, 1, 2
@@ -1729,6 +1790,29 @@ def node_table(nodes) -> bytes:
     return out
 
 
+# (step N5b7) the CoCo's keys, by the matrix's row * 8 + column, as the PC's key numbers (the AT keyboard's; 0 none, or
+# the kernel's own: N, P, the arrows, F1, F2; SPACE is the kernel's door but with the spell panel up): src/kern/inv.asm
+KEY_MAP = (0, 31, 50, 48, 33, 19, 34, 35,           # @ A B C D E F G
+           36, 24, 37, 38, 39, 52, 0, 25,           # H I J K L M (N) O
+           0, 17, 20, 32, 21, 23, 49, 18,           # (P) Q R S T U V W
+           47, 22, 46, 0, 0, 0, 0, 61,              # X Y Z (the arrows) SPACE
+           11, 2, 3, 4, 5, 6, 7, 8,                 # 0 to 7
+           9, 10, 41, 40, 53, 12, 54, 55,           # 8 9 : ; , - . /
+           43, 0, 110, 0, 0, 0, 0, 0)               # ENTER CLEAR BREAK (ALT CTRL F1 F2 SHIFT)
+
+
+def key_table(nodes) -> bytes:
+    """(step N5b7) a list's keys as src/kern/inv.asm pkey walks them: for each node with a key word (DispatchNodeEvent
+    compares the PC's key with +06, then +08), in the list's order, its index, the key's low byte, and a byte: bit 0
+    the key's 100h (shifted), bit 7 the word +08 (the right button's); 0FFh ends"""
+    out = b""
+    for i, n in enumerate(nodes):
+        for k, right in ((n.key06, 0), (n.key08, 0x80)):
+            if k:
+                out += bytes([i, k & 0xFF, (k >> 8) | right])
+    return out + b"\xff"
+
+
 def stick_pointer(jx: int, jy: int):
     """the CoCo's pointer from the right joystick port's two readings, 0 to 63 (src/kern/ptr.asm ptick):
     x 5 * jx (0 to 315), y 25 * jy / 8 (0 to 196)"""
@@ -1957,6 +2041,7 @@ def ui_bake(lv, save: bytes, top, bottom, view, play: bytes, screen: bytes):
     for name, names in (("I_NSTAT", STAT_NAMES), ("I_NRACE", RACE_NAMES), ("I_NCLASS", CLASS_NAMES),
                         ("I_NBASE", BASE_CLASS_NAMES), ("I_NALIGN", ALIGN_NAMES)):
         raw(5, name, name_table(names, SHAPE_BASE + len(pages[5])))
+    raw(5, "I_KMAP", bytes(KEY_MAP))      # (step N5b7) src/kern/inv.asm pkey's
     sym["I_SIZE"] = len(pages[5]) - (INV_DATA - SHAPE_BASE)
     raw(2, "I_PF", enc["I_PF"], UI_BASE)
     sym["PHYS_UIC"], sym["I_PFPG"] = PHYS_UIC, phys[2]

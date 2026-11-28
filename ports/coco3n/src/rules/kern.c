@@ -148,6 +148,8 @@ void k_view(u8 frames)
    r_ptest's party or (130) r_ttest's clock into the buffer; the random state's high word returned */
 void r_press(u8 kind, u8 slot, u8 y, u8 button)
 {
+    u16 key;
+
     r_clock();
     if ((s16)*K_CELL != r_party_cell) {
         r_party_moved(r_party_cell);           /* MoveParty's alerts, step N5d */
@@ -170,6 +172,15 @@ void r_press(u8 kind, u8 slot, u8 y, u8 button)
         *K_SMODE = r_sp_open;                   /* the target's prompt: a portrait, or ABORT (0FFh) */
         r_cast_on_target((s8)slot);
     }
+#ifndef RULES_HOST
+    key = *K_KEY;                               /* (step N5b7) a key the kernel read: through the nodes */
+    if (key != 0) {
+        *K_KEY = 0;
+        r_keypress(key);
+    }
+#else
+    (void)key;
+#endif
     if (r_due < *K_TICKS) {
         r_effects();
     }

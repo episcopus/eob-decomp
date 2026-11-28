@@ -1143,6 +1143,45 @@ All 416 shots and 205 clicks (the seven new ones among them) are the model's, an
 
 Not done: the keys (N5b7), which list 2a's two key nodes are for.
 
+**N5b7a, the keys through the nodes (2026-11-27).** The PC offers a key to the screen's list as it offers a press
+(DispatchNodeEvent's key path): a node whose key word +06 is the key takes it as the left button's press, +08 as the
+right's. The callbacks act differently for a key (gMatchedNodeKey): OpenInventory opens the selected member's
+inventory, and SelectPrevMember and SelectNextMember pick members 0 to 5 by F1 to F6 directly; the second checks
+that the member is there, the first does not (QUIRK 0ACD:008C).
+
+- **On the CoCo:**
+  - The pointer's frame with no press ends in a resident stub (`n1.asm kkey`, out while the camp's loop runs). That
+    calls `inv.asm pkey`, in the inventory's page, which reads the keyboard's matrix.
+  - A key newly down is turned into the PC's key number (the AT keyboard's: `tools/nui.py KEY_MAP` as `I_KMAP`)
+    and left for the rules (`K_KEY`).
+  - The rules walk the keyed nodes of the list the screen has, as the pointer code walks it for a press: list 5
+    alone; the panel's, then 1b, 2b or 3b; list 3a's 19. They do the callbacks as a key reaches them, on the kernel's
+    state where they are the kernel's (`src/rules/keys.c`, bank 8; the tables `gkeys.c`, the common bank,
+    `tools/nrules.py gkeys`).
+- **The keys:** letters, digits, ENTER, BREAK (Esc) and the punctuation as the PC's. SHIFT adds the PC's 100h. The
+  CoCo has no F3 to F6, so ALT with 1 to 6 stands for F1 to F6: members, targets, the inventory's members.
+- **Kept the kernel's:**
+  - the arrows, and F1 and F2 for turning, as before;
+  - SPACE for the door ahead, except with the spell panel up, where it goes to the panel's node;
+  - N and P for the levels, until the stairs (N6). So the PC's P, the character information's key, waits for them.
+
+Proof (`lua/n1.lua N1_KEYPRESS`: CoCo keys pressed with SHIFT and ALT, logged as clicks are; the model
+`nui.dispatch_key`). In turn:
+
+- I opened the selected member's inventory;
+- ALT+3 and ALT+2 picked members 2 and 1;
+- ALT+6 was refused (no member 5);
+- BREAK closed the inventory;
+- ALT+1 selected member 0;
+- SHIFT+ALT+1 reached the swap (a later step's);
+- Q and 1 reached nothing;
+- C opened the camp, then a click left it.
+
+All 427 shots and 216 presses are the model's.
+
+Still to come in N5b7: the camp's keys (its menus and the rules' screens: RunCampMenu's button keys and moves,
+AskYesNo's), and the mouse off (gMouseDisabled: "Mouse is ON", the item cursor, HandleMapKey's keys).
+
 ## 5. How each piece is proven
 
 The project's rule holds here: evidence or it did not happen, and tools write the verdicts.

@@ -359,6 +359,44 @@ end
 for jx, jy, b in string.gmatch(os.getenv("N1_CLICKS") or "", "(%d+),(%d+),(%d)") do
   click(tonumber(jx), tonumber(jy), tonumber(b))
 end
+-- N1_KEYPRESS "k:row,col,mods c:jx,jy,b ...": (step N5b7) CoCo keys, each its matrix field (row, column) pressed
+-- with SHIFT (mods bit 0) and ALT (bit 1) held: the program reads it as the PC's key (src/kern/inv.asm pkey) and the
+-- rules offer it to the nodes (src/rules/keys.c); NN-KEY.png, logged as a click is (C=K:member:nodes:mode) with
+-- KP=row,col,mods; c: a click as N1_CLICKS' (the camp's Exit)
+local function keypress(r, c, mods)
+  local fs = {field(r, 1 << c)}
+  if mods & 1 ~= 0 then fs[#fs + 1] = field(6, 0x80) end
+  if mods & 2 ~= 0 then fs[#fs + 1] = field(6, 0x08) end
+  local clk = sp:read_u8(0x1B09)
+  for i = #fs, 1, -1 do fs[i]:set_value(1); emu.wait(0.02) end
+  emu.wait(0.1)
+  for _, f in ipairs(fs) do f:clear_value() end
+  emu.wait(0.2)
+  panelwait()
+  campwait()
+  local drawn
+  repeat
+    drawn = sp:read_u8(0xF1)
+    emu.wait(0.2)
+  until sp:read_u8(0xF1) == drawn
+  n = n + 1
+  local cc, dd, lv = state()
+  local calls = {}
+  for i = 0, math.min(sp:read_u8(0x1B0A), 8) - 1 do calls[#calls + 1] = tostring(sp:read_u8(0x1B0B + i)) end
+  local name = string.format("%02d-KEY.png", n)
+  m.screens[":screen"]:snapshot(out .. "/" .. name)
+  logw(string.format("%s %d %d %d KP=%d,%d,%d C=K:%d:%s:%d K=%d:%d:%d\n", name, cc, dd, lv, r, c, mods,
+    sp:read_u8(0x1B08), table.concat(calls, "."), sp:read_u8(0x19D0), sp:read_u8(0x1FA1), sp:read_u8(0x1FA3),
+    sp:read_u8(0x1FA5)))
+end
+for kind, a, b, c in string.gmatch(os.getenv("N1_KEYPRESS") or "", "(%a):(%d+),(%d+),(%d+)") do
+  if kind == "k" then
+    sp:write_u8(0x1B0A, 0)
+    keypress(tonumber(a), tonumber(b), tonumber(c))
+  else
+    click(tonumber(a), tonumber(b), tonumber(c))
+  end
+end
 -- N1_SPELLS "jx,jy,b,s ...": (lists 2a and 3a) clicks as N1_CLICKS', each with the spell panel's mode K_SMODE ($1EFD)
 -- set to s for it (1 the panel up: src/kern/ptr.asm walks list 1a's, 2a's or 3a's nodes), logged with SM=s
 for jx, jy, b, sm in string.gmatch(os.getenv("N1_SPELLS") or "", "(%d+),(%d+),(%d),(%d)") do

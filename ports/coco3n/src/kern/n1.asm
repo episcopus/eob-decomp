@@ -60,7 +60,8 @@
         IMPORT  pinit,ptick,pnew,pold,pshoff,pshon,pcut,mitems,mlsave
         IMPORT  mcamp,spanel,sclose,mserv,mlrd
         EXPORT  mrules
-        EXPORT  rcall,slots,monst,span,kfx,slotsb,bmap,ovl,spr
+        EXPORT  rcall,slots,monst,span,kfx,slotsb,bmap,ovl,spr,kkey
+        IMPORT  pkey
         IMPORT  fxserv
         EXPORT  mpanel
         IMPORT  iinit,idraw,irest,itails
@@ -288,8 +289,10 @@ loop    lbsr    vsync
         tfr     a,b
         eora    <prev2
         stb     <prev2
-        anda    <prev2                  SPACE went down: the door ahead
-        beq     @sp
+        anda    <prev2                  SPACE went down: the door ahead (step N5b7: not with the spell panel up,
+        beq     @sp                     whose node takes it: src/kern/inv.asm pkey)
+        tst     $1EFD
+        bne     @sp
         lbsr    door
 @sp     lbsr    scan
         lda     <keys
@@ -763,6 +766,14 @@ rmap    pshs    a
         stb     $FFA4
         ldb     #$FF
         stb     <curpg
+        rts
+
+* kkey (step N5b7): the end of ptick's frame with no press (src/kern/ptr.asm): a key for the rules (inv.asm pkey, in
+* the inventory's page, which bank maps at $4000), but while the camp's loop runs (its page there instead: c_on)
+kkey    tst     c_on
+        bne     @z
+        jmp     pkey
+@z      clra
         rts
 
 * kfx (step N5h): the rules' k_fx (src/rules/rcom.asm, through kserv): X = their block, fx.asm fxserv (the

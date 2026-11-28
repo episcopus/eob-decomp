@@ -120,7 +120,7 @@ def main(argv) -> int:
             b.floor = nslots.Floor(b.lv, SAVE)    # and its floor rebuilt (RebuildItemList: the save's, as the
                                                   # clicks that change it come after the last level change)
         game = None
-        ptr = jreq = click = inv = info = sel = camp = burst = brows = flash = None
+        ptr = jreq = click = inv = info = sel = camp = burst = brows = flash = kpress = None
         smode = 0
         closed = False
         mode = 1
@@ -158,6 +158,9 @@ def main(argv) -> int:
                 continue
             if e.startswith("C="):
                 click = e[2:]
+                continue
+            if e.startswith("KP="):           # (step N5b7) a KEY shot: the CoCo key pressed and its modifiers
+                kpress = tuple(int(v) for v in e[3:].split(","))
                 continue
             if e.startswith("SM="):           # (lists 2a, 3a) the spell panel's mode the harness set for the click
                 smode = int(e[3:])
@@ -202,11 +205,16 @@ def main(argv) -> int:
             bt, csel, called, mode = click.split(":")
             called = [int(v) for v in called.split(".")] if called else []
             plv, pc, pd = prev
-            if ptr != nui.stick_pointer(*jreq):
+            if kpress is None and ptr != nui.stick_pointer(*jreq):
                 moves += 1
                 print("n1check: %s: the pointer is at %s, the stick %s puts it at %s" % (name, ptr, jreq, nui.stick_pointer(*jreq)))
             was = clicker.panel_mode
-            if bt == "0" or clicker.camp is not None:     # a move, or the camp menu's loop up (step N4f)
+            if kpress is not None:              # (step N5b7) a key through the nodes (src/rules/keys.c)
+                code = nui.key_code(kpress[0] * 8 + kpress[1], bool(kpress[2] & 1), bool(kpress[2] & 2))
+                want_calls, move = (nui.dispatch_key(nui.screen_nodes(clicker), clicker, code) if code else []), None
+                if clicker.camp is not None:
+                    nui.camp_pass(clicker, ptr[0], ptr[1])
+            elif bt == "0" or clicker.camp is not None:     # a move, or the camp menu's loop up (step N4f)
                 want_calls, move = [], None
                 nui.camp_step(clicker, "move" if bt == "0" else "click", ptr[0], ptr[1], int(bt))
             else:
@@ -246,7 +254,7 @@ def main(argv) -> int:
             clicker.msgs.clear()
             CARRY_ICON = nui.s8(clicker.items[clicker.mouse_item][3]) if clicker.mouse_item else 0
         elif prev is not None and not name.endswith(("POKE.png", "DOOR.png", "MONS.png", "PARTY.png", "TEXT.png", "CARRY.png",
-                                                       "INV.png", "INVX.png", "MTEST.png", "FLY.png", "BURST.png", "FLASH.png")):
+                                                       "INV.png", "INVX.png", "MTEST.png", "FLY.png", "BURST.png", "FLASH.png", "KEY.png")):
             key = name.split("-", 1)[1][:-4]
             want = expect_move(levels[prev[0]].lv, prev[1], prev[2], key, levels[prev[0]].decor.mons.recs)
             if want != (n, cell, d):
@@ -423,6 +431,32 @@ def text_specs():
         b"\r\r",
     ]
     return " ".join(t.hex() for t in out)
+
+
+def key_specs():
+    """(step N5b7) lua/n1.lua's N1_KEYPRESS, after N1_CLICKS (the map screen up): k:row,col,mods (mods: 1 SHIFT, 2 ALT)
+    and c:jx,jy,b. I (the inventory of the member selected), ALT+3 and ALT+2 (F3, F2: members 2 and 1 directly), ALT+6
+    (F6: member 5, none: refused), BREAK (Esc: closed); ALT+1 (F1: member 0 selected), SHIFT+ALT+1 (shift F1: the swap,
+    a later step's, ends the walk), Q and 1 (no node), C (the camp) and a click on its Exit"""
+    import nui
+
+    def key(name):
+        return nui.KEY_MAP.index(name) if isinstance(name, int) else name
+
+    i_, q_, c_, one, three, two, six, brk = 9, 17, 3, 33, 35, 34, 38, 50   # the matrix's row * 8 + column
+    seq = [(i_, 0), (three, 2), (two, 2), (six, 2), (brk, 0), (one, 2), (one, 3), (q_, 0), (one, 0), (c_, 0)]
+    out = ["k:%d,%d,%d" % (k // 8, k % 8, m) for k, m in seq]
+    exit_ = nui.camp_tables()[1][6]                     # BTN_EXIT (the camp menu's)
+    best = None
+    for jx in range(64):
+        for jy in range(64):
+            x, y = nui.stick_pointer(jx, jy)
+            if exit_.hit(x, y):
+                dd = (2 * x - 2 * exit_.x - exit_.w) ** 2 + (2 * y - 2 * exit_.y - exit_.h) ** 2
+                if best is None or dd < best[0]:
+                    best = (dd, jx, jy)
+    out.append("c:%d,%d,1" % best[1:])
+    return " ".join(out)
 
 
 def spell_specs():
@@ -697,6 +731,9 @@ if __name__ == "__main__":
         sys.exit(0)
     if sys.argv[1:2] == ["spells"]:
         print(spell_specs())
+        sys.exit(0)
+    if sys.argv[1:2] == ["keys"]:
+        print(key_specs())
         sys.exit(0)
     if sys.argv[1:2] == ["mons"]:
         print(mon_specs())

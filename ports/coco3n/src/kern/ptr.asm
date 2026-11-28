@@ -42,6 +42,7 @@
 
         SECTION uitext
         EXPORT  pinit,ptick,pnew,pold,pshoff,pshon
+        IMPORT  kkey
         IMPORT  uion,uband,pcut
 
 SCR             EQU     $6000
@@ -172,8 +173,7 @@ ptick   bsr     stick
         bne     @l
         bitb    #2
         bne     pdisp
-        clra
-        rts
+        jmp     kkey                    no press: a key (step N5b7, src/kern/n1.asm kkey, inv.asm pkey)
 @l      ldb     #1
         bra     pdisp
 

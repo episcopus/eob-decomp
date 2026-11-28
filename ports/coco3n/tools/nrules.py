@@ -38,7 +38,7 @@ PAGE = 0x2000
 # the banks: name, physical block (src/rules/rules.inc), CPU address, C files, assembly files (src/rules/). The
 # first is the common bank, mapped in slot 4 whenever the rules run; the others are switched in slot 3
 BANKS = (
-    ("com", 0x1F, 0x8000, ("dice", "kern", "campc", "gcampc", "burst", "gburst"), ("rcom",)),
+    ("com", 0x1F, 0x8000, ("dice", "kern", "campc", "gcampc", "burst", "gburst", "gkeys"), ("rcom",)),
     ("b1", 0x1E, 0x6000, ("party", "items", "sync", "gdata"), ()),
     ("b2", 0x1D, 0x6000, ("names", "gnames", "inv", "spellui", "camp", "gcamp"), ()),
     ("b3", 0x1C, 0x6000, ("floor", "gfloor", "clock", "enter", "fly", "gfly"), ()),
@@ -46,7 +46,7 @@ BANKS = (
     ("b5", 0x27, 0x6000, ("mlevel", "slots", "gslots", "rest", "select"), ()),
     ("b6", 0x3B, 0x6000, ("combat", "flight", "gcombat"), ()),
     ("b7", 0x3C, 0x6000, ("spells", "gspell"), ()),
-    ("b8", 0x3D, 0x6000, ("spellhit", "gspell2", "flash"), ()),
+    ("b8", 0x3D, 0x6000, ("spellhit", "gspell2", "flash", "keys"), ()),
 )
 # (step N5e) the banks in pages boot1 runs in ($39 to $3E: docs/MEMORY.md section 9), which START.IMG cannot carry: read
 # from the card after the boot (src/kern/menu.asm mlsave, the card's fifth file, RULES3B.BIN: the page flat)
@@ -56,7 +56,7 @@ ENTRIES = ("r_srand", "r_rand", "r_roll", "r_selftest", "r_ptest", "r_sync", "r_
            "r_click_hand", "r_click_slot", "r_eat", "r_press", "r_test", "r_level", "r_boot", "r_camp", "r_fpost")
 # a C file written by the build from the game's files, not kept in src/rules/ (cmd_gdata)
 GENERATED = ("gdata", "gnames", "gfloor", "gmons", "glevels", "gcombat", "gspell", "gspell2", "gcamp", "gcampc",
-             "gslots", "gfly", "gburst")
+             "gslots", "gfly", "gburst", "gkeys")
 # the kernel's addresses the rules' assembly uses (src/rules/rcom.asm)
 KERNEL = ("kserv", "umsg", "kptr", "kitems", "draw", "irq", "firq", "kspan", "kspoff", "kcamp", "kblk", "kmrd",
           "rcall", "slots", "monst", "span", "kfx", "slotsb", "bmap", "ovl")
@@ -744,6 +744,34 @@ def gburst() -> str:
             + "".join("const %s %s[%d] = {%s};\n" % (ty, name, len(v), lst(v)) for ty, name, v in rows))
 
 
+def gkeys() -> str:
+    """(step N5b7) gkeys.c (the common bank; src/rules/keys.c, bank 8): the keyed nodes of the lists src/kern/ptr.asm walks, in the
+    CoCo's orders (list 1b, 2b, 3b as tools/nui.py info_nodes_coco, the spell panel's, list 5): 5 bytes each, its
+    index, its key's low byte, a byte (bit 0 the key's 100h, bit 7 the word +08: the right button), the callback's kind
+    as nui.node_table gives it, its argument (the node's slot for SelectNextMember and SelectPrevMember); 0FFh ends"""
+    sys.path.insert(0, str(ROOT / "tools"))
+    import nui
+
+    out = ["/* gkeys.c: written by tools/nrules.py gdata from the game's files (do not edit, never commit) */\n"
+           '#include "rules.h"\n\n']
+    for name, nodes in (("g_k1b", nui.map_nodes()), ("g_k2b", nui.inventory_nodes()), ("g_k3b", nui.info_nodes_coco()),
+                        ("g_ksp", nui.spell_nodes()), ("g_k5", nui.target_nodes())):
+        t = nui.node_table(nodes)
+        rows = []
+        for i, n in enumerate(nodes):
+            if n.flags & nui.NODE_INACTIVE:
+                continue
+            kind, arg = t[9 * i + 7], t[9 * i + 8]
+            if n.callback in ("next", "prev"):
+                arg = n.slot
+            for k, right in ((n.key06, 0), (n.key08, 0x80)):
+                if k:
+                    rows += [i, k & 0xFF, (k >> 8) | right, kind, arg & 0xFF]
+        rows.append(0xFF)
+        out.append("const u8 %s[%d] = {%s};\n" % (name, len(rows), ", ".join(str(v) for v in rows)))
+    return "".join(out)
+
+
 def glevel(o: Path) -> str:
     """glevel.h (the CoCo build): the level's addresses the rules read, from the baker's O/level.inc (every level
     has its tables at level 1's places)"""
@@ -764,7 +792,8 @@ def cmd_gdata(o: str) -> int:
     rd.mkdir(parents=True, exist_ok=True)
     gen = [("gdata.c", gdata()), ("gnames.c", gnames()), ("gfloor.c", gfloor()), ("gmons.c", gmons()),
            ("glevels.c", glevels()), ("gcombat.c", gcombat())] + list(zip(("gspell.c", "gspell2.c"), gspell_split()))
-    gen += list(zip(("gcamp.c", "gcampc.c"), gcamp())) + [("gslots.c", gslots()), ("gfly.c", gfly()), ("gburst.c", gburst())]
+    gen += list(zip(("gcamp.c", "gcampc.c"), gcamp())) + [("gslots.c", gslots()), ("gfly.c", gfly()), ("gburst.c", gburst()),
+                                                                 ("gkeys.c", gkeys())]
     if (Path(o) / "level.inc").exists():
         gen.append(("glevel.h", glevel(Path(o))))
     for name, text in gen:

@@ -21,7 +21,7 @@
         INCLUDE inv.inc
 
         SECTION uicode
-        EXPORT  iinit,idraw,irest,itails
+        EXPORT  iinit,idraw,irest,itails,pkey
         IMPORT  ushp,utext,fillr,upanel,uhptx,itoa,div,vline
 
 SCR             EQU     $6000
@@ -849,3 +849,90 @@ ibarc   ldx     #barcol
         lbra    fillr
 @x      rts
 barcol  FCB     3,5,8
+
+* ---- the keys (step N5b7)
+
+pk_now          EQU     $0FD3           the keyboard matrix this frame and the last (8 columns each; low RAM the
+pk_old          EQU     $0FDB           view's map leaves)
+pk_kd           EQU     $0FE3           a key: its row * 8 + its column, then its PC code (word)
+pk_code         EQU     $0FE4
+pk_btn          EQU     $0FE6           the rows the joystick's buttons hold low in every column
+K_KEY           EQU     $1FA9           the key for the rules (word, 0 none: src/rules/rules.h K_KEY)
+K_SMODE         EQU     $1EFD
+
+* pkey: the end of ptick's frame with no press (src/kern/ptr.asm): a key newly down, as the PC's key number (the AT
+* keyboard's: I_KMAP, tools/nui.py KEY_MAP; SHIFT adds 100h, ALT with 1 to 6 gives F1 to F6), left for the rules
+* (K_KEY), which offer it to the nodes of the list the screen has as DispatchNodeEvent does (src/rules/keys.c). The
+* kernel's own keys (the arrows, F1 and F2, N and P, SPACE but with the spell panel up) are not left. A = 0
+pkey    lda     #$FF
+        sta     $FF02
+        lda     $FF00
+        anda    #$7F                    (kept the other way round: the rows free)
+        sta     pk_btn
+        ldx     #pk_now
+        ldb     #$FE
+@col    stb     $FF02
+        lda     $FF00
+        coma
+        anda    pk_btn
+        sta     ,x+
+        orcc    #1
+        rolb
+        bcs     @col
+        lda     #$FF
+        sta     $FF02
+        ldx     #pk_now                 the first key down now and not before, by column then row
+        clr     pk_kd
+@k      lda     8,x
+        coma
+        anda    ,x
+        ldb     ,x                      (this frame's becomes the last)
+        stb     8,x
+        tsta
+        bne     @f
+@nk     leax    1,x
+        inc     pk_kd
+        lda     pk_kd
+        cmpa    #8
+        blo     @k
+        lbra    @no
+@f      ldb     #-8                     its row
+@r      addb    #8
+        lsra
+        bcc     @r
+        addb    pk_kd                   row * 8 + column
+        stb     pk_kd
+@cp     cmpx    #pk_now+7               (the other columns' old copied too)
+        bhs     @cd
+        leax    1,x
+        lda     ,x
+        sta     8,x
+        bra     @cp
+@cd     ldx     #I_KMAP
+        ldb     pk_kd
+        lda     b,x
+        lbeq    @no
+        cmpb    #3*8+7                  SPACE: the kernel's door, but with the spell panel up
+        bne     @nsp
+        tst     K_SMODE
+        lbeq    @no
+@nsp    clr     pk_code
+        sta     pk_code+1
+        lda     pk_now+7                SHIFT (column 7, row 6): 100h
+        bita    #$40
+        beq     @ns
+        inc     pk_code
+@ns     lda     pk_now+3                ALT (column 3, row 6) with 1 to 6: F1 to F6 (70h to 75h)
+        bita    #$40
+        beq     @na
+        lda     pk_code+1
+        cmpa    #2
+        blo     @na
+        cmpa    #7
+        bhi     @na
+        adda    #$70-2
+        sta     pk_code+1
+@na     ldd     pk_code                 for the rules (src/rules/keys.c r_keypress, from r_press)
+        std     K_KEY
+@no     clra
+        rts
