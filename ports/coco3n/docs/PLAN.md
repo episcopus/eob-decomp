@@ -1336,6 +1336,71 @@ main session's last block presses SPACE and then the button of a door on level 1
 kernel's stepping. 432 screens the model's but level 9's dart; the monsters' check now meets the handlers too (a
 missile a wall stops), the host build given the level's tables for it.
 
+### 4.7 Camp, saves and character creation (N7)
+
+What is left of the PC's cold code: the camp's other buttons (overlay 1), the event panels the scripts open (overlay
+5), the title's menu and character creation (overlays 0 and 2). The exit test is the milestone's: a save from the PC
+loads and plays the same. The steps:
+
+| Step | What |
+|---|---|
+| N7a | the camp's Game Options: Save Game and Load Game (SaveGame ovl3:1368, LoadGame ovl3:15B9: the CoCo's own save on the card, the state and the twelve levels' slots), Drop Character (DropCharacter ovl1:0000), Quit Game (ShutdownGame: the CoCo started again) (done 2026-11-28) |
+| N7b | Scribe Scrolls (ovl1:1691) |
+| N7c | the event panels (CallOverlayOp's overlay 5, `CharOverlay` modes 0 to 7: the members who join, the resurrection, the choices), with the portraits read from the card |
+| N7d | the start: the title's menu (LoadGamePanel ovl2:0846: the saved game or a new party) and character creation (overlay 0: CreateCharacter, the race, class, alignment, abilities, portrait and name) |
+| N7e | the exit test: a PC save loads and plays the same, and the CoCo's save goes back to the PC's format (`tools/nsave.py export`) and loads in the PC's game |
+
+**N7a, the plan.** The PC keeps one saved game, EOBDATA.SAV: the state's blocks and LEVELS.TMP's image. The CoCo
+keeps it as two card files: SAVE.DAT (the state, as the boot reads it: 19 sectors from ST_BASE) and SAVELV.DAT (the
+twelve levels' slots, LEVELS.TMP's layout: the game's working copy is LEVELS.TMP, the saved one SAVELV.DAT). Save:
+ResetLevel, the level's state into its slot (k_lstate 20) and its bit in gSavedLevels, the timers aged
+(AgeCharTimers), the state written, the timers back (AdvanceCharTimers, the effects rearmed), LEVELS.TMP copied to
+SAVELV.DAT. Load, in the PC's order: ResetLevel, the state read (the members' picture pointers kept), the timers from
+the clock, SAVELV.DAT copied to LEVELS.TMP, the options taken, the level loaded (its pack, its slot), the kernel's
+tables, the carried item; the camp left. The boot copies SAVELV.DAT to LEVELS.TMP too, as the PC's load from the title
+writes LEVELS.TMP, so a game played and not saved starts again from its save. The code: `src/rules/save.c`, bank 10,
+calling the card driver (`ide.asm card_read`, `card_write`) through the kernel's sector buffer (BUF, $0400, free while
+the camp is up). Drop Character: RemovePartyMember, the reserve's record into the place, the box painted, the first
+member selected, the portraits followed by their index (the party table's portrait slot found by portraitIndex, not
+the slot). Quit: the yes/no box, then the machine started again (Disk BASIC's cold start, from code below $8000, which
+the ROM does not cover). Proof: level D records SaveGame, LoadGame and DropCharacter in a scene of their own; MAME saves
+in the camp, changes the game, loads, and compares.
+
+**N7a, done (2026-11-28).** As planned, with these findings:
+
+- The PC's clock runs while its files are read and written, so its AgeCharTimers and AdvanceCharTimers see a clock a
+  tick or two past the call's start. The rules take the clock there (`r_disk_now`: on the CoCo `r_now`, the frames
+  counted so far; on the host build the PC's, from level D's G records), as N6d did for the sounds.
+- A load leaves gViewDirty set (the view drawn again).
+- The title's load (LoadGamePanel, gGameLoadState FFh) loads no level: `r_load_game(1)` stops after the levels' copy,
+  for N7d. Every run's start makes one, so level D now checks it on every golden and playtest.
+- The party table's portrait slot is found by the member's portraitIndex among the interface's baked portraits
+  (`g_ports`, the fixture's party), so a member dropped or a game loaded keeps its face; the model (`nui.py
+  member_record`) does the same, and the harness's own fix for members 4 and 5 (copies of member 3) is gone.
+- The camp's code page moved down to $5320 (the data ended at $522B): 224 bytes more, 191 free after the Game Options.
+- The camp tour no longer presses Quit Game (only hovers): its box is the saves block's.
+- Not done: the emptied block's picture after a drop (PLAYFLD under it, which the PC reloads): the CoCo's party has four
+  members until N7c's members join, so Drop Character answers "You cannot have less than four characters." until then.
+
+Proof, level D. The probe records SaveGame (J), LoadGame (L) and DropCharacter (X) as W records, with the saved game
+as the port finds it (F records, EOBDATA.SAV whole) and the clock at the timers (G records). The host build has a card
+of its own (SAVE.DAT, LEVELS.TMP, SAVELV.DAT by sector); a J's SAVE.DAT must equal the F's blocks and its SAVELV.DAT
+each saved level the F's LCW unpacked; an L loads the host's card from the F. A V record made outside every recorded
+call (the scene's own level change) is written as an L, so the host's LEVELS.TMP follows. The new scene, "saves":
+timers ahead, due and at 1, SaveGame; to level 3, a member wounded, SaveGame, LoadGame; a party of six, DropCharacter
+of a front member with items, of the reserve with items, of none and of an empty slot; SaveGame, LoadGame. In all, 4
+saves, 52 loads (50 of them the title's), 4 drops: 538,404 checkpoints, none different.
+
+Proof, MAME. The main session's last block (`lua/n1.lua N1_SAVES`, stick readings from `tools/n1check.py saves`): Save
+Game, Yes, out of the camp (SAVED, and the state's digest: `save.c r_gtest`, H_RUL 136); a turn, a step, the next
+level (MOVED); Load Game, Yes (LOADED: the saved place on level 1, the view the model's; the digest again); Quit Game,
+No (QUITNO). The card is read back after the session (`chdman extracthd`, `card.py extract`) and `tools/nrules.py
+saves` checks the two digests the same and the card's SAVE.DAT and SAVELV.DAT holding that state (LEVELS.TMP the saved
+levels again). The second session ends with Quit Game, Yes: Disk BASIC's OK on its 32-column screen. 441 screens the
+model's (four boxes shot and looked at, not modelled; level 9's dart apart); the rules', clock's, monsters' and
+scripts' checks the host build's. Yes to the view after a load: 3.7 s; Save Game's box 6.9 s after Yes (the card's
+writes, and the box's own wait).
+
 ## 5. How each piece is proven
 
 The project's rule holds here: evidence or it did not happen, and tools write the verdicts.
@@ -1359,7 +1424,7 @@ The project's rule holds here: evidence or it did not happen, and tools write th
 | N4 | the interface: portraits, panels, text and fonts, the pointer (save-under on two screens), the mouse and joystick, the inventory and character screens | the playtests' menus and screens on the CoCo against the host's. Done so far: N4a, the party blocks; N4b, the message window; N4c, the pointer and the mouse; N4d, the inventory; N4e, the character information; N4f, the camp menu's frames and buttons (section 4.4) |
 | N5 | the rules: characters, items, combat, spells, monsters' turns, in native C, with the host build beside the decomp's port | level D passes on the goldens and playtests. First N5.0, the compiler bake-off (section 4.5): CMOC chosen, with its GPLv3 runtime. N5a: the banks (common and switched, farcall), the game state's pages, the kernel's services from C, the page budget; the dice and the first party rules; level D's tool (`tools/nlevd.py`), every checkpoint the same. N5a is done. N5b (section 4.5's table): N5b1 done, the saved game as the state and the kernel's tables from it; N5b2 done, the carried item; N5b3 done, the hands; N5b4 and N5b5 done, the inventory's places and the eat box; N5b6 done, the floor. N5c done: the clock and the timed effects. N5d done: the monsters' turns. N5e's rules done: the party's blows, things in flight (not yet drawn while they fly). N5f's rules done: the spells; the spell panel done. N5g done: the camp's memorizing, praying and resting. N5h done: things in flight, bursts, the cone, the flashes and the flames drawn. Lists 2a and 3a done: the spell panel with the inventory or the information up. N5b7a and N5b7b done: the keys through the nodes, the camp's keys. Deferred: the mouse off (N5b7c), until M3's overlay |
 | N6 | the level scripts (Westwood's bytecode, 26 opcodes), timers, level state | the scripts' effects equal the decomp's on every level. Done (2026-11-28): N6a to N6d (section 4.6) |
-| N7 | camp, rest, saves (native; a host tool imports a PC `EOBDATA.SAV`), character generation | a save from the PC loads and plays the same |
+| N7 | camp, rest, saves (native; a host tool imports a PC `EOBDATA.SAV`), character generation | a save from the PC loads and plays the same. Section 4.7's steps: N7a done, the camp's Game Options (Save Game, Load Game, Drop Character, Quit Game) |
 | N8 | sound (the speaker effects on the DAC, `../coco3/docs/SOUND-STUDY.md`), the intro and the ending (cold, packed) | listened to by the host |
 | N9 | real hardware: HDB-DOS on the SuperIDE, XRoar's and the CoCo's GIME revisions | played on the host's CoCo 3 |
 

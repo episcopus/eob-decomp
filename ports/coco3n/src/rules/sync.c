@@ -26,8 +26,8 @@ static u8 icon(s16 item)
 
 /* a member's record in the party table (P_ fields): status, the name (10 letters at most, 0-ended), hit points,
    m1E, the last damage and actions, the hands' icons, CanUseHand for each hand, effectFlags' low word, mDF, mE0, the
-   portrait's slot; all 0 for a slot with no character. The member's block asked for (uimask: src/kern/n1.asm hand
-   draws it after the rules' call) */
+   portrait's entry (step N7a: the interface's portrait of the member's portraitIndex, g_ports); all 0 for a slot
+   with no character. The member's block asked for (uimask: src/kern/n1.asm hand draws it after the rules' call) */
 void k_member(u8 who)
 {
     struct CharRec *rec;
@@ -59,6 +59,11 @@ void k_member(u8 who)
         p[K_P_MDF] = (u8)rec->mDF;
         p[K_P_ME0] = (u8)rec->mE0;
         p[K_P_PORT] = who;
+        for (k = 0; k < 6; k++) {               /* (step N7a) the portrait the interface holds for its index (a */
+            if (g_ports[k] == rec->portraitIndex) {     /* member dropped or a game loaded: not its slot's) */
+                p[K_P_PORT] = k;
+            }
+        }
     }
     *K_UIMASK |= (u8)(1 << who);
 }

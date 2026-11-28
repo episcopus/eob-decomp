@@ -347,3 +347,22 @@ The coldest code went to the card, as section 6's M3 planned:
 | bank 10 | 3,722 (less the handlers' growth since) |
 | the camp's page ($28) | 1 |
 | the resident program | 110 (the kernel's door stepping gone) |
+
+## 14. N7a: the camp's Game Options (2026-11-28)
+
+- `src/rules/save.c` (Save Game, Load Game, Drop Character, Quit Game, the save's check) is in bank 10: 2.1 KB of code.
+  It calls the card driver (`ide.asm card_read`, `card_write`) through two jumps in the common bank (`k_rsec`,
+  `k_wsec`) and copies sectors through the kernel's BUF ($0400). Quit runs from the bank at $6000, below the ROM.
+- The card's eleventh file, SAVELV.DAT (120 sectors, as LEVELS.TMP): the saved levels. No page of memory.
+- The camp's page ($28): its code moved from $5400 down to $5320 (its data ends at $522B, the rules' block and the
+  disabled member's icon below the code), 224 bytes more; the Game Options' dispatch took 34 of them.
+
+| Where | Free after N7a |
+|---|---|
+| the common bank | 1,460 bytes |
+| bank 1 | 635 |
+| bank 2 (the camp's buttons) | 404 |
+| bank 9 (the scripts) | 1,083 |
+| bank 10 | 1,648 |
+| the camp's page ($28) | 191 |
+| the resident program | 110 |

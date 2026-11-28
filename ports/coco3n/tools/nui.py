@@ -1975,10 +1975,16 @@ def member_record(g: Game, who: int) -> bytes:
     """the fields RedrawMember reads, in the program's party table (src/kern/ui.asm, P_ offsets): status,
     name (11), hp, maxHp, m1E, lastDamage, lastAction 0 and 1, the hands' icons (NO_ITEM: empty), CanUseHand
     for each hand (the rules' answer: kept with the state until N5 computes it), effectFlags' low word,
-    mDF, mE0, the portrait's slot"""
+    mDF, mE0, the portrait's slot: (step N7a) the slot of the interface's portraits (U_PORTS, the fixture's party)
+    whose portraitIndex is the member's (src/rules/sync.c k_member, g_ports), the last that is"""
     m = g.members[who]
     if not m.status & 1:
         return bytes(MEMBER)
+    fixture = (REPO / "eob" / "EOBDATA.SAV").read_bytes()
+    port = who
+    for k in range(6):
+        if fixture[243 * k + 1] and s8(fixture[243 * k + 0x22]) == m.portrait_index:
+            port = k
     icons = []
     for hand in (0, 1):
         item = m.items[hand]
@@ -1987,7 +1993,7 @@ def member_record(g: Game, who: int) -> bytes:
     r += bytes([m.hp & 0xFF, m.max_hp & 0xFF, m.m1e, m.last_damage & 0xFF, m.last_action[0] & 0xFF,
                 m.last_action[1] & 0xFF, icons[0], icons[1], int(bool(can_use_hand(g, who, 0))),
                 int(bool(can_use_hand(g, who, 1)))])
-    r += struct.pack(">H", m.effect_flags & 0xFFFF) + bytes([m.m_df, m.m_e0, who])
+    r += struct.pack(">H", m.effect_flags & 0xFFFF) + bytes([m.m_df, m.m_e0, port])
     return r.ljust(MEMBER, b"\0")
 
 
@@ -2127,7 +2133,7 @@ def ui_bake(lv, save: bytes, top, bottom, view, play: bytes, screen: bytes):
 
 
 PHYS_MENU = 0x28             # the camp menu's page (step N4f): its data from $4000, its code at MENU_CODE
-MENU_BASE, MENU_CODE = 0x4000, 0x5400   # (src/kern/menu.asm, put there by tools/bank.py; n1.asm's camp maps it)
+MENU_BASE, MENU_CODE = 0x4000, 0x5320   # (src/kern/menu.asm, put there by tools/bank.py; n1.asm's camp maps it)
 PREF_OF = {0x11: 1, 0x12: 2, 0x13: 3, 0x14: 4}   # a Preferences label's setting: tunes, sounds, bar graphs, mouse
 
 

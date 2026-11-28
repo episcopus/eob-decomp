@@ -74,6 +74,7 @@ void r_enter(void)
         v = (u8)(b ^ 0x80);
         K_SWAP[b] = (u8)(((u16)v << 4) | (v >> 4));
     }
+    r_levels_from_save();                       /* (step N7a) the saved levels back in LEVELS.TMP (save.c) */
 #endif
     *K_TICKS = 1;
     *K_CLK = 2;                                 /* (the kernel's RAM there is not cleared at boot) */

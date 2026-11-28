@@ -9,7 +9,7 @@
 
         SECTION com_code
         EXPORT  farcall,_k_msg,_k_pointer,_k_items,_k_end,_k_view_now,_r_boot,_k_spell_panel,_k_spell_unpanel,MUL168
-        EXPORT  _k_camp,_k_blocks,_k_mread,_k_fx,_k_clrview,_k_mask,_k_pointer_off,_k_pointer_on
+        EXPORT  _k_camp,_k_blocks,_k_mread,_k_fx,_k_clrview,_k_mask,_k_pointer_off,_k_pointer_on,_k_rsec,_k_wsec
 
 * farcall: X = an entry of a switched bank's head, B = that bank (its physical block). On the stack, the caller's
 * return, then its arguments. The caller's bank and return go to farcall's own stack (R_BSTK), so the callee
@@ -293,6 +293,11 @@ _k_mread ldx    2,s
         std     K_FXJ
         ldy     #kfxj
         jmp     kserv
+
+* k_rsec(buf, lba), k_wsec(buf, lba) (step N7a): one sector from or to the card, the kernel's card_read and card_write
+* (src/kern/ide.asm), whose arguments are these; 0, or the card's status
+_k_rsec jmp     _card_read
+_k_wsec jmp     _card_write
 
 * MUL168: D = X times B, the low 16 bits (X and U kept). CMOC 0.1.100's arrayIndexMul calls it for an array whose
 * element is under 256 bytes indexed by a 16-bit value, and its void target's runtime (libcmoc-crt-void) does not

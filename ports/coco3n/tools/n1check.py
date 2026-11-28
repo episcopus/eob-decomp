@@ -101,9 +101,20 @@ def main(argv) -> int:
     clicks = 0
     tails = []                                # the frames' tails a close of the inventory left (step N4d)
     stairs_k, by_stairs = 0, set()
+    boxes, saved_at = 0, None
     for row in rows:
         name, cell, d, n = row[:4]
         cell, d, n = int(cell), int(d), int(n)
+        if name.endswith("BOX.png"):            # (step N7a) the yes/no box and the message box: not modelled (looked
+            boxes += 1                          # at: the PC's AskYesNo and ShowMessageBox, src/rules/camp.c)
+            continue
+        if name.endswith(("SAVED.png", "LOADED.png", "QUITNO.png")):    # (step N7a) a load puts the party back
+            if name.endswith("SAVED.png"):
+                saved_at = (n, cell, d)
+            elif (n, cell, d) != saved_at:
+                moves += 1
+                print("n1check: %s: the party is on level %d at %d facing %d, the save's place %s"
+                      % (name, n, cell, d, saved_at))
         stairs = name.endswith("STAIRS.png")
         if name.endswith("WALL.png"):           # (step N6d) the door ahead toggled by its handler (StepDoor: the door
             lvw = levels[n].lv if n in levels else nb.Level(n)    # cell's two faces, from its closed type to + 4)
@@ -281,7 +292,8 @@ def main(argv) -> int:
             CARRY_ICON = nui.s8(clicker.items[clicker.mouse_item][3]) if clicker.mouse_item else 0
         elif prev is not None and not name.endswith(("POKE.png", "DOOR.png", "MONS.png", "PARTY.png", "TEXT.png", "CARRY.png",
                                                        "INV.png", "INVX.png", "MTEST.png", "FLY.png", "BURST.png", "FLASH.png", "KEY.png",
-                                                       "STAIRS.png", "WALL.png", "WALLAT.png")):
+                                                       "STAIRS.png", "WALL.png", "WALLAT.png", "SAVED.png",
+                                                       "MOVED.png", "LOADED.png", "QUITNO.png")):
             key = name.split("-", 1)[1][:-4]
             want = expect_move(levels[prev[0]].lv, prev[1], prev[2], key, levels[prev[0]].decor.mons.recs)
             if want != (n, cell, d):
@@ -335,7 +347,8 @@ def main(argv) -> int:
         px = Image.open(shots / name).convert("RGB").load()
         diff = 0
         box = [320, 200, -1, -1]
-        view_only = name.endswith(("MTEST.png", "FLY.png", "BURST.png", "STAIRS.png", "WALL.png", "WALLAT.png"))   # (step N5d) the monsters' check: its view (the party's blocks and the
+        view_only = name.endswith(("MTEST.png", "FLY.png", "BURST.png", "STAIRS.png", "WALL.png", "WALLAT.png",
+                                   "SAVED.png", "MOVED.png", "LOADED.png", "QUITNO.png"))   # (step N5d) the monsters' check: its view (the party's blocks and the
         for y in range(120 if view_only else 200):  # messages are the clock's and the monsters' checks', not modelled)
             for x in range(176 if view_only else 320):
                 b = g[y * 160 + x // 2]
@@ -355,8 +368,9 @@ def main(argv) -> int:
         print("n1check: %-14s level %2d cell %4d (x %2d, y %2d) facing %d: %s" % (
             name, n, cell, cell & 31, cell >> 5, d, "the same" if diff == 0 else "%d pixels differ (x %d to %d, y %d to %d)"
             % (diff, box[0], box[2], box[1], box[3])))
-    print("n1check: %d snapshots (%d clicks), %d differ from the baker's screen (%d more a script's drawing, not "
-          "modelled), %d moves or clicks off the rule" % (len(rows), clicks, bad, scripted, moves))
+    print("n1check: %d snapshots (%d clicks), %d differ from the baker's screen (%d more a script's drawing, %d the "
+          "camp's boxes, not modelled), %d moves or clicks off the rule" % (len(rows), clicks, bad, scripted, boxes,
+                                                                             moves))
     return 1 if bad or moves else 0
 
 
@@ -375,6 +389,33 @@ def door_spec(n):
                 base = t.step_base[k]
                 return "%d:%d:%d:%d:%d:%s" % (n, cell, d, dc, side, ",".join(str(base + i) for i in (1, 2, 3, 4, 0)))
     return None
+
+
+def saves_spec():
+    """(step N7a) lua/n1.lua's N1_SAVES and N1_QUIT, "name=jx,jy ...": the stick's readings nearest the centres of the
+    camp's icon (camp), Game Options (go), Load Game (load), Save Game (save), Quit Game (quit), the Game Options' Exit
+    (oexit), the Camp's Exit (exit), and the yes/no box's Yes and No (yes, no: menu 5, buttons 32 and 33)"""
+    import nui
+
+    def reach(x0, y0, x1, y1):
+        best = None
+        for jx in range(64):
+            for jy in range(64):
+                x, y = nui.stick_pointer(jx, jy)
+                if x0 <= x < x1 and y0 <= y < y1:
+                    dd = (2 * x - x0 - x1) ** 2 + (2 * y - y0 - y1) ** 2
+                    if best is None or dd < best[0]:
+                        best = (dd, jx, jy)
+        return best[1:]
+
+    defs = nui.camp_tables()[1]
+    camp = [n for n in nui.map_nodes() if n.callback == "camp"][0]
+    out = ["camp=%d,%d" % reach(camp.x, camp.y, camp.x + camp.w, camp.y + camp.h)]
+    for name, i in (("go", 5), ("load", 7), ("save", 8), ("quit", 10), ("oexit", 11), ("exit", 6), ("yes", 32),
+                    ("no", 33)):
+        d = defs[i]
+        out.append("%s=%d,%d" % ((name,) + reach(d.x, d.y, d.x + d.w, d.y + d.h)))
+    return " ".join(out)
 
 
 def walls_spec():
@@ -651,7 +692,7 @@ def click_specs():
     btn(16)                                             # Exit: the Camp
     btn(5)                                              # Game Options
     btn(9, 0)                                           # over Drop Character
-    btn(10)                                             # Quit Game: flashed (step N7's)
+    btn(10, 0)                                          # over Quit Game (step N7a: its box is N1_SAVES's)
     btn(11)                                             # Exit: the Camp
     btn(6)                                              # Exit: out
     click(nui.map_nodes()[12])                          # the first face: its inventory
@@ -680,9 +721,7 @@ def inv_specs():
     out = []
     for bars in (0, 1):
         g = nui.Game(lv, hostshots.info_save(base, bars))
-        t = party_table(g)
-        t[4 * nui.MEMBER + 26] = t[5 * nui.MEMBER + 26] = 3    # members 4 and 5 are member 3's copies: its portrait
-        t = t.hex()
+        t = party_table(g).hex()    # (members 4 and 5 are member 3's copies: its portrait, by its index since N7a)
         iv = b"".join(nui.inventory_record(g, w) for w in range(6)).hex()
         fo = b"".join(nui.info_record(g, w) for w in range(6)).hex()
         out += ["%d:%d:%s:%s:%s" % (w, mode, t, iv, fo) for mode in (1, 2) for w in range(6) if g.members[w].status & 1]
@@ -771,6 +810,9 @@ def pokes(lv, k=40):
 if __name__ == "__main__":
     if sys.argv[1:2] == ["walls"]:
         print(walls_spec())
+        sys.exit(0)
+    if sys.argv[1:2] == ["saves"]:
+        print(saves_spec())
         sys.exit(0)
     if sys.argv[1:2] == ["stairs"]:
         print(STAIRS[0])

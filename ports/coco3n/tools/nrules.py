@@ -49,7 +49,7 @@ BANKS = (
     ("b7", 0x3C, 0x6000, ("spells", "gspell"), ()),
     ("b8", 0x3D, 0x6000, ("spellhit", "gspell2", "flash", "gflash", "keys"), ()),
     ("b9", 0x1A, 0x6000, ("script",), ()),
-    ("b10", 0x27, 0x6000, ("burst", "gburst", "wall", "gwall", "stest"), ()),
+    ("b10", 0x27, 0x6000, ("burst", "gburst", "wall", "gwall", "stest", "save"), ()),
 )
 # (step N5e) the banks in pages boot1 runs in ($39 to $3E: docs/MEMORY.md section 9), which START.IMG cannot carry: read
 # from the card after the boot (src/kern/menu.asm mlsave, the card's fifth file, RULES3B.BIN: the page flat)
@@ -61,7 +61,7 @@ ENTRIES = ("r_srand", "r_rand", "r_roll", "r_selftest", "r_ptest", "r_sync", "r_
 GENERATED = ("gdata", "gnames", "gfloor", "gmons", "glevels", "gcombat", "gspell", "gspell2", "gcamp", "gcampc",
              "gslots", "gfly", "gburst", "gflash", "gposx", "gkeys", "gwall")
 # the kernel's addresses the rules' assembly uses (src/rules/rcom.asm)
-KERNEL = ("kserv", "umsg", "kptr", "draw", "irq", "firq", "kspan", "kspoff", "kcamp", "kblk",
+KERNEL = ("_card_read", "_card_write", "kserv", "umsg", "kptr", "draw", "irq", "firq", "kspan", "kspoff", "kcamp", "kblk",
           "rcall", "slots", "monst", "span", "kfxj", "slotsb", "bmap", "ovl", "mitems", "mlrd", "fxserv")
 SECTIONS = ("code", "rodata", "rwdata", "initgl")
 CALLS = ("LBSR", "JSR")
@@ -381,9 +381,14 @@ def gdata() -> str:
     dg = nslots.dg()
     feel_end = dg.index(b"\0\0", 0x3893) + 2
     lst = lambda v: ", ".join(str(x) for x in v)      # noqa: E731
+    # (step N7a) the portraits the interface's page holds (tools/nui.py U_PORTS, from the fixture's party): each
+    # entry's portraitIndex (+22h), 7Fh for an empty one, so k_member finds a member's by its index
+    save = (ROOT.parent.parent / "eob" / "EOBDATA.SAV").read_bytes()
+    ports = [(save[243 * k + 0x22] ^ 0x80) - 0x80 if save[243 * k + 1] else 0x7F for k in range(6)]
     return ("/* gdata.c: written by tools/nrules.py gdata from the game's files (do not edit, never commit) */\n"
             '#include "rules.h"\n\n'
-            "const u8 g_item_types[%d][16] = {\n%s\n};\n" % (n, "\n".join(rows))
+            + "const s8 g_ports[6] = {%s};\n" % lst(ports)
+            + "const u8 g_item_types[%d][16] = {\n%s\n};\n" % (n, "\n".join(rows))
             + "const u8 g_ntypes = %d;\n" % n
             + "const s8 g_class_bits[15] = {%s};\n" % lst(bits)
             + "const s16 g_dex_ac[32] = {%s};\n" % lst(nslots.swords(0x349E, 32))
@@ -866,8 +871,11 @@ def gwall() -> str:
     import nslots
 
     v = nslots.swords(0x59B0, 36)
+    # (step N7a) gViewToCellPos again (ds:1A1B), for RemovePartyMember in save.c (no bank reads another's constants)
+    vtc = nslots.sbytes(0x1A1B, 16)
     return ("/* gwall.c: written by tools/nrules.py gdata from the game's files (do not edit, never commit) */\n"
-            '#include "rules.h"\n\nconst s16 g_force_roll[36] = {%s};\n' % ", ".join(str(x) for x in v))
+            '#include "rules.h"\n\nconst s16 g_force_roll[36] = {%s};\n' % ", ".join(str(x) for x in v)
+            + "const s8 g_w_view_to_cell[16] = {%s};\n" % ", ".join(str(x) for x in vtc))
 
 
 def gkeys() -> str:
@@ -1098,6 +1106,49 @@ def lvtab(path: Path) -> Path:
     return path
 
 
+def cmd_saves(path: str, card: str) -> int:
+    """(step N7a) the save's check (lua/n1.lua N1_SAVES): the state's digests (src/rules/save.c r_gtest) after the save
+    and after the load the same, and the card read back after the session (tools/card.py extract) holding that state:
+    SAVE.DAT's members (less their timers), header, items, options and spell items' types, SAVELV.DAT's slot of the
+    level its maze and monsters; LEVELS.TMP the saved levels again (the load copied them back)"""
+    words = {}
+    for ln in Path(path).read_text().splitlines():
+        p = ln.split()
+        words[p[0]] = [int(w, 16) for w in p[1:]]
+    if "SAVED" not in words or "LOADED" not in words:
+        print("nrules: the save's check made no digests")
+        return 1
+
+    def dsum(b):
+        return sum(v * ((k >> 2) + 1) for k, v in enumerate(b)) & 0xFFFF
+
+    st = Path(card, "SAVE.DAT").read_bytes()
+    chars = b"".join(st[243 * i:243 * i + 0xAD] + st[243 * i + 0xD5:243 * (i + 1)] for i in range(6))
+    lvs, tmp = Path(card, "SAVELV.DAT").read_bytes(), Path(card, "LEVELS.TMP").read_bytes()
+    a, b = words["SAVED"], words["LOADED"]
+    lv = a[7] & 0xFF
+    slot = lvs[(lv - 1) * 5120:lv * 5120]
+    card_w = [dsum(chars), dsum(st[0x5B2:0x5F2]), dsum(st[0x5F2:0x214A]), dsum(st[0x214A:0x21AD]), dsum(slot[:4096]),
+              dsum(slot[4096:4096 + 840])]
+    bad = []
+    names = ("the members", "the header", "the items", "the options and spell items", "the maze", "the monsters",
+             "the party's cell", "its facing and level")
+    for k in range(8):
+        if a[k] != b[k]:
+            bad.append("%s %04x after the save, %04x after the load" % (names[k], a[k], b[k]))
+    for k in range(6):
+        if card_w[k] != a[k]:
+            bad.append("%s %04x on the card, %04x in memory" % (names[k], card_w[k], a[k]))
+    if lvs[:len(tmp)] != tmp:
+        bad.append("LEVELS.TMP is not the saved levels after the load")
+    for x in bad:
+        print("nrules: the save's check: " + x)
+    print("nrules: Save Game and Load Game on the CoCo: the state after the load %s the state saved (level %d, cell "
+          "%d), the card's SAVE.DAT and SAVELV.DAT %s" % ("NOT" if any("after the load" in x for x in bad) else "the same as",
+                                                          lv, a[6], "differ" if bad else "hold it"))
+    return 1 if bad else 0
+
+
 def cmd_stest(path: str) -> int:
     """(step N6) the scripts on the CoCo (lua/n1.lua N1_STEST, a session of its own from the boot: src/rules/script.c
     r_stest on each level in turn, the clock stopped) against the host build's from the saved game the CoCo booted,
@@ -1205,6 +1256,8 @@ def main(argv) -> int:
         return 0
     if what == "stest" and len(argv) == 3:
         return cmd_stest(argv[2])
+    if what == "saves" and len(argv) == 4:
+        return cmd_saves(argv[2], argv[3])
     if what == "check" and len(argv) in (3, 4, 5):
         return cmd_check(argv[2], argv[3] if len(argv) >= 4 else None, argv[4] if len(argv) == 5 else None)
     print(__doc__)

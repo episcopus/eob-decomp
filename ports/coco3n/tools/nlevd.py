@@ -99,6 +99,11 @@ PROBES = (
     ("DispatchWallHandler", "E122E", "s16 DispatchWallHandler(s16 id, s16 slot)"),
     ("PlaySound", "E177D", "void PlaySound(s16 sound)"),
     ("PlaySoundAtCell", "E177D", "void PlaySoundAtCell(s16 sound, s16 cell)"),
+    # the camp's Game Options (step N7a)
+    ("SaveGame", "EOV3", "s16 SaveGame(void)"),
+    ("LoadGame", "EOV3", "s16 LoadGame(void)"),
+    ("DropCharacter", "EOV1", "void DropCharacter(s16 who)"),
+    ("AgeCharTimers", "EOV3", "void AgeCharTimers(void)"),
 )
 # faults of the decomp's port that level D's copy corrects, until the decomp's own fix: (unit, the generated text,
 # what replaces it, why); a patch that finds nothing stops the build (fixed in the decomp: drop it). None now. The
@@ -613,6 +618,11 @@ def scenes(replay) -> tuple[list, dict]:
     sp.write_bytes(base)
     dirs["walls"] = replay.game_dir(OUT / "scene-walls-game", sp)
     jobs.append(("walls", playtest.parse("save walls\n" + start + moves + "wait 30000\n")))
+    # (step N7a) "saves": the same, the probe (LEVD_SAVES: probe.c saves) saving, loading and dropping members
+    sp = saves / "saves.SAV"
+    sp.write_bytes(base)
+    dirs["saves"] = replay.game_dir(OUT / "scene-saves-game", sp)
+    jobs.append(("saves", playtest.parse("save saves\n" + start + moves + "wait 30000\n")))
     return jobs, dirs
 
 
@@ -683,7 +693,9 @@ def cmd_run() -> int:
         futs = {pool.submit(playtest.play, n, rs, EXE, gamedirs, dict({"LEVD_OUT": str(fresh(RUNS / ("play-" + n)))},
                                                                      **({"LEVD_TRIGGERS": "1"} if n == "levd-triggers"
                                                                         else {"LEVD_WALLS": str(walltabs())}
-                                                                        if n == "levd-walls" else {}))): n
+                                                                        if n == "levd-walls"
+                                                                        else {"LEVD_SAVES": "1"}
+                                                                        if n == "levd-saves" else {}))): n
                 for n, rs in jobs}
         for f in cf.as_completed(futs):
             r = f.result()

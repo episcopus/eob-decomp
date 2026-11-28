@@ -224,7 +224,7 @@ void k_lstate(u8 op, u8 level)
 
 /* ResetLevel (ovl3:19F7): the monsters' swings stopped, the things in flight dropped where they are, the moving door
    stepped to its end */
-static void reset_level(void)
+void r_reset_level(void)
 {
     u8 i, slot;
     s8 sel;
@@ -277,7 +277,7 @@ void r_load_level(u8 n, s16 cell, u8 dir)
     if (dir != 0xFF) {
         set_dir(dir);
     }
-    reset_level();
+    r_reset_level();
     k_lstate(20, (u8)G->hdr.curLevel);
     G->hdr.savedLevels |= (u16)(1 << (G->hdr.curLevel - 1));
     k_lstate(22, n);

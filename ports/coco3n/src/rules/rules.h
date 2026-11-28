@@ -461,6 +461,27 @@ void r_sound_now(u8 sound);                     /* (step N6d) the clock after th
 #define r_sound_now(sound) r_now()
 #endif
 extern const s16 g_force_roll[36];
+extern const s8 g_w_view_to_cell[16];
+extern const s8 g_ports[6];                     /* (step N7a, bank 1) each portrait's portraitIndex (U_PORTS) */
+/* (step N7a) save.c (bank 10): the camp's Game Options; the card's sectors (src/kern/ide.asm card_read, card_write:
+   0, or the card's status) */
+void r_reset_level(void);
+u8 r_save_game(void);
+u8 r_load_game(u8 title);
+#ifdef RULES_HOST
+void r_disk_now(void);                          /* (step N7a) the clock after the PC's files: the next G record's */
+#else
+#define r_disk_now() r_now()
+#endif
+void r_drop(s8 who);
+void r_quit(void);
+void r_levels_from_save(void);
+u16 r_gtest(u16 *out);
+u8 k_rsec(u8 *buf, u32 lba);
+u8 k_wsec(const u8 *buf, u32 lba);
+#ifdef RULES_HOST
+extern u8 k_quit;                               /* (the host build's: Quit Game reached) */
+#endif
 void k_lstate(u8 op, u8 level);
 u16 r_stest(u16 *out);
 #ifndef RULES_HOST

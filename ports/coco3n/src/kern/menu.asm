@@ -8,16 +8,17 @@
 * (ptr.asm ptick, whose pdisp leaves a press here while c_on is set) and one pass of the PC's loop runs: the menu
 * asked for built; a press on a button flashes it and acts; else the selectable button under the pointer is the
 * one to light; then it is lit. The buttons that act: the Exits, Preferences, Game Options, and the tunes, the
-* sounds and the bar graphs (the blocks drawn again, n1.asm mpanel). The others (scrolls, load, save, drop, quit:
-* step N7; the mouse, which would leave keyboard play) are flashed and do nothing. On the way
+* sounds and the bar graphs (the blocks drawn again, n1.asm mpanel). The others (the scrolls: step N7b; the mouse,
+* which would leave keyboard play) are flashed and do nothing; since step N7a Load Game, Save Game, Drop Character and
+* Quit Game are the rules' (src/rules/camp.c, save.c). On the way
 * out the option field goes back on both screens; n1.asm's camp then draws the view (DrawViewFrame). Since step
 * N5g Rest Party, Memorize Spells, Pray for Spells and the Camp menu's Exit are the rules' (src/rules/camp.c
 * r_camp, called through n1.asm mrules), and so is the camp's start (each member's last damage cleared); the rules
 * draw their screens through mserv, below.
 *
-* This code lives in the camp's page (PHYS_MENU) at $5400, above its data (M_ symbols, tools/nui.py menu_bake),
-* mapped at $4000 by n1.asm's camp; it calls the primitives of ui.asm (which leave $4000 alone) and the pointer's
-* routines, in the interface's data page at $3800.
+* This code lives in the camp's page (PHYS_MENU) at $5320 (step N7a; $5400 before), above its data (M_ symbols,
+* tools/nui.py menu_bake), mapped at $4000 by n1.asm's camp; it calls the primitives of ui.asm (which leave $4000
+* alone) and the pointer's routines, in the interface's data page at $3800.
 
         INCLUDE level.inc
         INCLUDE ui.inc
@@ -312,12 +313,27 @@ flash   lda     #1
 act     lda     m_i
         cmpa    #3                      (step N5g) Rest Party, Memorize Spells, Pray for Spells: the rules'
         bhs     @nr
-        bsr     mr
+        lbsr    mr
         clr     c_next                  nextMenu MENU_CAMP
         tstb                            CampLoop's 1 (monsters near): out of the camp
-        bne     @out
+        lbne    @out
         rts
-@nr     cmpa    #6                      the Exits: from the Camp, out; from the others, the Camp
+@nr     cmpa    #7                      (step N7a) Load Game, Save Game, Drop Character, Quit Game: the rules'
+        blo     @n6
+        cmpa    #10
+        bhi     @n6
+        pshs    a
+        lbsr    mr
+        puls    a
+        tstb                            a game loaded: out of the camp
+        lbne    @out
+        ldb     #1                      Load and Save: Game Options again; Drop and Quit: the Camp
+        cmpa    #9
+        blo     @g
+        clrb
+@g      stb     c_next
+        rts
+@n6     cmpa    #6                      the Exits: from the Camp, out; from the others, the Camp
         beq     @ex
         cmpa    #11
         beq     @ex

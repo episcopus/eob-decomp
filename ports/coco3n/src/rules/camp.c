@@ -118,13 +118,14 @@ u8 r_ask(u8 message)
    block drawn again: here only the blocks that change, the others' pixels being the same); 0 Rest Party (CampLoop:
    1, monsters near, leaves the camp; else gNeedsRest cleared); 1 Memorize Spells and 2 Pray for Spells
    (SpellSlotScreen on SelectPartyMember's pick); 6 Exit ("Your party needs to rest to gain spells." while
-   gNeedsRest). After any, while members were marked or the party is to be drawn again, every block drawn again and
-   every member's slots sorted. The answer: 1 the camp left */
+   gNeedsRest); (step N7a) 7 Load Game, 8 Save Game, 9 Drop Character, 10 Quit Game (save.c). After any, while members
+   were marked or the party is to be drawn again, every block drawn again and every member's slots sorted. The answer:
+   1 the camp left (a rest cut short, a game loaded) */
 static const u8 ovl[1] = {23};
 
 u8 r_camp(u8 button)
 {
-    u8 i, leave, again;
+    u8 i, k, leave, again;
     struct CharRec *rec;
 
     leave = 0;
@@ -160,6 +161,36 @@ u8 r_camp(u8 button)
     } else if (button == 6) {
         if (r_cs[CS_REST] | r_cs[CS_REST + 1]) {
             r_box(0x2C);
+        }
+    } else if (button == 7) {                   /* (step N7a) Load Game: "Are you sure you want to load a game?"; */
+        if (r_ask(0x37)) {                      /* loaded, the camp left; else "Unable to load your saved game!" */
+            if (r_load_game(0)) {
+                return 1;
+            }
+            r_box(0x10);
+        }
+    } else if (button == 8) {                   /* Save Game: "Are you sure you want to save the game?"; "Game */
+        if (r_ask(0x36)) {                      /* saved." or "Unable to save the game!" */
+            r_box(r_save_game() ? 0x0E : 0x0F);
+        }
+    } else if (button == 9) {                   /* Drop Character: at least five members, else "You cannot have */
+        for (k = 0, i = 0; k < 6; k++) {        /* less than four characters."; the pick "Select the character */
+            if (r_member_is((s8)k, 1)) {        /* you wish to drop." */
+                i++;
+            }
+        }
+        again = 0;
+        if (i < 5) {
+            r_box(0x2D);
+        } else {
+            r_drop(r_select_member(0x35));
+            for (i = 0; i < 6; i++) {           /* RedrawCharacters, on PLAYFLD again */
+                r_redraw(i);
+            }
+        }
+    } else if (button == 10) {                  /* Quit Game: "Are you sure you want to quit?" */
+        if (r_ask(0x2E)) {
+            r_quit();
         }
     }
     if (r_marked || again) {

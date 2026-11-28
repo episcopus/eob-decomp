@@ -736,6 +736,98 @@ for lvl, c0, d0, jx, jy in string.gmatch(os.getenv("N1_WALLS") or "", "(%d+):(%d
     logw(string.format("%s %d %d %d\n", name, c, d, lv))
   end
 end
+-- (step N7a) N1_SAVES "name=jx,jy ...": last in the main session, the camp's Game Options (src/rules/camp.c, save.c),
+-- the clock stopped: Save Game, Yes ("Game saved.", which waits 120 frames), out of the camp: a SAVED shot and the
+-- state's digest (save.c r_gtest, H_RUL 136); a turn and a step, then level 2 (N): MOVED; Load Game, Yes, the camp left by the load:
+-- LOADED and the digest again; Quit Game, No, out: QUITNO. The boxes are shot as BOX (not modelled: tools/n1check.py).
+-- The digests to saves.txt as "NAME word ..." (tools/nrules.py saves, with the card read back after the session)
+local at = {}
+for k, jx, jy in string.gmatch(os.getenv("N1_SAVES") or os.getenv("N1_QUIT") or "", "(%a+)=(%d+),(%d+)") do
+  at[k] = {tonumber(jx), tonumber(jy)}
+end
+local function spress(k)
+  local p = at[k]
+  stick(p[1], p[2])
+  local w0 = m.time:as_double()
+  while not (sp:read_u8(0x1B06) == p[1] and sp:read_u8(0x1B07) == p[2]) and m.time:as_double() - w0 < 2 do emu.wait(0.02) end
+  emu.wait(0.1)
+  local f = m.ioport.ports[":joystick_buttons"].fields["Right Button 1"]
+  f:set_value(1)
+  emu.wait(0.05)
+  f:clear_value()
+end
+local function sclick(k, s)
+  spress(k)
+  emu.wait(s or 0.5)
+  campwait()
+  local drawn
+  repeat
+    drawn = sp:read_u8(0xF1)
+    emu.wait(0.2)
+  until sp:read_u8(0xF1) == drawn
+end
+local function sshot(tag)
+  n = n + 1
+  local c, d, lv = state()
+  local name = string.format("%02d-%s.png", n, tag)
+  m.screens[":screen"]:snapshot(out .. "/" .. name)
+  logw(string.format("%s %d %d %d\n", name, c, d, lv))
+end
+local function digest(sf, tag)
+  sp:write_u8(0x10FB, 136)
+  local w0 = m.time:as_double()
+  while sp:read_u8(0x10FB) ~= 0 and m.time:as_double() - w0 < 20 do emu.wait(0.05) end
+  local w = {}
+  for i = 0, 7 do w[#w + 1] = string.format("%04x", (sp:read_u8(0x1A00 + 2 * i) << 8) | sp:read_u8(0x1A01 + 2 * i)) end
+  sf:write(tag .. " " .. table.concat(w, " ") .. "\n")
+end
+if os.getenv("N1_SAVES") then
+  local sf = assert(io.open(out .. "/saves.txt", "w"))
+  sclick("camp")
+  sclick("go")
+  sclick("save")
+  sshot("BOX")
+  local t0 = m.time:as_double()
+  sclick("yes", 1)
+  sshot("BOX")
+  print(string.format("n1: Save Game, from Yes to the box: %.1f s", m.time:as_double() - t0))
+  emu.wait(3)                           -- (the box gone by itself: Game Options again)
+  campwait()
+  sclick("oexit")
+  sclick("exit")
+  sshot("SAVED")
+  digest(sf, "SAVED")
+  press(fields.F1[1], fields.F1[2])
+  press(fields.UP[1], fields.UP[2])
+  sshot("MOVED")
+  press(fields.N[1], fields.N[2])       -- (the harness's next level: the load brings the saved one back)
+  sshot("MOVED")
+  sclick("camp")
+  sclick("go")
+  sclick("load")
+  sshot("BOX")
+  t0 = m.time:as_double()
+  local drawn = sp:read_u8(0xF1)
+  spress("yes")
+  while sp:read_u8(0xF1) == drawn and m.time:as_double() - t0 < 20 do emu.wait(0.01) end
+  if sp:read_u8(0xF1) == drawn then print("n1: Load Game: no view drawn after it") end
+  print(string.format("n1: Load Game, from Yes to the view: %.1f s", m.time:as_double() - t0))
+  repeat                                -- (the draws settled)
+    drawn = sp:read_u8(0xF1)
+    emu.wait(0.3)
+  until sp:read_u8(0xF1) == drawn
+  sshot("LOADED")
+  digest(sf, "LOADED")
+  sclick("camp")
+  sclick("go")
+  sclick("quit")
+  sshot("BOX")
+  sclick("no")
+  sclick("oexit")
+  sclick("exit")
+  sshot("QUITNO")
+  sf:close()
+end
 -- (step N6) N1_STEST "STATE": the scripts' check (src/rules/script.c r_stest, H_RUL 135), a session of its own
 -- (scripts/n1.sh check runs it after the main one, from the boot): the clock stopped, then on each level (N to it) the
 -- level's maze and wall flags as its pack has them and the party's place, the random state STATE, the check; logged to
@@ -771,6 +863,27 @@ for st in string.gmatch(os.getenv("N1_STEST") or "", "(%x+)") do
     m.screens[":screen"]:snapshot(string.format("%s/%02d-STEST.png", out, n))
   end
   sf:close()
+end
+-- (step N7a) N1_QUIT "name=jx,jy ...": last of the scripts' session, Quit Game, Yes: the machine started again (save.c
+-- r_quit), Disk BASIC's OK on its 32-column screen ($0400); quit.txt "QUIT ok" or "QUIT no", the screen's first rows
+if os.getenv("N1_QUIT") then
+  local qf = assert(io.open(out .. "/quit.txt", "w"))
+  sclick("camp")
+  sclick("go")
+  sclick("quit")
+  spress("yes")                         -- (no waits on the program's flags: it is gone)
+  emu.wait(6)
+  local txt, ok = {}, false
+  for a = 0x0400, 0x05FF do
+    local b = sp:read_u8(a)
+    txt[#txt + 1] = string.format("%02x", b)
+    if a > 0x0400 and (sp:read_u8(a - 1) & 0x3F) == 0x0F and (b & 0x3F) == 0x0B then ok = true end
+  end
+  qf:write(string.format("QUIT %s %s\n", ok and "ok" or "no", table.concat(txt, "", 1, 96)))
+  qf:close()
+  n = n + 1
+  m.screens[":screen"]:snapshot(string.format("%s/%02d-QUIT.png", out, n))
+  print("n1: Quit Game, Yes: " .. (ok and "Disk BASIC's OK on the screen" or "no OK on the screen"))
 end
 log:close()
 if splitlog then splitlog:close() end

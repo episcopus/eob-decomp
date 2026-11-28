@@ -137,6 +137,13 @@ void REAL_LoadLevel(s16 level);
 void REAL_PlaySound(s16 sound);
 void REAL_PlaySoundAtCell(s16 sound, s16 cell);
 s16 REAL_DispatchWallHandler(s16 id, s16 slot);
+s16 REAL_SaveGame(void);
+void REAL_AgeCharTimers(void);
+s16 REAL_LoadGame(void);
+void REAL_DropCharacter(s16 who);
+s16 SaveGame(void);
+s16 LoadGame(void);
+void DropCharacter(s16 who);
 void LoadLevel(s16 level);
 void SaveLevelState(s16 level);
 void ResetLevel(void);
@@ -694,7 +701,8 @@ static void t_record(char f_, s16 who, s32 a, s16 b, s16 c, s16 d, s16 e, char *
 
 void RunCharEffects(s16 who) { T_PROBE('C', REAL_RunCharEffects(who), who, 0, 0, 0, 0, 0, TC_MKFP(0, 0)); }
 void DecayMemberState(void) { T_PROBE('F', REAL_DecayMemberState(), 0, 0, 0, 0, 0, 0, TC_MKFP(0, 0)); }
-void AdvanceCharTimers(void) { T_PROBE('V', REAL_AdvanceCharTimers(), 0, 0, 0, 0, 0, 0, TC_MKFP(0, 0)); }
+static void clock_pend(void);
+void AdvanceCharTimers(void) { clock_pend(); T_PROBE('V', REAL_AdvanceCharTimers(), 0, 0, 0, 0, 0, 0, TC_MKFP(0, 0)); }
 void DamageCharacter(s16 who, s16 amount)
 {
     T_PROBE('D', REAL_DamageCharacter(who, amount), who, amount, 0, 0, 0, 0, TC_MKFP(0, 0));
@@ -1362,6 +1370,8 @@ static void triggers(void)
    there), then ActivateWallAhead; the members kept alive, the level loaded again whenever a handler's script left
    it. DispatchWallHandler is recorded as any call is (H records) */
 static int walls_done;
+static int saves_done;                          /* (step N7a, saves below) */
+static void saves(void);
 void ActivateWallAhead(void);
 void ClickWallAhead(s16 entry);
 
@@ -1441,6 +1451,10 @@ void MoveParty(s16 cell)
         walls_done = 1;
         walls();
     }
+    if (!saves_done && getenv("LEVD_SAVES") != 0) {
+        saves_done = 1;
+        saves();
+    }
     a[0] = cell;
     S_PROBE('P', REAL_MoveParty(cell), a);
 }
@@ -1497,6 +1511,11 @@ static void level_state(char k, s16 level)
         n += (size_t)sprintf(line + n, "%02x", mo[i]);
     }
     line[n++] = '\n';
+    if (k == 'V' && w_nopen == 0) {             /* (step N7a) a state saved outside every recorded call (the saves
+                                                   scene's level change): the slot as it now is, an L line */
+        line[0] = 'L';
+        k = 'L';
+    }
     if (k == 'L') {
         fwrite(line, 1, n, f);
     } else {
@@ -1551,5 +1570,118 @@ void PlaySoundAtCell(s16 sound, s16 cell)
 {
     REAL_PlaySoundAtCell(sound, cell);
     sound_rec(sound);
+}
+
+/* (step N7a) the camp's Game Options: W records J SaveGame (ovl3:1368) and L LoadGame (ovl3:15B9, a[0] gGameLoadState
+   before, ds:A998: -1 the title's load, which loads no level), a[10] the answer, and X DropCharacter (ovl1:0000), a[0]
+   the member. The saved game (EOBDATA.SAV as the port finds it: the run's saved games first, then the game's) as an F
+   line, "F HEX": after SaveGame wrote it, before LoadGame reads it, before the W line (w_pend). And the clock as
+   AgeCharTimers (ovl3:123D) and AdvanceCharTimers start, "G TICKS" (the PC's clock runs while its files are read and
+   written: the host build's r_disk_now takes them in turn) */
+static void clock_pend(void)
+{
+    char line[40];
+
+    if (file() != 0) {
+        w_pend(line, (size_t)sprintf(line, "G %lu\n", (unsigned long)peek32(TC_MKFP(tc_ds, 0x8492))));
+    }
+}
+
+void AgeCharTimers(void)
+{
+    clock_pend();
+    REAL_AgeCharTimers();
+}
+
+#include <stdint.h>
+int platform_file_read(const char *name, uint8_t *buf, uint32_t size);
+
+static void save_file(void)
+{
+    static char line[2 * 0x814D + 8];
+    static u8 b[0x814D];
+    size_t n, i;
+
+    if (file() == 0 || platform_file_read("EOBDATA.SAV", b, sizeof b) != 0) {
+        return;
+    }
+    n = (size_t)sprintf(line, "F ");
+    for (i = 0; i < sizeof b; i++) {
+        n += (size_t)sprintf(line + n, "%02x", b[i]);
+    }
+    line[n++] = '\n';
+    w_pend(line, n);
+}
+
+s16 SaveGame(void)
+{
+    s16 a[11] = {0};
+
+    W_PROBE('J', (a[10] = REAL_SaveGame(), save_file()), a);
+    return a[10];
+}
+
+s16 LoadGame(void)
+{
+    s16 a[11] = {0};
+
+    a[0] = (s8)peek(TC_MKFP(tc_ds, 0xA998));
+    W_PROBE('L', (save_file(), a[10] = REAL_LoadGame()), a);
+    return a[10];
+}
+
+void DropCharacter(s16 who)
+{
+    s16 a[11] = {0};
+
+    a[0] = who;
+    W_PROBE('X', REAL_DropCharacter(who), a);
+}
+
+/* (step N7a) level D's scene "saves" (LEVD_SAVES set): at the party's first move, the members'
+   timers set about the clock (one ahead, one due, one at 1), SaveGame; the party sent to level 3 (ResetLevel,
+   SaveLevelState, LoadLevel, as LoadLevelOp does), a member wounded, SaveGame there, LoadGame; a party of six (members 2
+   and 3 copied to 4 and 5, member 0's items given to 4), DropCharacter of a front member (its items dropped, 5 moved
+   into its place), of the reserve (with its items), of none and of an empty slot; SaveGame, LoadGame */
+
+static void poke32(u16 off, u32 v)
+{
+    poke16(off, (s16)(u16)v);
+    poke16((u16)(off + 2), (s16)(u16)(v >> 16));
+}
+
+static void saves(void)
+{
+    u32 t = peek32(TC_MKFP(tc_ds, 0x8492));
+    u16 r0 = 0xF580, r;
+    int w, k;
+
+    poke32((u16)(r0 + 0xAD), t + 500);
+    poke32((u16)(r0 + 0xAD + 4), t > 3 ? t - 3 : 0);
+    poke32((u16)(r0 + 243 + 0xAD + 8), 1);
+    SaveGame();
+    trig_load(3);
+    tc_mem[TC_LINEAR(TC_MKFP(tc_ds, (u16)(r0 + 0x1B)))] -= 3;
+    SaveGame();
+    LoadGame();
+    for (w = 4; w < 6; w++) {
+        r = (u16)(r0 + 243 * w);
+        for (k = 0; k < 243; k++) {
+            tc_mem[TC_LINEAR(TC_MKFP(tc_ds, (u16)(r + k)))] = peek(TC_MKFP(tc_ds, (u16)(r0 + 243 * (w - 2) + k)));
+        }
+        for (k = 0; k < 54; k++) {              /* member 0's 27 places to 4; 5 empty-handed */
+            tc_mem[TC_LINEAR(TC_MKFP(tc_ds, (u16)(r + 0x77 + k)))] =
+                w == 4 ? peek(TC_MKFP(tc_ds, (u16)(r0 + 0x77 + k))) : 0;
+            if (w == 4) {
+                tc_mem[TC_LINEAR(TC_MKFP(tc_ds, (u16)(r0 + 0x77 + k)))] = 0;
+            }
+        }
+    }
+    DropCharacter(1);
+    DropCharacter(4);
+    DropCharacter(-1);
+    DropCharacter(5);
+    SaveGame();
+    LoadGame();
 }
 

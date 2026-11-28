@@ -229,6 +229,9 @@ u16 r_test(u8 code, u16 *buf)
     if (code == 134) {
         return r_xtest((u8 *)buf);              /* a flash, the flames (src/rules/flash.c) */
     }
+    if (code == 136) {
+        return r_gtest(buf);                    /* (step N7a) a save's state (src/rules/save.c) */
+    }
 #endif
     if (code == 129) {
         r_set_mouse_item((s16)buf[0]);

@@ -115,6 +115,16 @@ void r_sound_now(u8 sound)
     k_ticks = snd_k < snd_n ? snd_t[snd_k++] : lv_ticks_after;
 }
 
+/* (step N7a) the clock as the port's AgeCharTimers and AdvanceCharTimers started in the record's call (G records: the
+   PC's clock runs while its files are read and written), in turn; else the clock at the call's end */
+static int dk_n, dk_k;
+static u32 dk_t[8];
+
+void r_disk_now(void)
+{
+    k_ticks = dk_k < dk_n ? dk_t[dk_k++] : lv_ticks_after;
+}
+
 /* (step N5d) the level's monsters, the view's cells, the level file's records and speeds; the views the rules drew
    (DrawViewFrame from a monster's swing or its ranged attack) and the frames they waited */
 s16 k_vcell[18];
@@ -521,6 +531,134 @@ static long hs_ticks = -1;                      /* a Y record: the clock as the 
 static u8 hs_vmaze[4096], hs_vmons[840];
 static char hs_bad[200];
 
+/* (step N7a) the host build's card for save.c's k_rsec and k_wsec (a file's sector n is (file << 16) + n): SAVE.DAT,
+   the state's 19 sectors (hc_save); LEVELS.TMP, ten sectors a level as the card has them (8 of the maze, 2 of the
+   monsters: hs_maze, hs_mons); SAVELV.DAT the same (hsv_). An F record is the PC's EOBDATA.SAV (hf_file): the one a
+   LoadGame reads (the host's card made from it), or a SaveGame wrote (the host's must equal it) */
+u8 k_card_buf[512];
+u8 k_quit;
+static u8 hc_save[19 * 512];
+static u8 hsv_maze[13][4096], hsv_mons[13][840];
+static u8 hf_file[0x814D];
+static int hf_have;
+
+static u8 *hc_sector(u32 lba, int *n)
+{
+    unsigned file = (unsigned)(lba >> 16), s = (unsigned)(lba & 0xFFFF), lv = s / 10 + 1, k = s % 10;
+
+    *n = 512;
+    if (file == 3) {
+        return s < 19 ? hc_save + s * 512 : 0;
+    }
+    if ((file != 8 && file != 10) || lv > 12) {
+        return 0;
+    }
+    if (k < 8) {
+        return (file == 8 ? hs_maze[lv] : hsv_maze[lv]) + k * 512;
+    }
+    *n = k == 8 ? 512 : 840 - 512;
+    return (file == 8 ? hs_mons[lv] : hsv_mons[lv]) + (k - 8) * 512;
+}
+
+u8 k_rsec(u8 *buf, u32 lba)
+{
+    int n;
+    u8 *at = hc_sector(lba, &n);
+
+    if (at == 0) {
+        return 1;
+    }
+    memset(buf, 0, 512);
+    memcpy(buf, at, (size_t)n);
+    return 0;
+}
+
+u8 k_wsec(const u8 *buf, u32 lba)
+{
+    int n;
+    u8 *at = hc_sector(lba, &n);
+
+    if (at == 0) {
+        return 1;
+    }
+    memcpy(at, buf, (size_t)n);
+    return 0;
+}
+
+/* LCW (Westwood's format 80, tools/re/wwfmt.py lcw), as the PC's Unpack4 reads a level's packed walls */
+static int hf_lcw(const u8 *src, int room, u8 *out, int size)
+{
+    int i = 0, o = 0, n, at, k;
+    u8 c;
+
+    while (o < size) {
+        if (i >= room) {
+            return 0;
+        }
+        c = src[i++];
+        if (c < 0x80) {
+            n = ((c >> 4) & 7) + 3;
+            at = o - (((c & 0x0F) << 8) | src[i++]);
+        } else if (c < 0xC0) {
+            n = c & 0x3F;
+            if (n == 0) {
+                break;
+            }
+            for (k = 0; k < n && o < size; k++) {
+                out[o++] = src[i++];
+            }
+            continue;
+        } else if (c < 0xFE) {
+            n = (c & 0x3F) + 3;
+            at = src[i] | src[i + 1] << 8;
+            i += 2;
+        } else if (c == 0xFE) {
+            n = src[i] | src[i + 1] << 8;
+            for (k = 0; k < n && o < size; k++) {
+                out[o++] = src[i + 2];
+            }
+            i += 3;
+            continue;
+        } else {
+            n = src[i] | src[i + 1] << 8;
+            at = src[i + 2] | src[i + 3] << 8;
+            i += 4;
+        }
+        if (at < 0) {
+            return 0;
+        }
+        for (k = 0; k < n && o < size; k++) {
+            out[o++] = out[at + k];
+        }
+    }
+    return o == size;
+}
+
+/* the F record's blocks: the state as SAVE.DAT holds it (the blocks less LEVELS.TMP's image), and level lv's slot (1:
+   gSavedLevels has it, unpacked) */
+static void hf_state(u8 *st)
+{
+    memcpy(st, hf_file, 0x214A);
+    memcpy(st + 0x214A, hf_file + 0x80EA, 0x63);
+}
+
+static int hf_level(int lv, u8 *maze, u8 *mons)
+{
+    unsigned saved = hf_file[0x5B2 + 8] | hf_file[0x5B2 + 9] << 8;
+    const u8 *at = hf_file + 0x214A + (lv - 1) * 0x7F8;
+
+    memset(maze, 0, 4096);
+    memset(mons, 0, 840);
+    if (!(saved & (1u << (lv - 1)))) {
+        return 0;
+    }
+    if (!hf_lcw(at, 1200, maze, 4096)) {
+        return -1;
+    }
+    memcpy(mons, at + 1200, 840);
+    return 1;
+}
+
 static int hl_load(const char *path)
 {
     FILE *f = fopen(path, "rb");
@@ -911,6 +1049,62 @@ static void lv_monsters(const char *file, long line, char *s)
             lv_differ(file, line, kx, what);
             return;
         }
+    } else if (strchr("JLX", f)) {              /* (step N7a) SaveGame, LoadGame, DropCharacter (save.c) */
+        u8 st[sizeof(struct GameState)], mz[4096], mo[840];
+        int lv, r;
+
+        k_party[193] = G->options[2];           /* (the options the kernel keeps, as the PC's globals before) */
+        k_party[195] = (u8)((G->options[0] != 0 ? 1 : 0) | (G->options[1] != 0 ? 2 : 0));
+        k_quit = 0;
+        if (f != 'X' && !hf_have) {
+            lv_differ(file, line, kx, "no saved game (F record) with the record");
+            return;
+        }
+        if (f == 'L') {                         /* the host's card from the PC's file */
+            hf_state(hc_save);
+            for (lv = 1; lv <= 12; lv++) {
+                if (hf_level(lv, hsv_maze[lv], hsv_mons[lv]) < 0) {
+                    lv_differ(file, line, kx, "the saved game's level does not unpack");
+                    return;
+                }
+            }
+            ans = r_load_game((u8)(a[0] == -1));
+        } else if (f == 'J') {
+            ans = r_save_game();
+        } else {
+            r_drop((s8)a[0]);
+        }
+        if (f != 'X' && ans != a[10]) {
+            snprintf(what, sizeof what, "W %c: answered %d, the port %d", f, ans, a[10]);
+            lv_differ(file, line, kx, what);
+            return;
+        }
+        if (f == 'J') {                         /* what the host wrote, against the PC's file */
+            hf_state(st);
+            for (k = 0; k < (int)sizeof st; k++) {
+                if (hc_save[k] != st[k]) {
+                    snprintf(what, sizeof what, "W J: the saved state's byte %04x is %02x, the PC's %02x", k,
+                             hc_save[k], st[k]);
+                    lv_differ(file, line, kx, what);
+                    return;
+                }
+            }
+            for (lv = 1; lv <= 12; lv++) {
+                r = hf_level(lv, mz, mo);
+                if (r < 0 || (r > 0 && (memcmp(mz, hsv_maze[lv], 4096) || memcmp(mo, hsv_mons[lv], 840)))) {
+                    snprintf(what, sizeof what, "W J: the saved level %d differs from the PC's", lv);
+                    lv_differ(file, line, kx, what);
+                    return;
+                }
+            }
+        }
+        if (k_cell != (u16)cell || k_dir != (u8)dir || k_sel != (u8)sel) {
+            snprintf(what, sizeof what, "W %c: the party at %d facing %d, member %d selected, the port's %d, %d, %d",
+                     f, k_cell, k_dir, k_sel, cell, dir, sel);
+            lv_differ(file, line, kx, what);
+            return;
+        }
+        hf_have = 0;
     } else if (strchr("KMRQ", f)) {
         memcpy(r_cs, cs1, CS_SIZE);
         r_mouse_off = (u8)mouse;
@@ -1368,6 +1562,13 @@ static void lv_line(const char *file, long line, char *s)
     } else if (s[0] == 'W') {
         lv_monsters(file, line, s);
         snd_n = snd_k = 0;
+        dk_n = dk_k = 0;
+    } else if (s[0] == 'G') {                   /* (step N7a) the clock as the port aged or advanced the timers */
+        unsigned long t;
+
+        if (sscanf(s, "G %lu", &t) == 1 && dk_n < 8) {
+            dk_t[dk_n++] = (u32)t;
+        }
     } else if (s[0] == 'Z') {                   /* (step N6d) a sound the port played, the clock after it */
         unsigned long t;
         int so;
@@ -1381,6 +1582,11 @@ static void lv_line(const char *file, long line, char *s)
 
         if (sscanf(s, "Y %d %ld", &lv, &hs_ticks) != 2) {
             lv_differ(file, line, 12, "an unreadable LoadLevel");
+        }
+    } else if (s[0] == 'F') {                   /* (step N7a) the PC's saved game */
+        hf_have = unhex(s + 2, hf_file, (int)sizeof hf_file);
+        if (!hf_have) {
+            lv_differ(file, line, 11, "an unreadable saved game");
         }
     } else if (s[0] == 'L' || s[0] == 'V') {    /* (step N6c) a level's state: read by the port, or saved by it */
         int lv, n;

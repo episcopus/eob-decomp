@@ -731,3 +731,34 @@ In the emulated CoCo's test session, SPACE and then a click on the button of a d
 expected.
 
 That finishes the level scripts (N6). Next up is N7: saving the game, camp and character creation.
+
+## N7a: saving, loading and quitting (2026-11-28)
+
+N7a is done: in the camp's Game Options, Save Game, Load Game, Drop Character and Quit Game now work on the CoCo.
+
+The PC keeps one saved game, EOBDATA.SAV, holding the party, the items and every level the party has changed. On the
+CoCo the save is two files on the card: SAVE.DAT for the party and items, and SAVELV.DAT for the twelve levels' state.
+The game plays from a working copy of the levels (LEVELS.TMP); saving copies it into SAVELV.DAT and loading copies it
+back. The boot copies it back too, so a game you played and did not save starts again from the save.
+
+Load Game puts you back where you saved, on the level you saved on, even from another level. In the emulator it takes
+about 4 seconds from Yes to the view. Quit Game restarts the CoCo into Disk BASIC, the closest thing to the PC going
+back to DOS. That code has to run from memory below $8000, because switching the ROM back on covers everything above
+it.
+
+A timing detail I had to match: the PC's clock keeps running while it reads and writes files, so it ages the
+characters' effect timers a tick or two after the save starts. The test records those clock readings, as I did for
+sounds.
+
+Drop Character works in the rules, but on the CoCo the party has four characters until others can join in a later
+step, so for now it shows the PC's message that you cannot have fewer than four characters. The camp's code page was
+full (1 byte free), so I moved its code down into unused space at the end of its data, for 224 more bytes.
+
+To prove it, a new test scene in my port of the decompiled game saves with timers about to run out, changes level,
+wounds a character, saves again, loads, builds a party of six and drops characters with and without items. Each saved
+file is compared byte for byte with the one the PC wrote, and every recorded run now also checks the PC's own load at
+the title screen. 538,404 checkpoints, none different. In the emulated CoCo, the test session saves in the camp, turns,
+steps and goes to level 2, then loads: it is back on level 1 where it saved, and the state matches what was written to
+the card. Quit Game then lands on Disk BASIC's OK prompt.
+
+Next is N7b, scribing scrolls.
