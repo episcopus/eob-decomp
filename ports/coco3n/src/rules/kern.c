@@ -178,6 +178,10 @@ void r_press(u8 kind, u8 slot, u8 y, u8 button)
     } else if (kind == 17) {
         *K_SMODE = r_sp_open;                   /* the target's prompt: a portrait, or ABORT (0FFh) */
         r_cast_on_target((s8)slot);
+    } else if (kind == 18) {
+        r_click_view(button);                   /* (step N6d) ClickWallAhead, a press on the view */
+    } else if (kind == 19) {
+        r_activate_wall();                      /* SPACE: ActivateWallAhead */
     }
 #ifndef RULES_HOST
     key = *K_KEY;                               /* (step N5b7) a key the kernel read: through the nodes */

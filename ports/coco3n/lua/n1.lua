@@ -255,15 +255,7 @@ for lvl, c0, d0, dc, ds, ks in string.gmatch(os.getenv("N1_DOORS") or "", "(%d+)
     m.screens[":screen"]:snapshot(out .. "/" .. name)
     logw(string.format("%s %d %d %d %d:%d:%s\n", name, c, d, lv, dc, ds, k))
   end
-  for _ = 1, 2 do                       -- SPACE: the door opens, then closes, a view at each step
-    n = n + 1
-    press(3, 0x80)
-    c, d, lv = state()
-    local name = string.format("%02d-SPACE.png", n)
-    m.screens[":screen"]:snapshot(out .. "/" .. name)
-    logw(string.format("%s %d %d %d\n", name, c, d, lv))
-  end
-end
+end                                     -- (SPACE is the rules' since step N6d: N1_WALLS)
 -- N1_MONS "cell:dir:hex ...": on level 1 the harness writes the level's 30 monsters (N1_MONSAT, L_MONS: 300
 -- bytes) and sets the party there (tools/hostshots.py's scenes): NN-MONS.png, the monsters logged as M=hex
 for c0, d0, hx in string.gmatch(os.getenv("N1_MONS") or "", "(%d+):(%d+):(%x+)") do
@@ -690,6 +682,56 @@ for lvl, c0, d0, ks in string.gmatch(os.getenv("N1_STAIRS") or "", "(%d+):(%d+):
     n = n + 1
     local c, d, lv = state()
     local name = string.format("%02d-STAIRS.png", n)
+    m.screens[":screen"]:snapshot(out .. "/" .. name)
+    logw(string.format("%s %d %d %d\n", name, c, d, lv))
+  end
+end
+-- (step N6d) N1_WALLS "level:cell:dir:jx,jy": last, the party set (as a POKE) facing a closed door with a button, then
+-- SPACE (ActivateWallAhead) and a press on the button at the stick's (jx, jy) (ClickWallAhead): the rules' through the
+-- kernel's kinds 19 and 18 (src/rules/wall.c); after each the clock run 3 s, the door's effect stepping it all the way,
+-- then stopped again: a WALL shot (tools/n1check.py)
+for lvl, c0, d0, jx, jy in string.gmatch(os.getenv("N1_WALLS") or "", "(%d+):(%d+):(%d+):(%d+),(%d+)") do
+  lvl, c0, d0, jx, jy = tonumber(lvl), tonumber(c0), tonumber(d0), tonumber(jx), tonumber(jy)
+  local tries = 0
+  while sp:read_u8(0x91) ~= lvl and tries < 12 do
+    press(1, 0x40)
+    tries = tries + 1
+  end
+  sp:write_u8(0x80, c0 >> 8)
+  sp:write_u8(0x10FC, 1)
+  sp:write_u8(0x81, c0 & 255)
+  sp:write_u8(0x82, (d0 + 1) & 3)
+  press(6, 0x20)
+  n = n + 1
+  local c, d, lv = state()
+  local name = string.format("%02d-WALLAT.png", n)   -- (the place, its view: tools/n1check.py)
+  m.screens[":screen"]:snapshot(out .. "/" .. name)
+  logw(string.format("%s %d %d %d\n", name, c, d, lv))
+  for k = 1, 2 do
+    if k == 1 then
+      press(3, 0x80)
+    else
+      stick(jx, jy)
+      local w0 = m.time:as_double()
+      while not (sp:read_u8(0x1B06) == jx and sp:read_u8(0x1B07) == jy) and m.time:as_double() - w0 < 2 do emu.wait(0.02) end
+      emu.wait(0.1)
+      local f = m.ioport.ports[":joystick_buttons"].fields["Right Button 1"]
+      f:set_value(1)
+      emu.wait(0.05)
+      f:clear_value()
+    end
+    sp:write_u8(0x1EFA, sp:read_u8(0x1EFA) & 0xFE)
+    emu.wait(3)
+    sp:write_u8(0x1EFA, sp:read_u8(0x1EFA) | 1)
+    local w0, last, quiet = m.time:as_double(), -1, 0
+    while quiet < 0.33 and m.time:as_double() - w0 < 5 do
+      local v = (sp:read_u8(0xF0) << 8) | sp:read_u8(0xF1)
+      if v ~= last then last, quiet = v, 0 else quiet = quiet + 0.03 end
+      emu.wait(0.03)
+    end
+    n = n + 1
+    local c, d, lv = state()
+    local name = string.format("%02d-WALL.png", n)
     m.screens[":screen"]:snapshot(out .. "/" .. name)
     logw(string.format("%s %d %d %d\n", name, c, d, lv))
   end

@@ -1219,7 +1219,7 @@ flags, spawn monsters, launch spells and items, move the party, give experience 
 | N6a | the interpreter and its opcodes as native rules (`src/rules/script.c`): `RunCellScript`, `EvaluateScriptExpr`, `MoveParty`, the doors (`OpenDoor`, `CloseDoor`, `ToggleDoor` and effect 12's `StepDoor`), `TickLevelScriptTimer`; proven on the host build (level D) |
 | N6b | the scripts on the CoCo: a page for them (the decorations and doors drawn mirrored), the INFs on the card, the trigger tables at a level's entry, the scripts run from the kernel's steps, the floor and the flights, the door's effect and the level's timer; proven against the host build on all twelve levels (done 2026-11-28) |
 | N6c | the level change (LOAD LEVEL, ECh: `ResetLevel`, `SaveLevelState`, `LoadLevel`), each level's state kept (the PC's `LEVELS.TMP`: the walls and the monsters, on the card), the stairs (done 2026-11-28; N and P stay, the harness's) |
-| N6d | the wall handlers (`DispatchWallHandler` 122E:0896: the door buttons, the levers, the niches, forcing a door, SPACE), the text's colour codes (6 and 2) |
+| N6d | the wall handlers (`DispatchWallHandler` 122E:0896: the door buttons, the levers, the niches, forcing a door, SPACE), the text's colour codes (6 and 2) (done 2026-11-28, with M3's first overlay) |
 
 **N6a, the interpreter (2026-11-27).** `src/rules/script.c` follows src/E122E.C handler by handler, on the level's
 INF (`r_inf`). A cell's trigger is found by searching the INF's trigger table, as `LoadLevel` builds the maze's bytes
@@ -1299,6 +1299,43 @@ checkpoints, none different. On the CoCo, `r_stest` ends each level with LoadLev
 session's last block takes level 1's stairs down and level 2's back up (`lua/n1.lua N1_STAIRS`, `tools/n1check.py
 STAIRS`): each place the stairs' rule, each view the model's.
 
+**N6d, the walls' handlers (2026-11-28).** `src/rules/wall.c` (bank 10) is DispatchWallHandler and its handlers: the door
+button (DoorButtonAction: ToggleDoor), the wall's script (WallScriptAction), the lever up and down (WallTypeUpAction,
+WallTypeDownAction: the wall type stepped, the script run), forcing a door (ForceDoorAction: the strongest member, 1d20
+against gForceDoorRoll), the door no one can pry open (UnpryableDoorAction) and the niche (WallNicheAction: its items
+taken and put). They are reached three ways, as on the PC: a press on the view (ClickWallAhead, trigger 40h: the view's
+node is kind 18, so the kernel's walk stops there and the rules go on to the floor's nodes when the answer is 0); SPACE
+(ActivateWallAhead, trigger FFh: the PC's key for it works with the mouse off, the CoCo's SPACE always; the kernel's
+own door stepping of N2d is gone); a thing in flight that a wall stops (StepDDEffect, triggers 10h and 1).
+
+- The handlers' data per level, baked after its INF on the card (`tools/nrules.py walltab`, INF_SECTORS 20): the level's
+  gWallHandlerIndex (the game's table, then its DefineWallType records) and the rectangles the click is tested in: the
+  door buttons (gDoorButtons by gDoorButtonIndex, levels 4 to 6 shifted by the door's step) and the decorations'
+  (IsWallDecorClicked reads its records one byte into gWallRecs' copies: each record's second cell, at its second
+  place). QUIRK 122E:0055: a wall type with no decoration still tests record -1, the bytes before it: shape 0 at (0, 0)
+  on every level (measured in level D's scene), a null shape on levels 7 to 9.
+- The press is gClickX, gClickY, the pointer gDrawnX, gDrawnY (IsMouseInRect's): both the pointer at the press on the
+  CoCo.
+- The text's colour codes 6 and 2 (ShowText's) were already the CoCo's text code's and the model's (`text.asm`,
+  `nui.py`).
+
+Room (M3's first overlay). The handlers needed 1.2 KB of code and the common bank 8 bytes for each far entry; no bank had
+them. The camp's code (bank 5: SpellSlotScreen, CampLoop, SelectPartyMember, 7.6 KB, run only in the camp) is now read
+from the card (RULES3E.BIN) into the floor pictures' cache, $3E, as the camp opens (`menu.asm movl`, op 23 of
+`k_camp`); the cache's pictures are given back to their blobs as `mevict` does and read again after the camp. Its page,
+$27, is bank 10: the bursts (out of the common bank, which now has 1.5 KB free), the handlers, and the scripts' check
+(out of bank 9, which now has 1.1 KB free).
+
+Proof. Level D records DispatchWallHandler (H records: the cell, the side, the press, the pointer, the answer) and
+every sound with the clock after it (Z records: the clock runs while the PC's driver plays, so the rules' sounds take
+the clock at their place, `r_sound_now`). A new scene, "walls", presses every level's every wall that has a handler at
+each of its baked rectangles and beside them, and uses ActivateWallAhead there (the view's cell ahead set as its drawing
+would): 4,887 calls, every handler with presses that hit and miss, 528,476 checkpoints, none different. On the CoCo the
+main session's last block presses SPACE and then the button of a door on level 1, the clock run between them
+(`N1_WALLS`, WALL shots): the door the model's each time; the doors block's two SPACE shots of N2d went with the
+kernel's stepping. 432 screens the model's but level 9's dart; the monsters' check now meets the handlers too (a
+missile a wall stops), the host build given the level's tables for it.
+
 ## 5. How each piece is proven
 
 The project's rule holds here: evidence or it did not happen, and tools write the verdicts.
@@ -1321,7 +1358,7 @@ The project's rule holds here: evidence or it did not happen, and tools write th
 | M2 | the memory plan's view changes (`docs/MEMORY.md`): decorations as sprites, monsters mirrored while drawn, one window | done: every level at most 34 pages, the same proofs |
 | N4 | the interface: portraits, panels, text and fonts, the pointer (save-under on two screens), the mouse and joystick, the inventory and character screens | the playtests' menus and screens on the CoCo against the host's. Done so far: N4a, the party blocks; N4b, the message window; N4c, the pointer and the mouse; N4d, the inventory; N4e, the character information; N4f, the camp menu's frames and buttons (section 4.4) |
 | N5 | the rules: characters, items, combat, spells, monsters' turns, in native C, with the host build beside the decomp's port | level D passes on the goldens and playtests. First N5.0, the compiler bake-off (section 4.5): CMOC chosen, with its GPLv3 runtime. N5a: the banks (common and switched, farcall), the game state's pages, the kernel's services from C, the page budget; the dice and the first party rules; level D's tool (`tools/nlevd.py`), every checkpoint the same. N5a is done. N5b (section 4.5's table): N5b1 done, the saved game as the state and the kernel's tables from it; N5b2 done, the carried item; N5b3 done, the hands; N5b4 and N5b5 done, the inventory's places and the eat box; N5b6 done, the floor. N5c done: the clock and the timed effects. N5d done: the monsters' turns. N5e's rules done: the party's blows, things in flight (not yet drawn while they fly). N5f's rules done: the spells; the spell panel done. N5g done: the camp's memorizing, praying and resting. N5h done: things in flight, bursts, the cone, the flashes and the flames drawn. Lists 2a and 3a done: the spell panel with the inventory or the information up. N5b7a and N5b7b done: the keys through the nodes, the camp's keys. Deferred: the mouse off (N5b7c), until M3's overlay |
-| N6 | the level scripts (Westwood's bytecode, 26 opcodes), timers, level state | the scripts' effects equal the decomp's on every level |
+| N6 | the level scripts (Westwood's bytecode, 26 opcodes), timers, level state | the scripts' effects equal the decomp's on every level. Done (2026-11-28): N6a to N6d (section 4.6) |
 | N7 | camp, rest, saves (native; a host tool imports a PC `EOBDATA.SAV`), character generation | a save from the PC loads and plays the same |
 | N8 | sound (the speaker effects on the DAC, `../coco3/docs/SOUND-STUDY.md`), the intro and the ending (cold, packed) | listened to by the host |
 | N9 | real hardware: HDB-DOS on the SuperIDE, XRoar's and the CoCo's GIME revisions | played on the host's CoCo 3 |

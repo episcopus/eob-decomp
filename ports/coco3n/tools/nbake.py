@@ -742,7 +742,7 @@ def _rules_inc() -> dict:
 _RI = _rules_inc()
 PHYS_RULES = _RI["PHYS_RCOM"]  # the rules' common bank (step N5a, src/rules/rules.inc), at $8000 while they run
 # the rules' banks in use (the common one, then PHYS_RB1, ...): START.IMG carries them, tools/bank.py fills them
-RULES_PAGES = [PHYS_RULES] + [_RI["PHYS_RB%d" % k] for k in range(1, 10) if "PHYS_RB%d" % k in _RI]
+RULES_PAGES = [PHYS_RULES] + [_RI["PHYS_RB%d" % k] for k in range(1, 16) if "PHYS_RB%d" % k in _RI]
 # (step N5e) those in the pages boot1 runs in ($39 to $3E) are read from the card after the boot (tools/nrules.py
 # CARD_BANKS), not carried by START.IMG
 START_RULES = [p for p in RULES_PAGES if not 0x39 <= p <= 0x3E]

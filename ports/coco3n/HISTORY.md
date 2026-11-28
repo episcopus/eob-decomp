@@ -702,3 +702,32 @@ level with a trip to the next level and back, and all twelve match the host buil
 the stairs on level 1 and back up, with every screen as expected.
 
 Next: the wall buttons and levers, and the colours in the scripts' messages.
+
+## N6d: buttons, levers and niches (2026-11-28)
+
+The walls are interactive now on the CoCo: door buttons open and close the doors, levers move, the wall niches take
+and give back items, some doors can be forced, and some doors tell you no one can pry them open.
+
+On the PC this works by clicking on the view, and the game then checks the wall in front of you. Each type of wall has
+its own handler, and the click must land on the button or the decoration for it to count. On the CoCo I use the same
+rectangles: I bake them per level from the game's data and put them alongside the level's scripts on the card.
+
+The PC also has a key for this, but only with the mouse turned off. SPACE used to be my own shortcut that stepped the
+door directly; that is gone, and SPACE now does what the PC's key does.
+
+There's a quirk I had to copy: a wall with a handler but no decoration still checks a click region, made up of
+whatever bytes happen to be in memory just before the decoration table. On every level that is a small region in the
+top left corner of the view.
+
+I had run out of room for the code, so I did the first part of my plan to load rarely used code from the card. The
+camp's screens (7.6 KB) now load from the card when you open the camp, into the page I cache floor item pictures in,
+which the camp doesn't need; the pictures load again after. That freed a whole page, and moving the spell burst code
+there gave the shared code bank 1.5 KB of room back.
+
+To prove it, a new test scene in my port of the decompiled game clicks every wall with a handler on all twelve levels,
+on and beside each button and decoration, and uses the keyboard action too: 4,887 calls. To get it exact I also had to
+record when the PC's sounds happen, since the PC's clock runs while a sound plays. 528,476 checkpoints, none different.
+In the emulated CoCo's test session, SPACE and then a click on the button of a door on level 1 open and close it as
+expected.
+
+That finishes the level scripts (N6). Next up is N7: saving the game, camp and character creation.

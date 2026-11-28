@@ -1425,8 +1425,14 @@ def dispatch_click(nodes, g: Game, x: int, y: int, button: int, handler: int = 0
         cb = n.callback
         if cb == "view":
             if handler:
-                raise SystemExit("nui: a click on the view before a wall with handler %d (step N6's)" % handler)
-            r = 0
+                raise SystemExit("nui: a click on the view before a wall with handler %d (the walls' check's)" % handler)
+            # (step N6d) the CoCo's kernel ends the walk here (kind 18); its rules go on as DispatchNodeEvent would,
+            # ClickWallAhead's answer being 0: to the floor's nodes that hold the point (src/rules/wall.c r_click_view)
+            for m in nodes:
+                if m.callback == "floor" and not m.flags & NODE_INACTIVE and m.flags & bit and m.hit(x, y):
+                    click_floor(g, m.slot)
+                    break
+            break
         elif cb == "select":
             r = 0 if member_is(g, n.slot, 1) else 1
             if not r:
@@ -1803,11 +1809,12 @@ def node_table(nodes) -> bytes:
     10 a hand (ClickHandSlot, the slot: the rules take it); from N5b4 11 a place of the inventory (ClickInventorySlot)
     and 12 the eat box (FeedInventoryMember); from N5b6 13 the floor (ClickFloorItem, the slot); from N5f the spell
     panel's 14 a level (SelectSpellLevel), 15 a row (HandleSpellList), 16 RedrawPartyPanel, 17 the target
-    (CastSpellOnTarget, the slot, 0FFh ABORT)"""
+    (CastSpellOnTarget, the slot, 0FFh ABORT); from N6d the view is 18 (ClickWallAhead: the rules take it, the walk
+    ended here, src/rules/wall.c r_click_view going on to the floor's nodes)"""
     out = b""
     for n in nodes:
         mask = 0 if n.flags & NODE_INACTIVE else (1 if n.flags & NODE_LEFT_PRESS else 0) | (2 if n.flags & NODE_RIGHT_PRESS else 0)
-        kind, arg = {"view": (0, 0), "select": (1, n.slot), "inventory": (4, n.slot), "next": (5, 0), "prev": (6, 0),
+        kind, arg = {"view": (18, 0), "select": (1, n.slot), "inventory": (4, n.slot), "next": (5, 0), "prev": (6, 0),
                      "close": (7, 0), "info": (8, 0), "camp": (9, 0), "hand": (10, n.slot), "slot": (11, n.slot), "eat": (12, 0),
                      "floor": (13, n.slot), "level": (14, n.slot), "list": (15, n.slot), "unpanel": (16, 0),
                      "target": (17, n.slot & 0xFF)}.get(n.callback, (3, 0))

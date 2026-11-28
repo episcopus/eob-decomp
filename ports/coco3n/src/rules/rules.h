@@ -446,10 +446,26 @@ void r_open_door(s16 cell);
 void r_close_door(s16 cell);
 void r_toggle_door(s16 cell, s8 slot);
 void r_script_level(void);
+u8 r_ib(u16 at);
+extern u8 r_stest_on;
+void r_load_level(u8 n, s16 cell, u8 dir);
+u8 r_cell_mask(s16 cell);
+extern u8 r_wtrig;
+extern s16 r_wclick_x, r_wclick_y, r_wmouse_x, r_wmouse_y;
+u8 r_wall(s16 cell, u8 slot);
+void r_click_view(u8 button);
+void r_activate_wall(void);
+#ifdef RULES_HOST
+void r_sound_now(u8 sound);                     /* (step N6d) the clock after the PC's next sound of that number (level D) */
+#else
+#define r_sound_now(sound) r_now()
+#endif
+extern const s16 g_force_roll[36];
 void k_lstate(u8 op, u8 level);
 u16 r_stest(u16 *out);
 #ifndef RULES_HOST
 extern u8 r_sec[436];
+extern u8 r_trig[524];
 extern u8 r_sec_level;
 #endif
 void r_kernel_move(s16 cell);

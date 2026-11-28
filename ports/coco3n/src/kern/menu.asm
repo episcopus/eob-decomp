@@ -1305,7 +1305,9 @@ smclr   clra
 LV_PAL          EQU     $E4             n1.asm's newpal
 LV_UID          EQU     $10F0           n1.asm's uidirty
 LV_LEVEL        EQU     $91             n1.asm's level
-mlvl    cmpa    #22
+mlvl    cmpa    #23
+        lbeq    movl
+        cmpa    #22
         bne     @io
         lda     M_ARG+1
         sta     LV_LEVEL
@@ -1315,13 +1317,7 @@ mlvl    cmpa    #22
         lda     #2
         sta     LV_UID
         rts
-@io     clr     <ide_lba                the directory, sector 1
-        clr     <ide_lba+1
-        lda     #1
-        sta     <ide_lba+2
-        ldx     #CBUF
-        ldb     #1
-        lbsr    ide_read
+@io     lbsr    mdir
         bcs     @x
         ldb     M_ARG+1                 LEVELS.TMP's first sector, and the level's ten after it
         decb
@@ -1384,4 +1380,56 @@ mlvl    cmpa    #22
         bcc     @nx
         inc     <ide_lba
 @nx     rts
+* mdir: the card's directory (sector 1) into CBUF; carry set on a fault
+mdir    clr     <ide_lba
+        clr     <ide_lba+1
+        lda     #1
+        sta     <ide_lba+2
+        ldx     #CBUF
+        ldb     #1
+        lbra    ide_read
+
+* 23 (step N6d, the first of M3's overlays): the camp's code (the rules' bank 5, RULES3E.BIN, the card's tenth file)
+* read into $3E, the floor pictures' cache, at the camp's start: the pictures the cache held first given back to their
+* blobs as fx.asm mevict does (the window's first page at $6000 for I_PICS), the cache emptied, and F_EVICT set, so the
+* rules post the floor's lists again on the first pass after the camp, their pictures read again
+LV_ICACHE       EQU     $3E
+LV_EVICT        EQU     $015A
+movl    lda     #PHYS_WIN
+        sta     $FFA3
+        ldx     #I_PICS
+@p      lda     ,x
+        cmpa    #LV_ICACHE
+        bne     @n
+        ldd     1,x
+        std     M_ARG+10
+        ldb     #4
+        leau    ,x
+@e      clr     ,u
+        pshs    b
+        ldd     1,u
+        subd    M_ARG+10
+        std     1,u
+        puls    b
+        leau    5,u
+        decb
+        bne     @e
+@n      leax    20,x
+        cmpx    #I_PSRC
+        blo     @p
+        clr     $1EEE                   fx.asm's c_ptr
+        clr     $1EEF
+        inc     LV_EVICT
+        bsr     mdir
+        bcs     @x
+        lda     CBUF+288+13
+        sta     <ide_lba
+        ldd     CBUF+288+14
+        std     <ide_lba+1
+        lda     #LV_ICACHE
+        sta     $FFA3
+        ldx     #$6000
+        ldb     #16
+        lbra    ide_read
+@x      rts
 

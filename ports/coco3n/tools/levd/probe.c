@@ -134,6 +134,9 @@ void REAL_CharOverlay(s16 mode);
 void REAL_LoadLevelState(s16 action);
 void REAL_SaveLevelState(s16 level);
 void REAL_LoadLevel(s16 level);
+void REAL_PlaySound(s16 sound);
+void REAL_PlaySoundAtCell(s16 sound, s16 cell);
+s16 REAL_DispatchWallHandler(s16 id, s16 slot);
 void LoadLevel(s16 level);
 void SaveLevelState(s16 level);
 void ResetLevel(void);
@@ -1255,6 +1258,18 @@ void RunCellScript(s16 cell, s16 mode)
     S_PROBE('S', REAL_RunCellScript(cell, mode), a);
 }
 
+/* (step N6d) H DispatchWallHandler (122E:0896): the cell, the mover's side, the last press (gClickX, gClickY: ds:8140,
+   8142), the pointer where it was last drawn (gDrawnX, gDrawnY: ds:815C, 815E, IsMouseInRect's), its answer;
+   gWallTrigger is the scripts' globals' seventh */
+s16 DispatchWallHandler(s16 id, s16 slot)
+{
+    s16 a[11] = {0};
+
+    a[0] = id, a[1] = slot, a[2] = peek16(0x8140), a[3] = peek16(0x8142), a[4] = peek16(0x815C), a[5] = peek16(0x815E);
+    S_PROBE('H', a[6] = REAL_DispatchWallHandler(id, slot), a);
+    return a[6];
+}
+
 /* (step N6a) level D's scene "triggers" (LEVD_TRIGGERS set): at the party's first move, every level loaded in turn
    (as LoadLevelOp does: ResetLevel, SaveLevelState, LoadLevel) and every entry of its trigger table run, twice, in
    each mode its mask lets through (1, 2, 4, 8, 10h) and in 40h, the party put on the cell for 1 and 2, then cell 0's
@@ -1341,6 +1356,79 @@ static void triggers(void)
     trig_on = 0;
 }
 
+/* (step N6d) level D's scene "walls" (LEVD_WALLS, the CoCo's baked walls: tools/nlevd.py walltabs): at the party's
+   first move, every level loaded in turn and, from every cell facing every wall whose type has a handler, a press at
+   the centre of each of the type's rectangles and one beside them (ClickWallAhead: gClickX, gClickY and the pointer
+   there), then ActivateWallAhead; the members kept alive, the level loaded again whenever a handler's script left
+   it. DispatchWallHandler is recorded as any call is (H records) */
+static int walls_done;
+void ActivateWallAhead(void);
+void ClickWallAhead(s16 entry);
+
+static void press_wall(s16 x, s16 y)
+{
+    heal_all();
+    poke16(0x8140, x);
+    poke16(0x8142, y);
+    poke16(0x815C, x);
+    poke16(0x815E, y);
+    ClickWallAhead(0);
+}
+
+static void walls(void)
+{
+    static u8 tab[12][1024];
+    static const s16 step[4] = {-32, 1, 32, -1};
+    FILE *f = fopen(getenv("LEVD_WALLS"), "rb");
+    int lv, d, i, n, p;
+    u16 cell, dc;
+    u8 k, h;
+
+    if (f == 0 || fread(tab, 1, sizeof tab, f) != sizeof tab) {
+        return;
+    }
+    fclose(f);
+    trig_on = 1;
+    for (lv = 1; lv <= 12; lv++) {
+        trig_load(lv);
+        for (cell = 0; cell < 1024; cell++) {
+            for (d = 0; d < 4; d++) {
+                if (peek16(0xFBC8) != lv) {
+                    trig_load(lv);
+                }
+                dc = (u16)((cell + step[d]) & 0x3FF);
+                k = peek(TC_MKFP(tc_ds, (u16)(0xB894u + dc * 9u + (d ^ 2))));
+                h = tab[lv - 1][k];
+                if (h == 0 || (s8)h < 1) {
+                    continue;
+                }
+                poke16(0xFBCA, (s16)cell);
+                poke16(0xFBCC, (s16)d);
+                poke16(0xEF9E, (s16)(0xB894u + dc * 9u));   /* gViewCellAhead and gViewFrontSide, as the view's */
+                poke16(0xEFA0, (s16)tc_ds);                 /* drawing leaves them (DoorButtonAction reads them) */
+                tc_mem[TC_LINEAR(TC_MKFP(tc_ds, 0xA9C6))] = (u8)((d + 2) & 3);
+                for (p = 256; tab[lv - 1][p] != 0 || tab[lv - 1][p + 1] != 0; p += 2 + 4 * n) {
+                    n = tab[lv - 1][p + 1];
+                    if (tab[lv - 1][p] != k) {
+                        continue;
+                    }
+                    for (i = 0; i < n; i++) {
+                        u8 *r = &tab[lv - 1][p + 2 + 4 * i];
+                        press_wall((s16)((r[0] + r[2]) / 2), (s16)((r[1] + r[3]) / 2));
+                    }
+                }
+                if (h == 5 || h == 6) {
+                    press_wall(88, 52);
+                }
+                press_wall(2, 2);
+                heal_all();
+                ActivateWallAhead();
+            }
+        }
+    }
+    trig_on = 0;
+}
+
 void MoveParty(s16 cell)
 {
     s16 a[11] = {0};
@@ -1348,6 +1436,10 @@ void MoveParty(s16 cell)
     if (!trig_done && getenv("LEVD_TRIGGERS") != 0) {
         trig_done = 1;
         triggers();
+    }
+    if (!walls_done && getenv("LEVD_WALLS") != 0) {
+        walls_done = 1;
+        walls();
     }
     a[0] = cell;
     S_PROBE('P', REAL_MoveParty(cell), a);
@@ -1437,3 +1529,27 @@ void LoadLevel(s16 level)
     }
     REAL_LoadLevel(level);
 }
+
+/* (step N6d) every sound the game plays, and the clock after it (the clock runs while the driver works): "Z sound
+   TICKS", before the W line of every recorded call open then (the host build's r_sound_now) */
+static void sound_rec(s16 sound)
+{
+    char line[40];
+
+    if (file() != 0) {
+        w_pend(line, (size_t)sprintf(line, "Z %d %lu\n", sound, (unsigned long)peek32(TC_MKFP(tc_ds, 0x8492))));
+    }
+}
+
+void PlaySound(s16 sound)
+{
+    REAL_PlaySound(sound);
+    sound_rec(sound);
+}
+
+void PlaySoundAtCell(s16 sound, s16 cell)
+{
+    REAL_PlaySoundAtCell(sound, cell);
+    sound_rec(sound);
+}
+

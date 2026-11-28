@@ -40,24 +40,10 @@ SCRIPT_DRAWN = {
 MSG_LINES, MSG_BYTES = range(176, 200), 144     # the message window and its frame: x 0 to 287 (nui.MSG_AREA)
 
 
-def door_key(lv, cell, d):
-    """SPACE (src/kern/n1.asm door): the door ahead steps to open, or to closed if open; the party's side of
-    the doorway the same"""
-    import nslots
-    dc, side = nslots.view_cells(cell, d)[13], (d + 2) & 3
-    k = lv.side(dc, side)
-    if 3 <= k <= 22:
-        base = nslots.tables().step_base[k]
-        t = base if k == base + 4 else base + 4
-        lv.maze[dc * 4 + side] = t
-        lv.maze[cell * 4 + d] = t
-
-
 def expect_move(lv, cell, d, key, mons=()):
     """the party after a key (src/kern/n1.asm's act, which is the PC's MoveForward and the others over StepIfOpen):
     the level, the cell, the facing; `mons` the level's monster records (step N5d: a cell with one refuses it)"""
-    if key == "SPACE":
-        door_key(lv, cell, d)
+    if key == "SPACE":                  # (step N6d: ActivateWallAhead, the rules': the party stays)
         return lv.n, cell, d
     if key in ("N", "P"):
         n = lv.n % 12 + 1 if key == "N" else (lv.n + 10) % 12 + 1
@@ -119,6 +105,18 @@ def main(argv) -> int:
         name, cell, d, n = row[:4]
         cell, d, n = int(cell), int(d), int(n)
         stairs = name.endswith("STAIRS.png")
+        if name.endswith("WALL.png"):           # (step N6d) the door ahead toggled by its handler (StepDoor: the door
+            lvw = levels[n].lv if n in levels else nb.Level(n)    # cell's two faces, from its closed type to + 4)
+            dc = nslots.view_cells(cell, d)[13]
+            slot = 0 if lvw.flags[lvw.side(dc, 0)] & 8 else 1
+            k = lvw.side(dc, slot)
+            base = nslots.tables().step_base[k]
+            t = base + 4 if k == base else base
+            lvw.maze[dc * 4 + slot] = t
+            lvw.maze[dc * 4 + slot + 2] = t
+            if prev is not None and prev != (n, cell, d):
+                moves += 1
+                print("n1check: %s: the party is on level %d at %d facing %d, before it %s" % (name, n, cell, d, prev))
         if stairs:
             if (n, cell, d) != STAIRS[1][stairs_k]:
                 moves += 1
@@ -283,7 +281,7 @@ def main(argv) -> int:
             CARRY_ICON = nui.s8(clicker.items[clicker.mouse_item][3]) if clicker.mouse_item else 0
         elif prev is not None and not name.endswith(("POKE.png", "DOOR.png", "MONS.png", "PARTY.png", "TEXT.png", "CARRY.png",
                                                        "INV.png", "INVX.png", "MTEST.png", "FLY.png", "BURST.png", "FLASH.png", "KEY.png",
-                                                       "STAIRS.png")):
+                                                       "STAIRS.png", "WALL.png", "WALLAT.png")):
             key = name.split("-", 1)[1][:-4]
             want = expect_move(levels[prev[0]].lv, prev[1], prev[2], key, levels[prev[0]].decor.mons.recs)
             if want != (n, cell, d):
@@ -337,7 +335,7 @@ def main(argv) -> int:
         px = Image.open(shots / name).convert("RGB").load()
         diff = 0
         box = [320, 200, -1, -1]
-        view_only = name.endswith(("MTEST.png", "FLY.png", "BURST.png", "STAIRS.png"))   # (step N5d) the monsters' check: its view (the party's blocks and the
+        view_only = name.endswith(("MTEST.png", "FLY.png", "BURST.png", "STAIRS.png", "WALL.png", "WALLAT.png"))   # (step N5d) the monsters' check: its view (the party's blocks and the
         for y in range(120 if view_only else 200):  # messages are the clock's and the monsters' checks', not modelled)
             for x in range(176 if view_only else 320):
                 b = g[y * 160 + x // 2]
@@ -376,6 +374,42 @@ def door_spec(n):
             if k < len(lv.flags) and lv.flags[k] & 8 and 3 <= k <= 22:
                 base = t.step_base[k]
                 return "%d:%d:%d:%d:%d:%s" % (n, cell, d, dc, side, ",".join(str(base + i) for i in (1, 2, 3, 4, 0)))
+    return None
+
+
+def walls_spec():
+    """(step N6d) lua/n1.lua's N1_WALLS, "level:cell:dir:jx,jy": a place on level 1 with a closed door ahead whose type
+    has a button (gWallHandlerIndex 1, tools/nrules.py walltab), and the stick's reading nearest the button's centre;
+    the door is toggled twice there, by SPACE (ActivateWallAhead) and by a press on the button (ClickWallAhead)"""
+    import nui
+    import nrules
+    import nslots
+    lv = nb.Level(1)
+    t = nslots.tables()
+    wt = nrules.walltab(1)
+    rects, p = {}, 256
+    while wt[p] or wt[p + 1]:
+        k, c = wt[p], wt[p + 1]
+        rects[k] = wt[p + 2:p + 6]
+        p += 2 + 4 * c
+    for dc in range(1024):
+        for d in range(4):
+            cell = (dc - nb.DIR_CELL_OFFSET[d]) & 0x3FF
+            k = lv.side(dc, (d + 2) & 3)
+            if nslots.view_cells(cell, d)[13] != dc or not lv.flags[lv.side(cell, 0)] & 1:
+                continue
+            if wt[k] == 1 and k in rects and 3 <= k <= 22 and t.step_base[k] == k:
+                x0, y0, x1, y1 = rects[k]
+                best = None
+                for jx in range(64):
+                    for jy in range(64):
+                        x, y = nui.stick_pointer(jx, jy)
+                        if x0 <= x <= x1 and y0 <= y <= y1:
+                            dd = (2 * x - x0 - x1) ** 2 + (2 * y - y0 - y1) ** 2
+                            if best is None or dd < best[0]:
+                                best = (dd, jx, jy)
+                if best:
+                    return "1:%d:%d:%d,%d" % (cell, d, best[1], best[2])
     return None
 
 
@@ -735,6 +769,9 @@ def pokes(lv, k=40):
 
 
 if __name__ == "__main__":
+    if sys.argv[1:2] == ["walls"]:
+        print(walls_spec())
+        sys.exit(0)
     if sys.argv[1:2] == ["stairs"]:
         print(STAIRS[0])
         sys.exit(0)

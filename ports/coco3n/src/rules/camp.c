@@ -120,6 +120,8 @@ u8 r_ask(u8 message)
    (SpellSlotScreen on SelectPartyMember's pick); 6 Exit ("Your party needs to rest to gain spells." while
    gNeedsRest). After any, while members were marked or the party is to be drawn again, every block drawn again and
    every member's slots sorted. The answer: 1 the camp left */
+static const u8 ovl[1] = {23};
+
 u8 r_camp(u8 button)
 {
     u8 i, leave, again;
@@ -128,6 +130,8 @@ u8 r_camp(u8 button)
     leave = 0;
     again = 0;
     if (button == 0xFE) {
+        k_camp(ovl);                            /* (step N6d, M3) SpellSlotScreen, CampLoop and SelectPartyMember (bank
+                                                   5) read from the card into the floor pictures' cache */
         r_marked = 0;
         for (i = 0; i < 6; i++) {
             rec = &G->chars[i];

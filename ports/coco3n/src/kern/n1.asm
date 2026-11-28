@@ -150,8 +150,6 @@ want            EQU     $E8             the level loadlvl reads
 lcount          EQU     $E9
 lptr            EQU     $EA             word
 cdir            EQU     $F8             2: the facing the compass shows on screen A, on B ($FF: none yet)
-dcell           EQU     $FA             word: door: the cell ahead
-dtgt            EQU     $FC             door: the type it steps to
 prev2           EQU     $FD             SPACE last frame
 * the slot pass's items (extended addressing, in the free RAM at $1000)
 it_tile         EQU     $1000           the slot's front wall type
@@ -293,11 +291,12 @@ loop    lbsr    vsync
         tfr     a,b
         eora    <prev2
         stb     <prev2
-        anda    <prev2                  SPACE went down: the door ahead (step N5b7: not with the spell panel up,
-        beq     @sp                     whose node takes it: src/kern/inv.asm pkey)
+        anda    <prev2                  SPACE went down: ActivateWallAhead, the rules' (step N6d: src/rules/wall.c, kind
+        beq     @sp                     19; not with the spell panel up, whose node takes it: src/kern/inv.asm pkey)
         tst     $1EFD
         bne     @sp
-        lbsr    door
+        lda     #19
+        sta     h_req
 @sp     lbsr    scan
         lda     <keys
         beq     @none
@@ -509,68 +508,6 @@ inclba  ldd     <ide_lba+1
 lfail   lda     #$24                    the card failed: a red border, stopped
         sta     $FF9A
 @h      bra     @h
-
-* door: the door straight ahead (the cell ahead's side that faces the party) opens, or closes if open:
-* its wall type steps one at a time from its family's closed type (L_STEPBASE) to the open one (+ 4)
-* or back, the party's own side of the doorway with it, a view drawn at each step (the PC's doors move
-* by their wall type the same way; who may open what is the rules', N5)
-door    ldb     <dir
-        lslb
-        ldx     #L_DIROFF
-        ldd     b,x
-        addd    <cell
-        anda    #3
-        std     <dcell
-        lbsr    dside                   X -> the door's byte
-        lda     ,x
-        cmpa    #3
-        blo     @x
-        cmpa    #22
-        bhi     @x
-        ldu     #L_STEPBASE
-        ldb     a,u                     the closed type
-        addb    #4                      the open one
-        pshs    b
-        cmpa    ,s+
-        bne     @t
-        subb    #4                      open: it closes
-@t      stb     <dtgt
-@s      lbsr    dside
-        lda     ,x
-        cmpa    <dtgt
-        beq     @x
-        blo     @up
-        deca
-        bra     @st
-@up     inca
-@st     sta     ,x                      the cell ahead's side
-        pshs    a
-        ldd     <cell                   the party's side, the same
-        lslb
-        rola
-        lslb
-        rola
-        addd    #L_MAZE
-        tfr     d,x
-        ldb     <dir
-        puls    a
-        sta     b,x
-        lbsr    draw
-        bra     @s
-@x      rts
-* dside: X -> the byte of the cell ahead (dcell) on the side that faces the party
-dside   ldd     <dcell
-        lslb
-        rola
-        lslb
-        rola
-        addd    #L_MAZE
-        tfr     d,x
-        ldb     <dir
-        addb    #2
-        andb    #3
-        abx
-        rts
 
 * compass: DrawCompass (ovl4:1EDE) on the hidden screen when it shows another facing: three rectangles of
 * the baker's (tools/nbake.py compass_bin), each its offset in the screen, width, lines and bytes; the

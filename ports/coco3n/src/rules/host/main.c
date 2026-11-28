@@ -102,6 +102,19 @@ void r_now(void)
     k_ticks = lv_ticks_after;
 }
 
+/* (step N6d) the sounds the port played in the record's call, and the clock after each (Z records): a sound of the
+   rules' takes the next of its number, else the clock at the call's end */
+static int snd_n, snd_k, snd_s[64];
+static u32 snd_t[64];
+
+void r_sound_now(u8 sound)
+{
+    while (snd_k < snd_n && snd_s[snd_k] != sound) {
+        snd_k++;
+    }
+    k_ticks = snd_k < snd_n ? snd_t[snd_k++] : lv_ticks_after;
+}
+
 /* (step N5d) the level's monsters, the view's cells, the level file's records and speeds; the views the rules drew
    (DrawViewFrame from a monster's swing or its ranged attack) and the frames they waited */
 s16 k_vcell[18];
@@ -494,7 +507,7 @@ static int w_field(const char *h, u8 *last, int n)
 /* (step N6a) the levels' INFs (I records) and the scripts' globals (tools/levd/probe.c script_globals: 14 values,
    gScriptStack's ten offsets, gEvalStack's 30 words) */
 #define SX_N 54
-static u8 lv_infs[13][7500];
+static u8 lv_infs[13][8720];                    /* (step N6d: the INF, then its walls' table from 7500) */
 static int lv_inf_have[13];
 
 /* (step N6c) the levels' state the host build keeps (LEVELS.TMP: each level's walls and monsters, as UnpackLevelState
@@ -518,7 +531,7 @@ static int hl_load(const char *path)
     }
     for (lv = 1; lv <= 12; lv++) {
         if (fread(hl_maze[lv], 1, 4096, f) != 4096 || fread(hl_flags[lv], 1, 256, f) != 256
-            || fread(lv_infs[lv], 1, 7500, f) != 7500) {
+            || fread(lv_infs[lv], 1, 8720, f) != 8720) {
             fclose(f);
             return 0;
         }
@@ -596,6 +609,7 @@ static void sx_set(const long *v)
     r_scell = (s16)v[3];
     r_strig = (s16)v[4];
     r_unread = (u8)v[5];
+    r_wtrig = (u8)v[6];
     r_steps = (s16)v[7];
     r_tmode = (u8)v[8];
     r_tperiod = (u16)v[9];
@@ -618,7 +632,7 @@ static int sx_same(const long *v, char f, char *what, size_t n, int attrs)
 
     memset(now, 0, sizeof now);
     now[0] = r_etop, now[1] = r_sdone, now[2] = r_sdepth, now[3] = r_scell, now[4] = r_strig, now[5] = r_unread;
-    now[6] = v[6], now[7] = r_steps, now[8] = r_tmode, now[9] = r_tperiod, now[10] = r_tsteps;
+    now[6] = r_wtrig, now[7] = r_steps, now[8] = r_tmode, now[9] = r_tperiod, now[10] = r_tsteps;
     now[11] = (long)r_deadline, now[12] = r_attr1, now[13] = r_attr2;
     if (!attrs) {                               /* (the PC's message code changes gTextAttr1 and 2 while it runs: the
                                                    kernel's here) */
@@ -661,7 +675,7 @@ static void lv_monsters(const char *file, long line, char *s)
         w_file = file;
         memset(w_maze, 0, sizeof w_maze);
     }
-    if (s[1] == ' ' && strchr("SPTE", s[2]) && s[2] != 0) {
+    if (s[1] == ' ' && strchr("SPTEH", s[2]) && s[2] != 0) {
         kx = 12;
     }
     {                                           /* (step N6) every record ends with the scripts' globals before and
@@ -870,6 +884,16 @@ static void lv_monsters(const char *file, long line, char *s)
             r_move_party((s16)a[0]);
         } else if (f == 'T') {
             r_level_timer();
+        } else if (f == 'H') {                  /* (step N6d) DispatchWallHandler, its press and pointer */
+            r_wclick_x = (s16)a[2];
+            r_wclick_y = (s16)a[3];
+            r_wmouse_x = (s16)a[4];
+            r_wmouse_y = (s16)a[5];
+            if (r_wall((s16)a[0], (u8)a[1]) != (u8)a[6]) {
+                snprintf(what, sizeof what, "W H(%d, %d): the answer differs from the port's %d", a[0], a[1], a[6]);
+                lv_differ(file, line, kx, what);
+                return;
+            }
         } else {
             r_step_door((s16)a[0]);
         }
@@ -1343,6 +1367,15 @@ static void lv_line(const char *file, long line, char *s)
         lv_timed(file, line, s, after);
     } else if (s[0] == 'W') {
         lv_monsters(file, line, s);
+        snd_n = snd_k = 0;
+    } else if (s[0] == 'Z') {                   /* (step N6d) a sound the port played, the clock after it */
+        unsigned long t;
+        int so;
+
+        if (sscanf(s, "Z %d %lu", &so, &t) == 2 && snd_n < 64) {
+            snd_s[snd_n] = so;
+            snd_t[snd_n++] = (u32)t;
+        }
     } else if (s[0] == 'Y') {                   /* (step N6c) the clock as the port's LoadLevel started */
         int lv;
 
@@ -1716,6 +1749,9 @@ int main(int argc, char **argv)
         k_cell &= 0x3FF;
         for (k = 0; k < 15; k++) {
             k_vcell[k] = (s16)strtoul(vc + 5 * k, 0, 16);
+        }
+        if (getenv("LEVD_LEVELS") && hl_load(getenv("LEVD_LEVELS"))) {    /* (step N6d: the walls' handlers a */
+            r_inf = lv_infs[G->hdr.curLevel >= 1 && G->hdr.curLevel <= 12 ? G->hdr.curLevel : 1];   /* missile meets) */
         }
         r_srand((u16)(st >> 16), (u16)st);
         hi = r_mtest(out);

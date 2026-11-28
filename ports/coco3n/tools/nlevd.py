@@ -95,6 +95,10 @@ PROBES = (
     ("LoadLevelState", "EOV3", "void LoadLevelState(s16 action)"),
     ("SaveLevelState", "EOV3", "void SaveLevelState(s16 level)"),
     ("LoadLevel", "EOV3", "void LoadLevel(s16 level)"),
+    # the walls' handlers (step N6d)
+    ("DispatchWallHandler", "E122E", "s16 DispatchWallHandler(s16 id, s16 slot)"),
+    ("PlaySound", "E177D", "void PlaySound(s16 sound)"),
+    ("PlaySoundAtCell", "E177D", "void PlaySoundAtCell(s16 sound, s16 cell)"),
 )
 # faults of the decomp's port that level D's copy corrects, until the decomp's own fix: (unit, the generated text,
 # what replaces it, why); a patch that finds nothing stops the build (fixed in the decomp: drop it). None now. The
@@ -602,7 +606,24 @@ def scenes(replay) -> tuple[list, dict]:
     dirs["triggers"] = replay.game_dir(OUT / "scene-triggers-game", sp)
     moves = "".join("click %s\nwait 3000\n" % c for c in ("35 134", "35 152", "11 152", "57 152", "11 134", "35 134"))
     jobs.append(("triggers", playtest.parse("save triggers\n" + start + moves + "wait 30000\n")))
+    # (step N6d) "walls": the same, the probe (LEVD_WALLS: probe.c walls) pressing every level's every wall that has a
+    # handler, at each of its rectangles as the CoCo bakes them (tools/nrules.py walltab) and beside them, and using
+    # ActivateWallAhead there
+    sp = saves / "walls.SAV"
+    sp.write_bytes(base)
+    dirs["walls"] = replay.game_dir(OUT / "scene-walls-game", sp)
+    jobs.append(("walls", playtest.parse("save walls\n" + start + moves + "wait 30000\n")))
     return jobs, dirs
+
+
+def walltabs() -> Path:
+    """(step N6d) the twelve levels' walls as the CoCo bakes them (tools/nrules.py walltab), 1,024 bytes a level, for the
+    probe's walls scene"""
+    import nrules
+
+    f = OUT / "walltabs.bin"
+    f.write_bytes(b"".join(nrules.walltab(n).ljust(1024, b"\0") for n in range(1, 13)))
+    return f
 
 
 def quiet(fn, *args):
@@ -661,7 +682,8 @@ def cmd_run() -> int:
     with cf.ThreadPoolExecutor(os.cpu_count() or 4) as pool:
         futs = {pool.submit(playtest.play, n, rs, EXE, gamedirs, dict({"LEVD_OUT": str(fresh(RUNS / ("play-" + n)))},
                                                                      **({"LEVD_TRIGGERS": "1"} if n == "levd-triggers"
-                                                                        else {}))): n
+                                                                        else {"LEVD_WALLS": str(walltabs())}
+                                                                        if n == "levd-walls" else {}))): n
                 for n, rs in jobs}
         for f in cf.as_completed(futs):
             r = f.result()

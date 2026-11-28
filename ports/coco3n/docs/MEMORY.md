@@ -327,3 +327,23 @@ The levels' state is on the card (LEVELS.TMP, 60 KB: twelve slots of ten sectors
 page's service, which also loads a level's pack for the rules (`menu.asm mlvl`, 191 bytes; the camp page has 96
 left). `r_level` moved from bank 3 to bank 9 (bank 3: 263 bytes free; bank 9: 115). Going through `k_camp` cost the
 common bank nothing (10 bytes free, as `r_mons_saved` and a far entry went).
+
+## 13. N6d: M3's first overlay (2026-11-28)
+
+No bank had the 1.2 KB the walls' handlers needed, and the common bank (10 bytes free) could not take their far entries.
+The coldest code went to the card, as section 6's M3 planned:
+
+- Bank 5 (the camp's SpellSlotScreen, CampLoop, SelectPartyMember: 7.6 KB, called only from the camp) is the card's tenth
+  file, RULES3E.BIN, read into $3E as the camp opens (`menu.asm movl`, through `k_camp` op 23: 16 sectors). $3E is the
+  floor pictures' cache: the camp hides the view, so the cache is emptied first (its pictures given back to their blobs
+  as `fx.asm mevict` does) and F_EVICT has the rules post the floor's lists again on the first pass after the camp.
+- Its page, $27, is bank 10: the bursts (1.7 KB, out of the common bank), the walls' handlers, the scripts' check.
+- `r_mlevel` (the level's monsters) went to bank 4, beside the monsters.
+
+| Where | Free after N6d |
+|---|---|
+| the common bank | 1,564 bytes |
+| bank 9 (the scripts) | 1,094 |
+| bank 10 | 3,722 (less the handlers' growth since) |
+| the camp's page ($28) | 1 |
+| the resident program | 110 (the kernel's door stepping gone) |

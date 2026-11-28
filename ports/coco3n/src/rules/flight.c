@@ -7,8 +7,8 @@
    (ClearDDEffect 1414:020F). UpdateDDEffects (1414:0D63) tests every record where it is: after the monsters' turns
    and the party's step. The hands' uses: UseCarriedItem (0DE8:0537, a dagger or a dart thrown, the hand refilled from
    the belt: MoveCarriedItem 0DE8:0474) and UseItemByKind (0DE8:05BB, a bow's arrow or a sling's rock found and shot).
-   Not here: a spell's record (state 2, its callback, N5f); the walls' handlers a flight raises (N6c; the cells'
-   scripts run, step N6); sounds (N8). */
+   Not here: a spell's record (state 2, its callback, N5f); sounds (N8). The cells' scripts (step N6) and the walls'
+   handlers (N6d) a flight raises run. */
 #include "rules.h"
 
 struct Flight r_flights[10];
@@ -140,7 +140,7 @@ static void clear_flight(struct Flight *rec)
 
 /* StepDDEffect (1414:003E): the side of the target cell facing back lets an item through with flag bit 0, while it
    is still in its launch cell, or with bit 1 when it is small (its picture 0Fh or more); a spell with bit 0 or inside
-   its cell. Refused: the wall's handler (DispatchWallHandler, N6) */
+   its cell. Refused: the wall's handler (DispatchWallHandler, wall.c: gWallTrigger 10h an item, 1 a spell) */
 static u8 step_flight(struct Flight *rec, s16 target, s8 sel)
 {
     s8 bits;
@@ -159,6 +159,7 @@ static u8 step_flight(struct Flight *rec, s16 target, s8 sel)
             rec->m0D--;
             return 1;
         }
+        r_wtrig = 0x10;
     } else {
         if ((bits & 1) || rec->cell == target) {
             rec->cell = target;
@@ -168,7 +169,9 @@ static u8 step_flight(struct Flight *rec, s16 target, s8 sel)
             }
             return 1;
         }
+        r_wtrig = 1;
     }
+    r_wall(target, (u8)rec->dir);               /* (step N6d) the wall's handler: DispatchWallHandler */
     return 0;
 }
 

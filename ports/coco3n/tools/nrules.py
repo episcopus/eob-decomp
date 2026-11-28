@@ -27,6 +27,7 @@
 """
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 import sys
@@ -38,26 +39,27 @@ PAGE = 0x2000
 # the banks: name, physical block (src/rules/rules.inc), CPU address, C files, assembly files (src/rules/). The
 # first is the common bank, mapped in slot 4 whenever the rules run; the others are switched in slot 3
 BANKS = (
-    ("com", 0x1F, 0x8000, ("dice", "kern", "campc", "gcampc", "burst", "gburst", "gkeys"), ("rcom",)),
+    ("com", 0x1F, 0x8000, ("dice", "kern", "campc", "gcampc", "gkeys", "gposx"), ("rcom",)),
     ("b1", 0x1E, 0x6000, ("party", "items", "sync", "gdata"), ()),
     ("b2", 0x1D, 0x6000, ("names", "gnames", "inv", "spellui", "camp", "gcamp"), ()),
     ("b3", 0x1C, 0x6000, ("floor", "gfloor", "clock", "enter", "fly", "gfly"), ()),
-    ("b4", 0x1B, 0x6000, ("monst", "gmons"), ()),
-    ("b5", 0x27, 0x6000, ("mlevel", "slots", "gslots", "rest", "select"), ()),
+    ("b4", 0x1B, 0x6000, ("monst", "gmons", "mlevel"), ()),
+    ("b5", 0x3E, 0x6000, ("slots", "gslots", "rest", "select"), ()),
     ("b6", 0x3B, 0x6000, ("combat", "flight", "gcombat"), ()),
     ("b7", 0x3C, 0x6000, ("spells", "gspell"), ()),
-    ("b8", 0x3D, 0x6000, ("spellhit", "gspell2", "flash", "keys"), ()),
+    ("b8", 0x3D, 0x6000, ("spellhit", "gspell2", "flash", "gflash", "keys"), ()),
     ("b9", 0x1A, 0x6000, ("script",), ()),
+    ("b10", 0x27, 0x6000, ("burst", "gburst", "wall", "gwall", "stest"), ()),
 )
 # (step N5e) the banks in pages boot1 runs in ($39 to $3E: docs/MEMORY.md section 9), which START.IMG cannot carry: read
 # from the card after the boot (src/kern/menu.asm mlsave, the card's fifth file, RULES3B.BIN: the page flat)
-CARD_BANKS = (0x3B, 0x3C, 0x3D)
+CARD_BANKS = (0x3B, 0x3C, 0x3D, 0x3E)    # (step N6d) $3E: the camp's overlay, RULES3E.BIN, read as the camp opens
 # the kernel's entries (src/rules/rules.inc R_, src/kern/n1.asm rcall), in their order at $8000
 ENTRIES = ("r_srand", "r_rand", "r_roll", "r_selftest", "r_ptest", "r_sync", "r_enter", "r_set_mouse_item",
            "r_click_hand", "r_click_slot", "r_eat", "r_press", "r_test", "r_level", "r_boot", "r_camp", "r_fpost")
 # a C file written by the build from the game's files, not kept in src/rules/ (cmd_gdata)
 GENERATED = ("gdata", "gnames", "gfloor", "gmons", "glevels", "gcombat", "gspell", "gspell2", "gcamp", "gcampc",
-             "gslots", "gfly", "gburst", "gkeys")
+             "gslots", "gfly", "gburst", "gflash", "gposx", "gkeys", "gwall")
 # the kernel's addresses the rules' assembly uses (src/rules/rcom.asm)
 KERNEL = ("kserv", "umsg", "kptr", "draw", "irq", "firq", "kspan", "kspoff", "kcamp", "kblk",
           "rcall", "slots", "monst", "span", "kfxj", "slotsb", "bmap", "ovl", "mitems", "mlrd", "fxserv")
@@ -501,7 +503,94 @@ def glevels() -> str:
             + "const u8 g_minit[12][420] = {\n%s\n};\n" % "\n".join(mi))
 
 
-INF_SECTORS = 18             # (step N6) a level's INF in LEVMON.BIN: up to 7,848 bytes (the largest, level 2's, 7,444)
+INF_SECTORS = 20             # (step N6) a level's INF in LEVMON.BIN, up to 8,720 bytes: the INF (the largest, level 2's,
+                             # 7,444), then at WALLTAB_AT its walls' handlers (step N6d: walltab)
+WALLTAB_AT = 7500
+
+
+def walltab(n: int) -> bytes:
+    """(step N6d) level n's walls for DispatchWallHandler (122E:0896, src/rules/wall.c): gWallHandlerIndex as the level
+    leaves it (the game's table at ds:1905, then the INF's DefineWallType records: ovl3:01C8; nothing resets it between
+    levels, so a type the level does not define keeps the game's), 256 bytes; then, for each wall type whose handler
+    tests a rectangle against the click, [type, count, (x0, y0, x1, y1) * count], inclusive (IsPointInsideRect
+    082C:0613), clamped to 0..255; a type 0 with count 0 ends them. The door button (handler 1, DoorButtonAction
+    122E:04CA): gDoorButtons[gDoorButtonIndex[type]] (LoadDoorShapes' places and shapes) grown by 4, on levels 4 to 6
+    shifted by the door's step from its family's first type times 9 (or 4 from type 1Eh); the decorations (handlers 2,
+    3, 4, 10: IsWallDecorClicked 122E:0055): each record of the type's chain, read one byte into it as gSlotRegions
+    (ds:E06B, one past gWallRecs' copies at ds:E06A): its second cell's shape at its second place, grown by 3,
+    mirrored about 176 by flag bit 0. A record with no shape gives none (none is in a level's maze). QUIRK 122E:0055: a
+    type with no decoration still tests one region, record -1, the bytes before gSlotRegions: on every level they name
+    shape 0 at (0, 0), so its rectangle is shape 0's from (-3, -3); where the level loaded no shape 0 (levels 7 to 9)
+    the PC reads a null pointer (the DOS game the interrupt table, the decomp's port its own memory at 0): baked as the
+    smallest region, (-3, -3) to (3, 3)"""
+    sys.path.insert(0, str(ROOT / "tools"))
+    import struct
+    import nbake
+    import nslots
+
+    lv = nbake.Level(n)
+    inf = lv.inf
+    hnd = list(nslots.sbytes(0x1905, 256))
+    p = 2 + 12 + 0x18 + 4 + 5 + 13 + 13
+    while inf[p] != 0xFF:
+        p += 2
+    p += 1 + 0x1A4
+    count = struct.unpack_from("<H", inf, p)[0]
+    p += 2
+    for _ in range(count):
+        op = inf[p]
+        p += 1
+        if op == 0xEC:
+            p += 0x18
+            continue
+        kind, _vs, _rec, h, _fl = inf[p:p + 5]
+        hnd[kind] = h
+        p += 5
+    dec = nslots.Decor(lv)
+    doors = nslots.Doors(lv)
+    bidx = nslots.sbytes(0x59F8, 32)
+    first = nslots.sbytes(0x59D8, 32)
+    clamp = lambda v: max(0, min(255, v))       # noqa: E731
+    out = bytearray(v & 0xFF for v in hnd)
+    for k in range(1, 256):
+        h, rects = hnd[k] & 0xFF, []
+        if h == 1 and k < 32:
+            i = bidx[k] - 256 if bidx[k] > 127 else bidx[k]
+            b = doors.buttons[i] if 0 <= i < 6 else None
+            if b is not None:
+                sh, bx, by = b
+                x, y = bx - 4, by - 4
+                if n in (4, 5, 6):
+                    x += (k - first[k]) * 9 if k < 0x1E else 4
+                rects.append((x, y, x + sh.w + 8, y + sh.h + 8))
+        elif h in (2, 3, 4, 10):
+            i = dec.head[k]
+            if i == 0:                          # QUIRK 122E:0055: no decoration: record -1, gSlotRegions' bytes before
+                sh = dec.shapes.get(0)          # it (ds:E037 on: kind 0, next 0, flags 0, at 0, 0 on every level,
+                rects.append((-3, -3, 3 + (sh.w if sh else 0), 3 + (sh.h if sh else 0)))   # level D's walls scene)
+            while i > 0:
+                w = dec.walls[i - 1]
+                sh = dec.shapes.get(w.cells[1]) if w.cells[1] != 0xFF else None
+                if sh is not None:
+                    left, top, wd, ht = w.x[1] - 3, w.y[1] - 3, sh.w + 6, sh.h + 6
+                    if w.flags & 1:
+                        left = 0xB0 - left - wd
+                    rects.append((left, top, left + wd, top + ht))
+                i = w.next if w.next and w.next < 128 else 0
+        if rects:
+            out += bytes([k, len(rects)]) + b"".join(bytes(clamp(v) for v in r) for r in rects)
+    out += b"\0\0"
+    if WALLTAB_AT + len(out) > INF_SECTORS * 436:
+        raise SystemExit("nrules: level %d's walls end at %d, past its sectors" % (n, WALLTAB_AT + len(out)))
+    return bytes(out)
+
+
+def inf_plus(n: int) -> bytes:
+    """(step N6d) level n's INF as the rules read it (src/rules/script.c ib): the INF to WALLTAB_AT, then its walls"""
+    sys.path.insert(0, str(ROOT / "tools"))
+    import nbake
+
+    return bytes(nbake.Level(n).inf).ljust(WALLTAB_AT, b"\0")[:WALLTAB_AT] + walltab(n)
 
 
 def cmd_levmon(o: str) -> int:
@@ -522,7 +611,7 @@ def cmd_levmon(o: str) -> int:
     # (step N6) then each level's INF, which the level scripts read (src/rules/script.c ib): INF_SECTORS sectors a
     # level, each holding 436 of its bytes as k_mread copies them
     for n in range(1, 13):
-        inf = bytes(nbake.Level(n).inf)
+        inf = inf_plus(n)
         if len(inf) > INF_SECTORS * 436:
             raise SystemExit("nrules: level %d's INF is %d bytes, more than %d sectors hold" % (n, len(inf), INF_SECTORS))
         for k in range(INF_SECTORS):
@@ -760,9 +849,25 @@ def gburst() -> str:
              ("u8", "g_fl2_shift", list(dg[0x56B7:0x56C7])), ("u8", "g_fl2_x", list(dg[0x56C7:0x56D7])),
              ("u8", "g_fl2_y", list(dg[0x56D7:0x56E7])), ("s8", "g_bh_shape", nslots.sbytes(0x571B, 6)),
              ("u8", "g_bh_x", nslots.swords(0x5721, 6)), ("u8", "g_bh_y", list(dg[0x572D:0x5733]))]
-    return ("/* gburst.c: written by tools/nrules.py gdata from the game's files (do not edit, never commit) */\n"
-            '#include "rules.h"\n\n'
-            + "".join("const %s %s[%d] = {%s};\n" % (ty, name, len(v), lst(v)) for ty, name, v in rows))
+    # (step N6d) three files: the bursts' own (bank 10, with burst.c), the flashes' (bank 8, with flash.c) and the slots'
+    # centres, which fly.c reads too (the common bank)
+    def one(name, keep):
+        return ("/* %s: written by tools/nrules.py gdata from the game's files (do not edit, never commit) */\n"
+                '#include "rules.h"\n\n' % name
+                + "".join("const %s %s[%d] = {%s};\n" % (ty, nm, len(v), lst(v)) for ty, nm, v in rows if keep(nm)))
+    return (one("gburst.c", lambda nm: nm != "g_posx" and not nm.startswith(("g_fl", "g_bh"))),
+            one("gflash.c", lambda nm: nm.startswith(("g_fl", "g_bh"))), one("gposx.c", lambda nm: nm == "g_posx"))
+
+
+def gwall() -> str:
+    """(step N6d) gwall.c (bank 10, src/rules/wall.c): gForceDoorRoll (ds:59B0, 20 words) and the 16 words after it
+    (gDoorFirstWallType's bytes), which a strength past 19 reads (ForceDoorAction 122E:0325)"""
+    sys.path.insert(0, str(ROOT / "tools"))
+    import nslots
+
+    v = nslots.swords(0x59B0, 36)
+    return ("/* gwall.c: written by tools/nrules.py gdata from the game's files (do not edit, never commit) */\n"
+            '#include "rules.h"\n\nconst s16 g_force_roll[36] = {%s};\n' % ", ".join(str(x) for x in v))
 
 
 def gkeys() -> str:
@@ -815,8 +920,8 @@ def cmd_gdata(o: str) -> int:
     rd.mkdir(parents=True, exist_ok=True)
     gen = [("gdata.c", gdata()), ("gnames.c", gnames()), ("gfloor.c", gfloor()), ("gmons.c", gmons()),
            ("glevels.c", glevels()), ("gcombat.c", gcombat())] + list(zip(("gspell.c", "gspell2.c"), gspell_split()))
-    gen += list(zip(("gcamp.c", "gcampc.c"), gcamp())) + [("gslots.c", gslots()), ("gfly.c", gfly()), ("gburst.c", gburst()),
-                                                                 ("gkeys.c", gkeys())]
+    gen += list(zip(("gcamp.c", "gcampc.c"), gcamp())) + [("gslots.c", gslots()), ("gfly.c", gfly())]
+    gen += list(zip(("gburst.c", "gflash.c", "gposx.c"), gburst())) + [("gkeys.c", gkeys()), ("gwall.c", gwall())]
     if (Path(o) / "level.inc").exists():
         gen.append(("glevel.h", glevel(Path(o))))
     for name, text in gen:
@@ -965,6 +1070,7 @@ def cmd_mtest(path: str, fixture: Path) -> int:
     st, dc, mz, fl, got = row[0], int(row[1]), bytes.fromhex(row[2]), bytes.fromhex(row[3]), row[4:]
     lvf = fixture.parent / "mtest-level.bin"
     lvf.write_bytes(mz + fl)
+    os.environ["LEVD_LEVELS"] = str(lvtab(HOST.parent / "levels.bin"))   # (step N6d) the walls' handlers
     want = host("mtest", st, fixture, lvf, str(dc), " ".join(got[:15])).split()
     bad = 0
     if got[15:116] != want[15:116]:
@@ -986,7 +1092,7 @@ def lvtab(path: Path) -> Path:
     out = b""
     for n in range(1, 13):
         lv = nbake.Level(n)
-        out += bytes(lv.maze) + bytes(lv.flags).ljust(256, b"\0")[:256] + bytes(lv.inf).ljust(7500, b"\0")[:7500]
+        out += bytes(lv.maze) + bytes(lv.flags).ljust(256, b"\0")[:256] + inf_plus(n).ljust(INF_SECTORS * 436, b"\0")
     if not path.exists() or path.read_bytes() != out:
         path.write_bytes(out)
     return path

@@ -12,12 +12,15 @@ PHYS_RB1        EQU     $1E             the first switched bank's
 PHYS_RB2        EQU     $1D             the second's (the names, step N5b2)
 PHYS_RB3        EQU     $1C             the third's (the floor, step N5b6)
 PHYS_RB4        EQU     $1B             the fourth's (the monsters, step N5d)
-PHYS_RB5        EQU     $27             the fifth's (the level files' monsters, step N5d)
+PHYS_RB5        EQU     $3E             the fifth's: the camp's screens (step N6d, M3: read from the card into the floor
+*                                       pictures' cache, $3E, as the camp opens: src/kern/menu.asm movl)
 PHYS_RB6        EQU     $3B             the sixth's (the party's blows, step N5e: the overlay area's first block)
 PHYS_RB7        EQU     $3C             the seventh's (the spells, step N5f: the overlay area's second block)
 PHYS_RB8        EQU     $3D             the eighth's (the spells' monsters, step N5f: the sound page's until N8)
 PHYS_RB9        EQU     $1A             the ninth's (the level scripts, step N6: the levels' pool's last block, freed by
 *                                       drawing the decorations and doors mirrored)
+PHYS_RB10       EQU     $27             the tenth's (the bursts, out of the common bank; the walls' handlers: step N6d,
+*                                       the fifth's page until then)
 PHYS_STATE      EQU     $39             the game state's first block (and $3A)
 RCOM_BASE       EQU     $8000
 RB_BASE         EQU     $6000

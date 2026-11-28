@@ -37,15 +37,16 @@ long r_opcount[26], r_excount[39];              /* (level D's coverage: each opc
 #endif
 
 static char r_stext[96];
-static u8 r_stest_on;                           /* (r_stest runs: LOAD LEVEL makes its own trip) */                        /* (a ShowText's text, out of the INF) */
+u8 r_stest_on;                                  /* (r_stest runs, stest.c: LOAD LEVEL makes its own trip) */                        /* (a ShowText's text, out of the INF) */
 
 static const u8 launch_pos[8] = {2, 3, 0, 2, 1, 0, 3, 1};      /* gLaunchPositions (ds:5A40) */
 
 #ifdef RULES_HOST
 #define IB(at) r_inf[at]
 #else
-/* (step N6) the INF on the card: LEVMON.BIN's sectors after the twelve levels' monsters, 18 a level, each holding 436
-   of its bytes (k_mread's sector: tools/nrules.py levmon); the one last read kept in r_sec, which the level's
+/* (step N6) the INF on the card: LEVMON.BIN's sectors after the twelve levels' monsters, 20 a level (step N6d: the
+   INF, then from 7500 its walls' handlers, tools/nrules.py walltab), each holding 436 of its bytes (k_mread's sector:
+   tools/nrules.py levmon); the one last read kept in r_sec, which the level's
    monsters are read through too (mlevel.c, which then clears r_sec_level) */
 u8 r_sec[436];
 u8 r_sec_level;                                 /* the level whose INF r_sec holds a part of (0: none) */
@@ -59,7 +60,7 @@ static u8 ib(u16 at)
         k = (u8)(at / 436);
         ibase = (u16)k * 436;
         r_sec_level = (u8)G->hdr.curLevel;
-        r_sec[0] = (u8)(13 + (r_sec_level - 1) * 18 + k);
+        r_sec[0] = (u8)(13 + (r_sec_level - 1) * 20 + k);
         k_mread(r_sec);
     }
     return r_sec[at - ibase];
@@ -140,7 +141,7 @@ void r_step_door(s16 cell)
     }
     MAZE(cell, slot) += (u8)sel;
     MAZE(cell, slot + 2) += (u8)sel;
-    r_now();                                    /* (its sound, N8's: the clock runs meanwhile) */
+    r_sound_now((K_FLAGS[MAZE(cell, slot)] & 0x20) ? 5 : (sel == -1 ? 4 : 3));   /* (its sound, N8's: the clock runs) */
     r_in_view(cell);
 }
 
@@ -258,7 +259,7 @@ static void reset_level(void)
 /* LoadLevelOp (122E:1AAB): the inventory or the spell panel put away, the party's cell and facing set, the level
    reset and its state saved (SaveLevelState ovl3:11AF: gSavedLevels), level `n` loaded (LoadLevel ovl3:0A7C: the
    pack the kernel's, r_level the rules'), MoveParty to the cell there, and the script ended */
-static void load_level(u8 n, s16 cell, u8 dir)
+void r_load_level(u8 n, s16 cell, u8 dir)
 {
 #ifndef RULES_HOST
     if (*K_IMODE != 0) {                        /* RestorePortraitPanel */
@@ -730,8 +731,9 @@ static void op(u8 o)
         }
         break;
     case 0xF6:                                  /* PlaySoundOp: the sound is N8's; the clock runs meanwhile */
-        ip += 3;
-        r_now();
+        t = nb();
+        ip += 2;
+        r_sound_now(t);
         break;
     case 0xF5:                                  /* ClearFlagOp */
         t = nb();
@@ -819,7 +821,7 @@ static void op(u8 o)
             r_sdone = 1;
             break;
         }
-        load_level(a, cell, t);
+        r_load_level(a, cell, t);
         break;
     case 0xE6:                                  /* CallOverlayOp: the event panels are N7's; 10, the manual's word
                                                    (FindWordPanel ovl2:09ED, on level 1's stairs), is not asked on the
@@ -941,6 +943,42 @@ void r_script_level(void)
 #endif
 }
 
+/* (step N6d) for the walls' handlers (wall.c, bank 10): a byte of the level's INF and its walls' table (from 7500), and
+   the event mask of `cell`'s triggers ORed (LoadLevel's byte +4 of gMaze, bits 3 to 7: the trigger table searched) */
+u8 r_ib(u16 at)
+{
+#ifdef RULES_HOST
+    if (r_inf == 0) {                           /* (a host run with no level's INF: no handler) */
+        return 0;
+    }
+#endif
+    return IB(at);
+}
+
+u8 r_cell_mask(s16 cell)
+{
+    const u8 *t;
+    u16 n;
+    u8 mask;
+
+#ifdef RULES_HOST
+    if (r_inf == 0) {
+        return 0;
+    }
+    t = r_inf + w16(0);
+#else
+    t = r_trig;
+#endif
+    mask = 0;
+    n = (u16)(t[0] | (u16)t[1] << 8);
+    for (t += 2; n != 0; n--, t += 5) {
+        if ((s16)(t[0] | (u16)t[1] << 8) == cell) {
+            mask |= t[2];
+        }
+    }
+    return mask;
+}
+
 /* RunCellScript: the cell's script, if it has one and listens for `mode` (its mask's bits 3 to 7 shifted down, with
    20h, 40h and 80h always), run to its END; 1 when it ran */
 u8 r_script(s16 cell, u8 mode)
@@ -1018,115 +1056,4 @@ fire:
     }
     r_deadline = *K_TICKS + r_tperiod;
     r_steps = 0;
-}
-
-/* (step N6) the harness's check of the scripts (H_RUL 135: lua/n1.lua N1_STEST; tools/nrules.py stest against the host
-   build's rules-host stest): on the level on view, with the clock stopped, the level entered again (r_level: its
-   monsters from its file, its timer and triggers), the clock at 5000, the effects as at a start and nothing in flight;
-   the INF read in order (the scripts' jumps read it out of order), its timer and trigger table; then, twice over,
-   every trigger in each
-   mode its mask has and in 40h, the members alive with 100 hit points before each, the party put on the cell for 1 and
-   2 (level D's scene; LOAD LEVEL left out), then cell 0's script and the timer, then (step N6c) LoadLevelOp's trip to
-   the next level and back. Out, words: the INF, the timer, the table, the scripts run,
-   then sums of the maze, the monsters, the items, the flags and the carried item, the members (hit points, status,
-   experience, items), the lists, the flights, the scripts' globals, and the party's cell. A sum weighs each byte by its four-byte group, so a word or a long reads the
-   same in either byte order (by groups of 4 from the area's start, or of 2 for an array of words at an odd place). The clock is
-   left at 0, so no effect falls due between two checks */
-static u16 dsum(const void *v, u16 n, u8 sh)
-{
-    const u8 *p;
-    u16 s, k;
-
-    p = (const u8 *)v;
-    s = 0;
-    for (k = 0; k < n; k++) {
-        s += (u16)p[k] * ((k >> sh) + 1);
-    }
-    return s;
-}
-
-static void heal_all(void)
-{
-    struct CharRec *c;
-
-    for (c = G->chars; c != G->chars + 6; c++) {
-        if (c->status & 1) {
-            c->hp = 100;
-            c->maxHp = 100;
-        }
-    }
-}
-
-static const u8 test_modes[6] = {1, 2, 4, 8, 0x10, 0x40};
-
-u16 r_stest(u16 *out)
-{
-    const u8 *t, *e;
-    u16 k, n, s;
-    u8 j, b;
-    s16 cell;
-    struct CharRec *c;
-
-    *K_TICKS = 5000;
-    r_stest_on = 1;
-    r_level((u8)G->hdr.curLevel);
-    r_fx_init();
-    r_zero((u8 *)r_flights, sizeof r_flights);
-    s = 0;
-    for (k = 0; k < 7500; k++) {
-        s += (u16)IB(k) * ((k >> 2) + 1);
-    }
-    out[0] = s;
-    out[1] = r_tmode + 3 * r_tperiod + 5 * r_tsteps;   /* (the timer, from the INF's header) */
-#ifdef RULES_HOST
-    t = r_inf + w16(0);
-#else
-    t = r_trig;
-#endif
-    n = (u16)(t[0] | (u16)t[1] << 8);
-    out[2] = dsum(t, 2 + 5 * n, 2);
-    out[3] = 0;
-    for (j = 0; j < 12; j++) {
-        b = test_modes[j < 6 ? j : j - 6];
-        for (k = 0, e = t + 2; k < n; k++, e += 5) {
-            if ((((e[2] & 0xF8) >> 3) | 0x40) & b) {
-                cell = (s16)(e[0] | (u16)e[1] << 8);
-                heal_all();
-                if (b <= 2) {
-                    r_party_cell = cell;
-                    *K_CELL = (u16)cell;
-                    G->hdr.partyCell = cell;
-                }
-                out[3] += r_script(cell, b);
-                r_sfar = 0;
-            }
-        }
-    }
-    heal_all();
-    out[3] += r_script(0, 0x20);
-    r_steps = 1000;
-    r_level_timer();
-    j = (u8)G->hdr.curLevel;                    /* (step N6c) a trip to the next level and back: its state saved, */
-    load_level(j == 12 ? 1 : j + 1, r_party_cell, 0xFF);    /* the pack loaded, the state read back */
-    load_level(j, r_party_cell, 0xFF);
-    r_stest_on = 0;
-    out[4] = dsum(K_MAZE, 4096, 2);
-    out[5] = dsum(r_mons, 840, 2);
-    out[6] = dsum(G->items, sizeof G->items, 2);
-    out[7] = dsum(G->hdr.levelFlags, 52, 2) + (u16)G->hdr.mouseItem;  /* (and gameFlags after them) */
-    s = 0;
-    for (c = G->chars; c != G->chars + 6; c++) {      /* (by each field's group: the items at an odd place) */
-        s += c->hp + 3 * c->status + dsum(c->experience, 12, 2) + dsum(c->items, 54, 1);
-    }
-    out[8] = s;
-    out[9] = dsum(r_heads, 2048, 1);
-    out[10] = 0;
-    for (j = 0; j < 10; j++) {
-        out[10] += dsum(&r_flights[j], 14, 2) * (j + 1);   /* (not +0Eh, the PC's far pointer: N5f's callback) */
-    }
-    out[11] = (u16)(r_etop + 3 * r_sdepth + 5 * r_steps + 7 * r_scell + 11 * r_strig) + dsum(r_sstack, 20, 1)
-              + dsum(r_eval, 60, 1);
-    out[12] = (u16)r_party_cell;
-    *K_TICKS = 0;
-    return (u16)(r_seed >> 16);                 /* (the random state's high word, as the other checks') */
 }
