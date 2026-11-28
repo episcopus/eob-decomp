@@ -320,3 +320,10 @@ INFs on the card.
 
 The common bank is now the tightest: N6c (the level change) will add far entries. CMOC's runtime (1,597 bytes) and the
 interface's tables there are the candidates to move.
+
+### N6c: the level change (2026-11-28)
+
+The levels' state is on the card (LEVELS.TMP, 60 KB: twelve slots of ten sectors), written and read through the camp
+page's service, which also loads a level's pack for the rules (`menu.asm mlvl`, 191 bytes; the camp page has 96
+left). `r_level` moved from bank 3 to bank 9 (bank 3: 263 bytes free; bank 9: 115). Going through `k_camp` cost the
+common bank nothing (10 bytes free, as `r_mons_saved` and a far entry went).

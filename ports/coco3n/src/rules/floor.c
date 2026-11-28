@@ -58,33 +58,6 @@ void r_post(void)
     k_items(buf);
 }
 
-/* the map screen entered on level `n` (the stairs, the kernel's N and P keys, a saved game read): gCurLevel, the
-   cells' lists made again from the item records (RebuildItemList: each item of the level on a cell, in item order),
-   and the view's lists */
-void r_level(u8 n)
-{
-    u16 k;
-    struct ItemRecord *rec;
-
-    G->hdr.curLevel = n;
-    *K_CLK |= 2;                                /* the load's time not the game's (LoadLevel stops the clock) */
-    r_party_cell = (s16)*K_CELL;
-    r_mlevel(n, r_mons_saved);                  /* its monsters (step N5d) */
-    r_mons_saved = 0;
-    r_script_level();                           /* its timer and triggers (step N6) */
-    for (k = 0; k < 1024; k++) {
-        r_heads[k] = 0;
-    }
-    for (k = 0; k < 500; k++) {
-        rec = &G->items[k];
-        if (rec->level == (s8)n && rec->key > 0) {
-            r_insert_list(&r_heads[rec->key & 1023], rec->key, (s16)k, rec->cellPos);
-        }
-    }
-    r_post();
-    *K_VIEWDIRTY = 0;                           /* (the kernel draws the level's first view after this) */
-}
-
 /* ClickFloorItem (0ACD:0644): a press on the floor (list 1b's four floor nodes: 0 and 1 the party's cell, 2 and 3
    the cell ahead, when its side facing the party lets the hand through: gWallTypeFlags bits 0, 1 or 3). The place in
    the cell by the facing (slotKind). With nothing carried, the place's first item taken (RemoveListItem) and

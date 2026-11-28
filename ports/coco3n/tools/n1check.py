@@ -29,6 +29,11 @@ from PIL import Image  # noqa: E402
 TOP = 22
 # (step N6) a level script's effect the model does not draw, on a step of the walk: (level, cell) and what it is. Only a
 # difference inside the view there is put down to it, and it is reported apart, never as the same
+# (step N6c) the stairs (lua/n1.lua N1_STAIRS, last in the session): on level 1 at cell 753 facing east, UP onto the stairs
+# (754: its script, at 02CFh, LOAD LEVEL to level 2, cell 755, facing east), F1 twice, UP onto level 2's stairs up (754,
+# facing west: its script, at 03F7h, to level 1, cell 753, facing west); the places each key leaves the party in. Level
+# 1 comes back as it was left (LEVELS.TMP), not as its file has it; each shot's view is compared
+STAIRS = ("1:753:1:UP,F1,F1,UP", ((2, 755, 1), (2, 755, 0), (2, 755, 3), (1, 753, 3)))
 SCRIPT_DRAWN = {
     (9, 445): "the thieves' hall trap: level 9's script at 1011h (cell 445, on entering) throws a dart from cell 413",
 }
@@ -109,9 +114,19 @@ def main(argv) -> int:
     base_bars = clicker.bar_graphs_on
     clicks = 0
     tails = []                                # the frames' tails a close of the inventory left (step N4d)
+    stairs_k, by_stairs = 0, set()
     for row in rows:
         name, cell, d, n = row[:4]
         cell, d, n = int(cell), int(d), int(n)
+        stairs = name.endswith("STAIRS.png")
+        if stairs:
+            if (n, cell, d) != STAIRS[1][stairs_k]:
+                moves += 1
+                print("n1check: %s: the party is on level %d at %d facing %d, the stairs' rule says %d, %d, %d"
+                      % (name, n, cell, d, *STAIRS[1][stairs_k]))
+            stairs_k += 1
+            if prev is not None and prev[0] != n:
+                by_stairs.add(prev[0])
         if n not in levels:
             levels[n] = nb.Baked(n, play)
             levels[n].floor = nslots.Floor(levels[n].lv, SAVE)     # the rules' floor (step N5b6)
@@ -119,7 +134,7 @@ def main(argv) -> int:
             monsters[n] = list(levels[n].decor.mons.recs)
         b = levels[n]
         b.flights = ()                        # (step N5h) none in flight but in a FLY shot (Y=)
-        if prev is not None and prev[0] != n:
+        if prev is not None and prev[0] != n and not (stairs and n in by_stairs):
             b.lv.maze[:] = mazes[n]           # a level's pack read again: its maze and monsters as the file has them
             b.decor.mons.recs = list(monsters[n])
             b.floor = nslots.Floor(b.lv, SAVE)    # and its floor rebuilt (RebuildItemList: the save's, as the
@@ -267,7 +282,8 @@ def main(argv) -> int:
             clicker.msgs.clear()
             CARRY_ICON = nui.s8(clicker.items[clicker.mouse_item][3]) if clicker.mouse_item else 0
         elif prev is not None and not name.endswith(("POKE.png", "DOOR.png", "MONS.png", "PARTY.png", "TEXT.png", "CARRY.png",
-                                                       "INV.png", "INVX.png", "MTEST.png", "FLY.png", "BURST.png", "FLASH.png", "KEY.png")):
+                                                       "INV.png", "INVX.png", "MTEST.png", "FLY.png", "BURST.png", "FLASH.png", "KEY.png",
+                                                       "STAIRS.png")):
             key = name.split("-", 1)[1][:-4]
             want = expect_move(levels[prev[0]].lv, prev[1], prev[2], key, levels[prev[0]].decor.mons.recs)
             if want != (n, cell, d):
@@ -321,7 +337,7 @@ def main(argv) -> int:
         px = Image.open(shots / name).convert("RGB").load()
         diff = 0
         box = [320, 200, -1, -1]
-        view_only = name.endswith(("MTEST.png", "FLY.png", "BURST.png"))   # (step N5d) the monsters' check: its view (the party's blocks and the
+        view_only = name.endswith(("MTEST.png", "FLY.png", "BURST.png", "STAIRS.png"))   # (step N5d) the monsters' check: its view (the party's blocks and the
         for y in range(120 if view_only else 200):  # messages are the clock's and the monsters' checks', not modelled)
             for x in range(176 if view_only else 320):
                 b = g[y * 160 + x // 2]
@@ -719,6 +735,9 @@ def pokes(lv, k=40):
 
 
 if __name__ == "__main__":
+    if sys.argv[1:2] == ["stairs"]:
+        print(STAIRS[0])
+        sys.exit(0)
     if sys.argv[1:2] == ["pokes"]:
         print(pokes(nb.Level(1), int(sys.argv[2])))
         sys.exit(0)

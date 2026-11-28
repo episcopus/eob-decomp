@@ -3,12 +3,10 @@
    LEVMON.BIN, a sector a level: the 30 records, then the speed pairs), which left bank 5 room for the camp's screens;
    the host build reads them from glevels.c. LoadLevel (ovl3:0A7C): the update groups' periods
    from the file's pairs (group, ticks: effects 2g + 2 and 2g + 3), their first expiries (the odd groups' half a
-   period), then the 30 records: the saved game's when the level is its (`saved`: LoadLevelState's, ST_MONS) or the
-   file's through InitMonster. A level left and entered again gets its file's monsters anew: the levels' state
-   (LEVELS.TMP: their walls and monsters) is N6's */
+   period), then the 30 records: when the level is saved (`saved`), those LEVELS.TMP gave (r_level, step N6c), else the
+   file's through InitMonster */
 #include "rules.h"
 
-u8 r_mons_saved;                                /* the level entered is the saved game's: its monsters ST_MONS */
 
 #ifndef RULES_HOST
 #define lv r_sec                                /* (step N6) the card's sector buffer, shared with the scripts' INF */
@@ -44,10 +42,7 @@ void r_mlevel(u8 n, u8 saved)
         e = &r_fx[i + 2];
         e->expiry = *K_TICKS + ((i & 1) ? (e->period >> 1) : e->period);
     }
-    if (saved) {
-#ifndef RULES_HOST
-        r_copy((u8 *)r_mons, (const u8 *)ST_MONS, 840);
-#endif
+    if (saved) {                                /* (its monsters read from LEVELS.TMP: r_level, step N6c) */
         r_mpost();
         return;
     }

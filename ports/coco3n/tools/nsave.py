@@ -15,6 +15,9 @@ rules take them at the map screen's entry (src/rules/monst.c r_mlevel), as the P
                                      carried item (gMouseItem) set to ITEM, so the game starts with it on the pointer
                                      (make n1-play CARRY=, for trying the carried item before the hands take items)
   nsave.py host PC.SAV OUT           the same state in the PC's order (the host build's and level D's)
+  nsave.py levels PC.SAV OUT [--host] (step N6c) LEVELS.TMP as the card holds it: twelve slots of ten sectors, each
+                                     saved level's walls (4,096 bytes, unpacked from the PC's LCW) then its 840 bytes
+                                     of monsters (big-endian; --host: the PC's order, for the host build)
   nsave.py check PC.SAV              the import and its reverse give the PC's blocks back
 """
 from __future__ import annotations
@@ -78,8 +81,40 @@ def monsters(pc: bytes) -> bytes:
     return bytes(out)
 
 
+SLOT = 10 * 512                 # (step N6c) a level's state on the card: the maze, then the monsters
+
+
+def levels(pc: bytes, host: bool = False) -> bytes:
+    """(step N6c) the save's LEVELS.TMP as the card's ninth file (src/kern/menu.asm mlvl): for each level gSavedLevels
+    has, its slot's walls (LCW, 1,200 bytes at most, unpacked to the 4,096 of L_MAZE: UnpackLevelState) and its
+    monsters; zeros for the others, which the game never reads before it writes them"""
+    sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools" / "re"))
+    import wwfmt
+
+    saved = struct.unpack_from("<H", pc, 0x5B2 + 8)[0]
+    out = bytearray()
+    for n in range(1, 13):
+        slot = bytearray(SLOT)
+        if saved & (1 << (n - 1)):
+            at = 0x214A + (n - 1) * 0x7F8
+            slot[0:4096] = wwfmt.lcw(pc[at:at + 1200], 4096)
+            mons = bytearray(pc[at + 1200:at + 1200 + MON * NMON])
+            if not host:
+                for i in range(NMON):
+                    for off, w, k in MON_FIELDS:
+                        for j in range(k):
+                            a = MON * i + off + w * j
+                            mons[a:a + w] = mons[a:a + w][::-1]
+            slot[4096:4096 + MON * NMON] = mons
+        out += slot
+    return bytes(out)
+
+
 def main(argv) -> int:
     what = argv[1] if len(argv) > 1 else ""
+    if what == "levels" and len(argv) in (4, 5):
+        Path(argv[3]).write_bytes(levels(Path(argv[2]).read_bytes(), len(argv) == 5 and argv[4] == "--host"))
+        return 0
     carry = None
     if len(argv) == 6 and argv[4] == "--carry":
         carry = int(argv[5])

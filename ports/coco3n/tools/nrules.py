@@ -977,12 +977,26 @@ def cmd_mtest(path: str, fixture: Path) -> int:
     return 1 if bad else 0
 
 
+def lvtab(path: Path) -> Path:
+    """(step N6c) the twelve levels as their files have them, for the host build (src/rules/host/main.c hl_load): each
+    level's maze (4,096 bytes: L_MAZE), its wall types' flags (256: L_FLAGS) and its INF (7,500: gLevelInf)"""
+    sys.path.insert(0, str(ROOT / "tools"))
+    import nbake
+
+    out = b""
+    for n in range(1, 13):
+        lv = nbake.Level(n)
+        out += bytes(lv.maze) + bytes(lv.flags).ljust(256, b"\0")[:256] + bytes(lv.inf).ljust(7500, b"\0")[:7500]
+    if not path.exists() or path.read_bytes() != out:
+        path.write_bytes(out)
+    return path
+
+
 def cmd_stest(path: str) -> int:
     """(step N6) the scripts on the CoCo (lua/n1.lua N1_STEST, a session of its own from the boot: src/rules/script.c
     r_stest on each level in turn, the clock stopped) against the host build's from the saved game the CoCo booted,
     on the CoCo's mazes and wall flags as each level's pack has them, the INFs the game's own files"""
     sys.path.insert(0, str(ROOT / "tools"))
-    import nbake
     import nsave
 
     cmd_host()
@@ -992,11 +1006,12 @@ def cmd_stest(path: str) -> int:
     if len(rows) != 12 or any(len(r) != 4 + 14 for r in rows):
         print("nrules: %s is not the scripts' check (%d rows)" % (path, len(rows)))
         return 1
-    infs = HOST.parent / "stest-infs.bin"
-    infs.write_bytes(b"".join(bytes(nbake.Level(n).inf).ljust(7500, b"\0")[:7500] for n in range(1, 13)))
     lvs = HOST.parent / "stest-levels.bin"
     lvs.write_bytes(b"".join(bytes.fromhex(r[2]) + bytes.fromhex(r[3]) + int(r[1]).to_bytes(2, "big") for r in rows))
-    want = [ln.split() for ln in host("stest", "%08x" % STEST, fixture, infs, lvs).splitlines()]
+    slots = HOST.parent / "stest-slots.bin"
+    slots.write_bytes(nsave.levels((ROOT.parent.parent / "eob" / "EOBDATA.SAV").read_bytes(), host=True))
+    want = [ln.split() for ln in host("stest", "%08x" % STEST, fixture, lvtab(HOST.parent / "levels.bin"), slots,
+                                      lvs).splitlines()]
     bad = runs = 0
     for row, w in zip(rows, want):
         got = row[4:]

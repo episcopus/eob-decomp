@@ -6,8 +6,8 @@
    cell's byte +4 and puts the offset at +7; here the table is searched instead, the same answer: the masks of every
    entry of the cell ORed, the last one's offset). Words in the INF are little-endian, read a byte at a time.
 
-   Not yet: LOAD LEVEL (ECh, a level change: step N6b) and the overlay's panels (E6h, CharOverlay: N7) stop the
-   script here and are counted (r_sfar), so level D leaves their records out; PLAY SOUND (F6h) is sound's (N8) */
+   Not yet: the overlay's panels (E6h, CharOverlay: N7) stop the script here and are counted (r_sfar), so level D
+   leaves their records out; PLAY SOUND (F6h) is sound's (N8). LOAD LEVEL (ECh) since step N6c */
 #include "rules.h"
 
 const u8 *r_inf;                                /* gLevelInf (ds:8DCA) */
@@ -36,7 +36,8 @@ long r_opcount[26], r_excount[39];              /* (level D's coverage: each opc
                                                    literal, then DAh to FFh) */
 #endif
 
-static char r_stext[96];                        /* (a ShowText's text, out of the INF) */
+static char r_stext[96];
+static u8 r_stest_on;                           /* (r_stest runs: LOAD LEVEL makes its own trip) */                        /* (a ShowText's text, out of the INF) */
 
 static const u8 launch_pos[8] = {2, 3, 0, 2, 1, 0, 3, 1};      /* gLaunchPositions (ds:5A40) */
 
@@ -199,6 +200,122 @@ void r_toggle_door(s16 cell, s8 slot)
     arm_door(cell, step);
     r_step_door(cell);
     arm_door(cell, step);
+}
+
+/* (step N6c) the kernel's part of a level change (src/kern/menu.asm mlvl, through k_camp): 20 the level's state to
+   LEVELS.TMP on the card, 21 back from it (the walls into the level's maze, the monsters into r_mons), 22 the level's
+   pack loaded. The host build's: src/rules/host/main.c */
+#ifndef RULES_HOST
+static u8 lvb[4];
+
+void k_lstate(u8 op, u8 level)
+{
+    lvb[0] = op;
+    lvb[1] = level;
+    lvb[2] = (u8)((u16)r_mons >> 8);
+    lvb[3] = (u8)(u16)r_mons;
+    k_camp(lvb);
+}
+
+#define K_IREQ ((u8 *)0x19D1)                   /* (keys.c's: the right part drawn again) */
+#define K_ICUR ((u8 *)0x19D3)
+#endif
+
+/* ResetLevel (ovl3:19F7): the monsters' swings stopped, the things in flight dropped where they are, the moving door
+   stepped to its end */
+static void reset_level(void)
+{
+    u8 i, slot;
+    s8 sel;
+    s16 cell;
+    struct Flight *fl;
+
+    for (i = 0; i < 30; i++) {
+        r_mons[i].attackFrame = 0;
+    }
+    for (i = 0; i < 10; i++) {
+        fl = &r_flights[i];
+        if (fl->active == 1) {
+            G->items[fl->item].cellPos &= 3;
+            fl->active = 0;
+        }
+        if (fl->active == 2) {
+            fl->active = 0;
+        }
+    }
+    if (r_fx[12].active != 0) {
+        cell = r_fx[12].arg;
+        sel = r_fx[12].sub;
+        slot = door_side(cell);
+        while ((K_FLAGS[MAZE(cell, slot)] & 0x30) == 0) {
+            MAZE(cell, slot) += (u8)sel;
+            MAZE(cell, slot + 2) += (u8)sel;
+        }
+        r_fx[12].active = 0;
+    }
+}
+
+/* LoadLevelOp (122E:1AAB): the inventory or the spell panel put away, the party's cell and facing set, the level
+   reset and its state saved (SaveLevelState ovl3:11AF: gSavedLevels), level `n` loaded (LoadLevel ovl3:0A7C: the
+   pack the kernel's, r_level the rules'), MoveParty to the cell there, and the script ended */
+static void load_level(u8 n, s16 cell, u8 dir)
+{
+#ifndef RULES_HOST
+    if (*K_IMODE != 0) {                        /* RestorePortraitPanel */
+        *K_IMODE = 0;
+        *K_ICUR = 0;
+        *K_IREQ = 1;
+    }
+    if (*K_SMODE == 1) {                        /* RedrawPartyPanel */
+        r_spell_close();
+    }
+#endif
+    G->hdr.partyCell = cell;
+    r_party_cell = cell;
+    *K_CELL = (u16)cell;
+    if (dir != 0xFF) {
+        set_dir(dir);
+    }
+    reset_level();
+    k_lstate(20, (u8)G->hdr.curLevel);
+    G->hdr.savedLevels |= (u16)(1 << (G->hdr.curLevel - 1));
+    k_lstate(22, n);
+    r_level(n);
+    r_move_party(cell);
+    r_sdone = 1;
+}
+
+/* LoadLevel's (ovl3:0A7C) rules, level `n` entered once its pack is in (k_lstate 22; the kernel's for N, P and the
+   boot): the level and the clock (stopped meanwhile), the party's place; a level gSavedLevels has, its walls and
+   monsters from LEVELS.TMP (LoadMaze's LoadLevelState ovl3:1147, step N6c), else the file's monsters (mlevel.c); its
+   timer and triggers; the cells' lists made again from the item records (RebuildItemList: each item of the level on
+   a cell, in item order) and the view's (floor.c r_post, step N5b6). Out of floor.c into bank 9 since step N6c */
+void r_level(u8 n)
+{
+    u16 k;
+    u8 saved;
+    struct ItemRecord *rec;
+
+    G->hdr.curLevel = n;
+    *K_CLK |= 2;                                /* the load's time not the game's (LoadLevel stops the clock) */
+    r_party_cell = (s16)*K_CELL;
+    saved = (u8)((G->hdr.savedLevels >> (n - 1)) & 1);
+    if (saved) {
+        k_lstate(21, n);
+    }
+    r_mlevel(n, saved);
+    r_script_level();
+    for (k = 0; k < 1024; k++) {
+        r_heads[k] = 0;
+    }
+    for (k = 0; k < 500; k++) {
+        rec = &G->items[k];
+        if (rec->level == (s8)n && rec->key > 0) {
+            r_insert_list(&r_heads[rec->key & 1023], rec->key, (s16)k, rec->cellPos);
+        }
+    }
+    r_post();
+    *K_VIEWDIRTY = 0;                           /* (the kernel draws the level's first view after this) */
 }
 
 /* MoveParty: the party to `cell`, the old cell's script run for leaving (2) and the new one's for entering (1), the
@@ -691,8 +808,26 @@ static void op(u8 o)
             drain((s16)nw(), t == 0xFE ? -1 : (s8)t);
         }
         break;
-    case 0xEC:                                  /* LoadLevelOp: step N6b */
-    case 0xE6:                                  /* CallOverlayOp: N7 */
+    case 0xEC:                                  /* LoadLevelOp (step N6c): a byte not read, the level, the cell, the
+                                                   facing (0FFh: kept) */
+        nb();
+        a = nb();
+        cell = (s16)nw();
+        t = nb();
+        if (r_stest_on) {                       /* (the harness's check: its own trip, r_stest) */
+            r_sfar = 1;
+            r_sdone = 1;
+            break;
+        }
+        load_level(a, cell, t);
+        break;
+    case 0xE6:                                  /* CallOverlayOp: the event panels are N7's; 10, the manual's word
+                                                   (FindWordPanel ovl2:09ED, on level 1's stairs), is not asked on the
+                                                   CoCo: its pick is drawn, as if answered */
+        if (nb() == 10) {
+            r_roll(1, 0x1E, -1);
+            break;
+        }
         r_sfar = 1;
         r_sdone = 1;
         break;
@@ -891,7 +1026,8 @@ fire:
    the INF read in order (the scripts' jumps read it out of order), its timer and trigger table; then, twice over,
    every trigger in each
    mode its mask has and in 40h, the members alive with 100 hit points before each, the party put on the cell for 1 and
-   2 (level D's scene), then cell 0's script and the timer. Out, words: the INF, the timer, the table, the scripts run,
+   2 (level D's scene; LOAD LEVEL left out), then cell 0's script and the timer, then (step N6c) LoadLevelOp's trip to
+   the next level and back. Out, words: the INF, the timer, the table, the scripts run,
    then sums of the maze, the monsters, the items, the flags and the carried item, the members (hit points, status,
    experience, items), the lists, the flights, the scripts' globals, and the party's cell. A sum weighs each byte by its four-byte group, so a word or a long reads the
    same in either byte order (by groups of 4 from the area's start, or of 2 for an array of words at an odd place). The clock is
@@ -932,7 +1068,7 @@ u16 r_stest(u16 *out)
     struct CharRec *c;
 
     *K_TICKS = 5000;
-    r_mons_saved = 0;
+    r_stest_on = 1;
     r_level((u8)G->hdr.curLevel);
     r_fx_init();
     r_zero((u8 *)r_flights, sizeof r_flights);
@@ -970,6 +1106,10 @@ u16 r_stest(u16 *out)
     out[3] += r_script(0, 0x20);
     r_steps = 1000;
     r_level_timer();
+    j = (u8)G->hdr.curLevel;                    /* (step N6c) a trip to the next level and back: its state saved, */
+    load_level(j == 12 ? 1 : j + 1, r_party_cell, 0xFF);    /* the pack loaded, the state read back */
+    load_level(j, r_party_cell, 0xFF);
+    r_stest_on = 0;
     out[4] = dsum(K_MAZE, 4096, 2);
     out[5] = dsum(r_mons, 840, 2);
     out[6] = dsum(G->items, sizeof G->items, 2);

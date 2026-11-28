@@ -64,6 +64,7 @@
         EXPORT  rcall,slots,monst,span,kfxj,slotsb,bmap,ovl,spr,kkey
         IMPORT  pkey
         EXPORT  mpanel
+        EXPORT  loadlvl                 (step N6c: menu.asm mlvl, a level's pack loaded for the rules)
         IMPORT  iinit,idraw,irest,itails
 u_scr           EQU     $103D           ui.asm's: the screen the interface draws on
 u_from          EQU     $1088           and the one ucopyp copies from

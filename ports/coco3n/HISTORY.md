@@ -679,3 +679,26 @@ pressed during the second draw was lost; now the scripts run first and the view 
 Checked on the emulated CoCo: on each of the twelve levels the CoCo runs every trigger (3,209 scripts in all) and the
 result matches the host build exactly: the maze, the monsters, the items, the flags, the party. Next: changing levels
 by the stairs and remembering each level's state on the card, then the wall buttons and levers.
+
+## N6c: the stairs and the levels' state (2026-11-28)
+
+It's now possible to change levels on the CoCo, just like on the PC. The stairs are scripts, and the script's LOAD
+LEVEL instruction saves the level you're leaving and loads the next one. On the PC, the state of each level (its walls
+and its monsters) is kept in a file, LEVELS.TMP, and on the CoCo it's a file on the card, 60 KB, twelve slots of ten
+sectors. The CoCo writes to the card for the first time! So when you go back up the stairs to a level, its doors and
+its monsters are as you left them.
+
+I wanted to keep the same order as on the PC, where the level is loaded midway through the script, so the rest of the
+party's step happens on the new level. This meant loading the level's 300 KB or so of graphics from within the rules,
+and I managed to do so from the code page of the camp screen, which had room.
+
+The first time you go down the stairs on level 1, the game asks for a word from the manual, the old copy protection.
+The CoCo doesn't ask for it, but it still rolls the die that the PC rolls to pick the word, so everything random after
+that stays the same as on the PC.
+
+Proof: my test scene of the decompiled game now goes up and down every staircase, 155 level changes, each level's saved
+state compared byte for byte, and 509,317 checkpoints, none different. The emulated CoCo's scripts check now ends each
+level with a trip to the next level and back, and all twelve match the host build. And the main test session goes down
+the stairs on level 1 and back up, with every screen as expected.
+
+Next: the wall buttons and levers, and the colours in the scripts' messages.

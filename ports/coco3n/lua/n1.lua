@@ -670,6 +670,30 @@ for st in string.gmatch(os.getenv("N1_TIMED") or "", "(%x+)") do
   m.screens[":screen"]:snapshot(out .. "/" .. name)
   logw(string.format("%s %d %d %d\n", name, c, d, lv))
 end
+-- (step N6c) N1_STAIRS "level:cell:dir:KEY,...": last, the clock stopped by the checks before: the party set on the level
+-- at the cell and facing (as a POKE: H_PLACE), then each key pressed and its STAIRS shot logged: level 1's stairs down
+-- and level 2's back up (tools/n1check.py STAIRS), the level changes their scripts' LOAD LEVEL
+for lvl, c0, d0, ks in string.gmatch(os.getenv("N1_STAIRS") or "", "(%d+):(%d+):(%d+):([%u%d,]+)") do
+  lvl, c0, d0 = tonumber(lvl), tonumber(c0), tonumber(d0)
+  local tries = 0
+  while sp:read_u8(0x91) ~= lvl and tries < 12 do
+    press(1, 0x40)
+    tries = tries + 1
+  end
+  sp:write_u8(0x80, c0 >> 8)
+  sp:write_u8(0x10FC, 1)
+  sp:write_u8(0x81, c0 & 255)
+  sp:write_u8(0x82, (d0 + 1) & 3)
+  press(6, 0x20)
+  for k in string.gmatch(ks, "%u[%u%d]*") do
+    press(fields[k][1], fields[k][2])
+    n = n + 1
+    local c, d, lv = state()
+    local name = string.format("%02d-STAIRS.png", n)
+    m.screens[":screen"]:snapshot(out .. "/" .. name)
+    logw(string.format("%s %d %d %d\n", name, c, d, lv))
+  end
+end
 -- (step N6) N1_STEST "STATE": the scripts' check (src/rules/script.c r_stest, H_RUL 135), a session of its own
 -- (scripts/n1.sh check runs it after the main one, from the boot): the clock stopped, then on each level (N to it) the
 -- level's maze and wall flags as its pack has them and the party's place, the random state STATE, the check; logged to

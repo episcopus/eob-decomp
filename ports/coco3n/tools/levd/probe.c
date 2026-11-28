@@ -131,6 +131,9 @@ void REAL_MoveParty(s16 cell);
 void REAL_TickLevelScriptTimer(void);
 void REAL_StepDoor(s16 who);
 void REAL_CharOverlay(s16 mode);
+void REAL_LoadLevelState(s16 action);
+void REAL_SaveLevelState(s16 level);
+void REAL_LoadLevel(s16 level);
 void LoadLevel(s16 level);
 void SaveLevelState(s16 level);
 void ResetLevel(void);
@@ -829,6 +832,9 @@ static void in_add(const char *tok)
 }
 
 struct wbefore {
+    char *pend;                                 /* (step N6c) the V and Y lines made inside the call, written before
+                                                   its W line; npend their length */
+    size_t npend;
     u8 maze[4096], flags[256], mons[840], state[STATE_SIZE], fl[180], heads[2048];
     char sg[96];
     u8 cs[0x94];
@@ -843,6 +849,24 @@ struct wbefore {
 static void script_globals(char *b, size_t n);
 static void inf_dump(void);
 
+/* (step N6c) the recorded calls open, innermost last: a V or a Y line belongs to each */
+#define W_OPEN_MAX 32
+static struct wbefore *w_open[W_OPEN_MAX];
+static int w_nopen;
+
+static void w_pend(const char *line, size_t n)
+{
+    int i;
+    struct wbefore *w;
+
+    for (i = 0; i < w_nopen && i < W_OPEN_MAX; i++) {
+        w = w_open[i];
+        w->pend = realloc(w->pend, w->npend + n);
+        memcpy(w->pend + w->npend, line, n);
+        w->npend += n;
+    }
+}
+
 static struct wbefore *w_take_k(int k)
 {
     struct wbefore *w;
@@ -853,6 +877,12 @@ static struct wbefore *w_take_k(int k)
     inf_dump();                                 /* (step N6) the level's INF before any record of it */
     w = malloc(sizeof *w);
     w->k = k;
+    w->pend = 0;
+    w->npend = 0;
+    if (w_nopen < W_OPEN_MAX) {
+        w_open[w_nopen] = w;
+    }
+    w_nopen++;
     script_globals(w->sx, sizeof w->sx);
     grab_maze(w->maze);
     grab(w->flags, 0x194B, 256);
@@ -881,6 +911,11 @@ static void w_record(struct wbefore *w, char f_, const s16 *a)
 
     if (w == 0) {
         return;
+    }
+    w_nopen--;
+    if (w->pend != 0) {
+        fwrite(w->pend, 1, w->npend, f);
+        free(w->pend);
     }
     kept[w->k]++;
     fprintf(f, "W %c", f_);
@@ -1321,6 +1356,9 @@ void MoveParty(s16 cell)
 void CharOverlay(s16 mode)
 {
     if (trig_on) {
+        if (mode == 10) {                       /* (step N6c) FindWordPanel answered: its pick drawn (ovl2:09ED) */
+            RollDice(1, 0x1e, -1);
+        }
         return;
     }
     REAL_CharOverlay(mode);
@@ -1339,4 +1377,63 @@ void StepDoor(s16 who)
 
     a[0] = who;
     S_PROBE('E', REAL_StepDoor(who), a);
+}
+
+/* (step N6c) the levels' state (LEVELS.TMP, src/EOV3.C): L the slot LoadLevelState (ovl3:1147) read, as gMaze's walls
+   and gMonsters hold it after, written at once (the host build keeps the slots, src/rules/host/main.c k_lstate); V the
+   state SaveLevelState (ovl3:11AF) is about to pack and write, before the W line of every recorded call open then (w_pend):
+   "L level WALLS MONSTERS" */
+static void level_state(char k, s16 level)
+{
+    FILE *f = file();
+    u8 m[4096], mo[840];
+    static char line[2 * (4096 + 840) + 32];
+    size_t n;
+    unsigned i;
+
+    if (f == 0) {
+        return;
+    }
+    grab_maze(m);
+    grab(mo, 0x8A82, 840);
+    n = (size_t)sprintf(line, "%c %d ", k, level);
+    for (i = 0; i < 4096; i++) {
+        n += (size_t)sprintf(line + n, "%02x", m[i]);
+    }
+    line[n++] = ' ';
+    for (i = 0; i < 840; i++) {
+        n += (size_t)sprintf(line + n, "%02x", mo[i]);
+    }
+    line[n++] = '\n';
+    if (k == 'L') {
+        fwrite(line, 1, n, f);
+    } else {
+        w_pend(line, n);
+    }
+}
+
+void LoadLevelState(s16 action)
+{
+    REAL_LoadLevelState(action);
+    level_state('L', action);
+}
+
+void SaveLevelState(s16 level)
+{
+    level_state('V', level);
+    REAL_SaveLevelState(level);
+}
+
+/* (step N6c) LoadLevel (ovl3:0A7C): "Y level TICKS" as it starts, the clock it sets the level's timer and the monster
+   groups' expiries from (the host build's k_lstate 22 takes it) */
+void LoadLevel(s16 level)
+{
+    FILE *f = file();
+
+    char line[40];
+
+    if (f != 0) {
+        w_pend(line, (size_t)sprintf(line, "Y %d %lu\n", level, (unsigned long)peek32(TC_MKFP(tc_ds, 0x8492))));
+    }
+    REAL_LoadLevel(level);
 }

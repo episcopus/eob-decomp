@@ -185,7 +185,6 @@ void r_init_monster(u8 index, s8 kind, s16 id, s8 frame, s8 orient, s8 b0, s8 m0
                     s16 m14);
 void r_mlevel(u8 n, u8 saved);
 void k_mread(u8 *buf);
-extern u8 r_mons_saved;
 void r_monster_spell(struct Monster *obj, s8 mode);
 void r_monster_throw(struct Monster *obj);
 extern u8 r_defer;
@@ -447,6 +446,7 @@ void r_open_door(s16 cell);
 void r_close_door(s16 cell);
 void r_toggle_door(s16 cell, s8 slot);
 void r_script_level(void);
+void k_lstate(u8 op, u8 level);
 u16 r_stest(u16 *out);
 #ifndef RULES_HOST
 extern u8 r_sec[436];

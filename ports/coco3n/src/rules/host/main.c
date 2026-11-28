@@ -497,6 +497,80 @@ static int w_field(const char *h, u8 *last, int n)
 static u8 lv_infs[13][7500];
 static int lv_inf_have[13];
 
+/* (step N6c) the levels' state the host build keeps (LEVELS.TMP: each level's walls and monsters, as UnpackLevelState
+   leaves them), from level D's L records (the slot the port read) or its own saves, or a save's (stest); the twelve
+   levels as their files have them (the maze, the wall types' flags, the INF: tools/nlevd.py's levels.bin), for a
+   pack loaded (k_lstate 22); a V record: the state the port saved, which the host build's save must equal */
+static u8 hs_maze[13][4096], hs_mons[13][840];
+static u8 hl_maze[13][4096], hl_flags[13][256];
+static int hl_have, hs_want;
+static long hs_ticks = -1;                      /* a Y record: the clock as the port's LoadLevel started */
+static u8 hs_vmaze[4096], hs_vmons[840];
+static char hs_bad[200];
+
+static int hl_load(const char *path)
+{
+    FILE *f = fopen(path, "rb");
+    int lv;
+
+    if (f == 0) {
+        return 0;
+    }
+    for (lv = 1; lv <= 12; lv++) {
+        if (fread(hl_maze[lv], 1, 4096, f) != 4096 || fread(hl_flags[lv], 1, 256, f) != 256
+            || fread(lv_infs[lv], 1, 7500, f) != 7500) {
+            fclose(f);
+            return 0;
+        }
+        lv_inf_have[lv] = 1;
+    }
+    fclose(f);
+    hl_have = 1;
+    return 1;
+}
+
+void k_lstate(u8 op, u8 level)
+{
+    int k;
+
+    if (level < 1 || level > 12) {
+        return;
+    }
+    if (op == 20) {
+        if (hs_want == level) {
+            for (k = 0; k < 4096 && hs_vmaze[k] == k_maze[k]; k++) {
+            }
+            if (k < 4096) {
+                snprintf(hs_bad, sizeof hs_bad, "SaveLevelState(%d): the maze's byte %d is %02x, the port's %02x",
+                         level, k, k_maze[k], hs_vmaze[k]);
+            }
+            for (k = 0; k < 840 && hs_vmons[k] == ((u8 *)r_mons)[k]; k++) {
+            }
+            if (k < 840 && hs_bad[0] == 0) {
+                snprintf(hs_bad, sizeof hs_bad, "SaveLevelState(%d): monster %d's byte %02x is %02x, the port's %02x",
+                         level, k / 28, k % 28, ((u8 *)r_mons)[k], hs_vmons[k]);
+            }
+            hs_want = 0;
+        }
+        memcpy(hs_maze[level], k_maze, 4096);
+        memcpy(hs_mons[level], r_mons, 840);
+    } else if (op == 21) {
+        memcpy(k_maze, hs_maze[level], 4096);
+        memcpy(r_mons, hs_mons[level], 840);
+    } else if (op == 22) {
+        if (hl_have) {
+            memcpy(k_maze, hl_maze[level], 4096);
+            memcpy(k_flags, hl_flags[level], 256);
+        }
+        r_inf = lv_inf_have[level] ? lv_infs[level] : 0;
+        k_level = level;
+        if (hs_ticks >= 0) {
+            k_ticks = (u32)hs_ticks;
+            hs_ticks = -1;
+        }
+    }
+}
+
 static int sx_read(const char *t, long *v)
 {
     char *e;
@@ -799,8 +873,8 @@ static void lv_monsters(const char *file, long line, char *s)
         } else {
             r_step_door((s16)a[0]);
         }
-        if (r_sfar || G->hdr.curLevel != lv) {
-            lv_skipped++;                       /* a level change (N6b) or an overlay's panel (N7) reached */
+        if (r_sfar) {
+            lv_skipped++;                       /* an overlay's panel (N7) reached */
             return;
         }
         if (!sx_same(sx2, f, what, sizeof what, 1)) {
@@ -858,6 +932,17 @@ static void lv_monsters(const char *file, long line, char *s)
         lv_differ(file, line, kx, "an unknown rule");
         return;
     }
+    if (hs_bad[0] || hs_want) {                 /* (step N6c) a level's state saved otherwise, or not at all */
+        if (hs_bad[0] == 0) {
+            snprintf(hs_bad, sizeof hs_bad, "the port saved level %d's state, the host build did not", hs_want);
+        }
+        lv_differ(file, line, kx, hs_bad);
+        hs_bad[0] = 0;
+        hs_want = 0;
+        hs_ticks = -1;
+        return;
+    }
+    hs_ticks = -1;
     if (kx != 12 && sx_ok) {                    /* (step N6) a script the rule ran */
         if (r_sfar) {
             lv_skipped++;
@@ -1258,6 +1343,25 @@ static void lv_line(const char *file, long line, char *s)
         lv_timed(file, line, s, after);
     } else if (s[0] == 'W') {
         lv_monsters(file, line, s);
+    } else if (s[0] == 'Y') {                   /* (step N6c) the clock as the port's LoadLevel started */
+        int lv;
+
+        if (sscanf(s, "Y %d %ld", &lv, &hs_ticks) != 2) {
+            lv_differ(file, line, 12, "an unreadable LoadLevel");
+        }
+    } else if (s[0] == 'L' || s[0] == 'V') {    /* (step N6c) a level's state: read by the port, or saved by it */
+        int lv, n;
+        char *m;
+
+        if (sscanf(s + 1, " %d %n", &lv, &n) != 1 || lv < 1 || lv > 12 || (m = strchr(s + 1 + n, ' ')) == 0
+            || (*m = 0, !unhex(s + 1 + n, s[0] == 'L' ? hs_maze[lv] : hs_vmaze, 4096))
+            || !unhex(m + 1, s[0] == 'L' ? hs_mons[lv] : hs_vmons, 840)) {
+            lv_differ(file, line, 12, "an unreadable level's state");
+            return;
+        }
+        if (s[0] == 'V') {
+            hs_want = lv;
+        }
     } else if (s[0] == 'I') {                   /* (step N6a) a level's INF */
         int lv, n;
 
@@ -1414,6 +1518,9 @@ static int levd(int n, char **files)
     int k;
     FILE *f;
 
+    if (getenv("LEVD_LEVELS") && !hl_load(getenv("LEVD_LEVELS"))) {
+        printf("x levels.bin:0 D unreadable levels\n");
+    }
     for (k = 0; k < n; k++) {
         f = fopen(files[k], "r");
         if (f == 0) {
@@ -1622,26 +1729,33 @@ int main(int argc, char **argv)
         printf(" %ld %ld\n", k_views, k_waits);
         return 0;
     }
-    if (argc == 6 && !strcmp(argv[1], "stest")) {   /* (step N6) STATE SAVE INFS LEVELS: r_stest on each level */
+    if (argc == 7 && !strcmp(argv[1], "stest")) {   /* (step N6) STATE SAVE LVTAB SLOTS LEVELS: r_stest on each level */
         u16 out[128];
         u32 st = (u32)strtoul(argv[2], 0, 16);
         u16 hi;
         int k, lv;
         FILE *f = fopen(argv[3], "rb");
-        FILE *g = fopen(argv[4], "rb");
-        FILE *h = fopen(argv[5], "rb");
-        u8 dc[2];
+        FILE *g = fopen(argv[5], "rb");
+        FILE *h = fopen(argv[6], "rb");
+        u8 dc[2], slot[5120];
 
-        if (f == 0 || fread(&g_state, 1, sizeof g_state, f) != sizeof g_state || g == 0 || h == 0) {
+        if (f == 0 || fread(&g_state, 1, sizeof g_state, f) != sizeof g_state || g == 0 || h == 0
+            || !hl_load(argv[4])) {
             return 2;
         }
         fclose(f);
-        for (lv = 1; lv <= 12; lv++) {
-            if (fread(lv_infs[lv], 1, 7500, g) != 7500 || fread(k_maze, 1, 4096, h) != 4096
-                || fread(k_flags, 1, 256, h) != 256 || fread(dc, 1, 2, h) != 2) {
+        for (lv = 1; lv <= 12; lv++) {          /* (step N6c) the save's LEVELS.TMP, the PC's order */
+            if (fread(slot, 1, 5120, g) != 5120) {
                 return 2;
             }
-            lv_inf_have[lv] = 1;
+            memcpy(hs_maze[lv], slot, 4096);
+            memcpy(hs_mons[lv], slot + 4096, 840);
+        }
+        fclose(g);
+        for (lv = 1; lv <= 12; lv++) {
+            if (fread(k_maze, 1, 4096, h) != 4096 || fread(k_flags, 1, 256, h) != 256 || fread(dc, 1, 2, h) != 2) {
+                return 2;
+            }
             r_inf = lv_infs[lv];
             k_cell = (u16)((dc[0] << 8 | dc[1]) & 0x3FF);
             k_dir = (u8)(dc[0] >> 4);
@@ -1656,7 +1770,6 @@ int main(int argc, char **argv)
             }
             printf(" %04x\n", hi);
         }
-        fclose(g);
         fclose(h);
         return 0;
     }

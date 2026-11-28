@@ -91,6 +91,10 @@ PROBES = (
     ("TickLevelScriptTimer", "E08E6", "void TickLevelScriptTimer(void)"),
     ("StepDoor", "E1414", "void StepDoor(s16 who)"),
     ("CharOverlay", "EOV5", "void CharOverlay(s16 mode)"),
+    # the levels' state (step N6c)
+    ("LoadLevelState", "EOV3", "void LoadLevelState(s16 action)"),
+    ("SaveLevelState", "EOV3", "void SaveLevelState(s16 level)"),
+    ("LoadLevel", "EOV3", "void LoadLevel(s16 level)"),
 )
 # faults of the decomp's port that level D's copy corrects, until the decomp's own fix: (unit, the generated text,
 # what replaces it, why); a patch that finds nothing stops the build (fixed in the decomp: drop it). None now. The
@@ -685,6 +689,7 @@ def cmd_check() -> int:
     import nrules
 
     nrules.cmd_host()
+    levels = nrules.lvtab(nrules.HOST.parent / "levels.bin")   # (step N6c) the levels' files, for a level change
     rows, total, bad = [], {k: [0, 0] for k, _ in KINDS}, []
     calls = {}                          # the probe's counts (its N lines)
     strays = skipped = 0
@@ -699,7 +704,8 @@ def cmd_check() -> int:
                 if ln.startswith("N "):
                     n, c, _k = ln[2:].rsplit(" ", 2)
                     calls[n] = calls.get(n, 0) + int(c)
-        r = subprocess.run([str(nrules.HOST), "levd"] + files, capture_output=True, text=True)
+        r = subprocess.run([str(nrules.HOST), "levd"] + files, capture_output=True, text=True,
+                           env=dict(os.environ, LEVD_LEVELS=str(levels)))
         got = {}
         for ln in r.stdout.splitlines():
             p = ln.split()

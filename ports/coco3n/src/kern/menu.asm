@@ -30,6 +30,7 @@
         EXPORT  mcamp,spanel,sclose,mserv
         IMPORT  ptick,pshoff,pshon,uion,uband,solid,upanel,fillr,mpanel,ide_read,start,utext,vline,uioff
         IMPORT  mrules,ushape,hline
+        IMPORT  loadlvl,uilevel,ide_write
 
 FILL            EQU     $84             gPanelFillColour, gPanelHighlight, gPanelShadow (SetUiPalette)
 HILITE          EQU     $82
@@ -1091,6 +1092,9 @@ mserv   ldu     #M_ARG
         sta     ,u+
         decb
         bne     @c
+        lda     M_ARG
+        cmpa    #20
+        lbhs    mlvl                    (step N6c) the level's state and its pack: the level's tables stay mapped
         lbsr    uion
         lda     M_ARG
         cmpa    #9
@@ -1291,3 +1295,93 @@ smclr   clra
         lda     #179
         ldb     #196
         lbra    fillr
+
+* ---- the level change (step N6c), for the rules' LoadLevelOp and LoadLevel (src/rules/script.c), through k_camp:
+* M_ARG the op, M_ARG+1 the level, M_ARG+2 the monsters' records (840 bytes, the rules' r_mons). 20: the level's state
+* written to LEVELS.TMP (the card's ninth file: ten sectors a level, the maze as L_MAZE holds it, then the records),
+* SaveLevelState's; 21: read back, LoadLevelState's; 22: the level's pack loaded (n1.asm loadlvl, with the interface's
+* tables in its colours, its palette and the party's blocks to draw again), LoadLevel's part that is the kernel's. The
+* level's first table page stays at $2000 meanwhile (L_MAZE); the rules' map is put back after (n1.asm kserv)
+LV_PAL          EQU     $E4             n1.asm's newpal
+LV_UID          EQU     $10F0           n1.asm's uidirty
+LV_LEVEL        EQU     $91             n1.asm's level
+mlvl    cmpa    #22
+        bne     @io
+        lda     M_ARG+1
+        sta     LV_LEVEL
+        jsr     loadlvl
+        jsr     uilevel
+        inc     LV_PAL
+        lda     #2
+        sta     LV_UID
+        rts
+@io     clr     <ide_lba                the directory, sector 1
+        clr     <ide_lba+1
+        lda     #1
+        sta     <ide_lba+2
+        ldx     #CBUF
+        ldb     #1
+        lbsr    ide_read
+        bcs     @x
+        ldb     M_ARG+1                 LEVELS.TMP's first sector, and the level's ten after it
+        decb
+        lda     #10
+        mul
+        addd    CBUF+256+14
+        std     <ide_lba+1
+        lda     CBUF+256+13
+        adca    #0
+        sta     <ide_lba
+        ldx     #L_MAZE
+        lda     M_ARG
+        cmpa    #20
+        beq     @w
+        ldb     #8                      21: the maze, then the records through CBUF
+        lbsr    ide_read
+        bcs     @x
+        bsr     @n8
+        ldx     #CBUF
+        ldb     #2
+        lbsr    ide_read
+        bcs     @x
+        ldx     #CBUF
+        ldu     M_ARG+2
+        ldy     #840
+@r      lda     ,x+
+        sta     ,u+
+        leay    -1,y
+        bne     @r
+@x      rts
+@w      ldb     #8                      20: the maze, a sector at a time
+@ws     pshs    b
+        lbsr    ide_write
+        puls    b
+        bcs     @x
+        bsr     @n1
+        decb
+        bne     @ws
+        ldu     #CBUF                   then the records through CBUF
+        ldx     M_ARG+2
+        ldy     #840
+@c2     lda     ,x+
+        sta     ,u+
+        leay    -1,y
+        bne     @c2
+        ldx     #CBUF
+        lbsr    ide_write
+        bcs     @x
+        bsr     @n1
+        lbra    ide_write
+@n8     ldd     <ide_lba+1              the sector address 8 on, or 1 on
+        addd    #8
+        bra     @nn
+@n1     pshs    b
+        ldd     <ide_lba+1
+        addd    #1
+        bsr     @nn
+        puls    b,pc
+@nn     std     <ide_lba+1
+        bcc     @nx
+        inc     <ide_lba
+@nx     rts
+

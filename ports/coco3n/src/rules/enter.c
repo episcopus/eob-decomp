@@ -83,7 +83,6 @@ void r_enter(void)
     r_advance_timers();
     r_sync();
     r_set_mouse_item(G->hdr.mouseItem);
-    r_mons_saved = (u8)((G->hdr.savedLevels >> (G->hdr.curLevel - 1)) & 1);   /* LoadLevelState's (step N5d) */
     r_level(*K_LEVEL);                          /* (LoadLevel: the cells' lists, step N5b6; the monsters, N5d) */
     r_textwin = 7;
     *K_VIEWDIRTY = 0;                           /* (the kernel draws the first view next; its RAM is not cleared) */

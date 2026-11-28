@@ -1218,7 +1218,7 @@ flags, spawn monsters, launch spells and items, move the party, give experience 
 |---|---|
 | N6a | the interpreter and its opcodes as native rules (`src/rules/script.c`): `RunCellScript`, `EvaluateScriptExpr`, `MoveParty`, the doors (`OpenDoor`, `CloseDoor`, `ToggleDoor` and effect 12's `StepDoor`), `TickLevelScriptTimer`; proven on the host build (level D) |
 | N6b | the scripts on the CoCo: a page for them (the decorations and doors drawn mirrored), the INFs on the card, the trigger tables at a level's entry, the scripts run from the kernel's steps, the floor and the flights, the door's effect and the level's timer; proven against the host build on all twelve levels (done 2026-11-28) |
-| N6c | the level change (LOAD LEVEL, ECh: `ResetLevel`, `SaveLevelState`, `LoadLevel`), each level's state kept (the PC's `LEVELS.TMP`: the walls and the monsters, on the card), the stairs instead of N and P |
+| N6c | the level change (LOAD LEVEL, ECh: `ResetLevel`, `SaveLevelState`, `LoadLevel`), each level's state kept (the PC's `LEVELS.TMP`: the walls and the monsters, on the card), the stairs (done 2026-11-28; N and P stay, the harness's) |
 | N6d | the wall handlers (`DispatchWallHandler` 122E:0896: the door buttons, the levers, the niches, forcing a door, SPACE), the text's colour codes (6 and 2) |
 
 **N6a, the interpreter (2026-11-27).** `src/rules/script.c` follows src/E122E.C handler by handler, on the level's
@@ -1271,6 +1271,33 @@ scene, cell 0 and the timer; sums of the maze, monsters, items, flags, members, 
 globals against the host build's run of the same (`tools/nrules.py stest`): 3,209 scripts run, all twelve levels the
 same. The first session's 433 screens equal the baker's but one: level 9's step onto cell 445 springs the thieves'
 hall trap, whose dart the model does not draw (`tools/n1check.py SCRIPT_DRAWN`, reported apart).
+
+**N6c, the level change (2026-11-28).** LOAD LEVEL (ECh) is LoadLevelOp (122E:1AAB) in `script.c`, in the PC's order:
+the inventory or the spell panel put away, the party's cell and facing set, ResetLevel (the monsters' swings stopped,
+things in flight dropped where they are, a moving door stepped to its end), SaveLevelState, then LoadLevel, MoveParty
+to the cell on the new level, and the script ended. The level is loaded inside the rules' call, so the rest of the
+MoveParty that ran the stairs' script runs on the new level, as on the PC:
+
+- LEVELS.TMP is the card's ninth file: twelve slots of ten sectors, the maze (4,096 bytes, as L_MAZE has it) and the
+  monsters (840 bytes, as r_mons). `tools/nsave.py levels` writes it from the saved game (each saved level's walls
+  unpacked from the PC's LCW). Three new ops of the camp page's service (`src/kern/menu.asm mlvl`, through `k_camp`,
+  so no new far entry): 20 a level's state written, 21 read back, 22 a level's pack loaded (`n1.asm loadlvl` through
+  slot 3, which the rules' map puts back after; `uilevel`, the palette and the party's blocks to draw).
+- `r_level` moved to bank 9: a level gSavedLevels has gets its walls and monsters from LEVELS.TMP (LoadMaze's
+  LoadLevelState), else its file's; the boot now does the same for the save's level (SAVE.DAT's ST_MONS no longer read).
+- CallOverlayOp's panel 10 is FindWordPanel (ovl2:09ED), the manual's word, asked on level 1's stairs the first time
+  down: not asked on the CoCo, but its die is drawn (RollDice(1, 30, -1)) so the dice stay as the PC's after a right
+  answer. The other panels (E6h) are still N7's.
+- N and P stay, as the harness's teleports: they save nothing, and a saved level they enter comes back from LEVELS.TMP.
+
+Proof. Level D: the probe now records the slots the PC reads (L records, the host build keeps them), the state it
+saves (V, put before the record of every recorded call open then, as each replays the save) and the clock as LoadLevel
+starts (Y, its timer's deadline and the monster groups' expiries); the host build's saves are checked against V. The
+triggers scene now goes down and up the stairs: 155 LOAD LEVELs and 358 slot reads in the records, and 509,317
+checkpoints, none different. On the CoCo, `r_stest` ends each level with LoadLevelOp's trip to the next level and back
+(the state written, the pack loaded, the state read back): all twelve levels the same as the host build. The main
+session's last block takes level 1's stairs down and level 2's back up (`lua/n1.lua N1_STAIRS`, `tools/n1check.py
+STAIRS`): each place the stairs' rule, each view the model's.
 
 ## 5. How each piece is proven
 
