@@ -126,6 +126,14 @@ s16 REAL_CampLoop(void);
 void REAL_SortSpellSlots(s16 who);
 s16 REAL_DispatchKeyWait(farptr head);
 s16 REAL_ReadKey(void);
+void REAL_RunCellScript(s16 cell, s16 mode);
+void REAL_MoveParty(s16 cell);
+void REAL_TickLevelScriptTimer(void);
+void REAL_StepDoor(s16 who);
+void REAL_CharOverlay(s16 mode);
+void LoadLevel(s16 level);
+void SaveLevelState(s16 level);
+void ResetLevel(void);
 
 #define RAND_SEED 0x8784u           /* port/runtime/tcdos.c, Borland's rand state */
 #define STATE_SIZE 0x21AD
@@ -141,14 +149,15 @@ static const struct { u16 off, size; } BLOCKS[] = {
 
 static FILE *out;
 static int opened;
-#define NFN 10
+#define NFN 11
 static long calls[NFN], kept[NFN];
 static long redraws;
 
 static void at_end(void)
 {
     static const char *names[NFN] = {"RollDice", "MemberIs", "HealCharacter", "ItemClassAllowed", "CanUseHand",
-                                     "ScanListItem", "SetMouseItem", "state rules", "clock rules", "monster rules"};
+                                     "ScanListItem", "SetMouseItem", "state rules", "clock rules", "monster rules",
+                                     "script rules"};
     int k;
 
     if (out == 0) {
@@ -827,16 +836,22 @@ struct wbefore {
     u32 seed;
     int vd, cnt;
     unsigned start;
+    int k;                                      /* (step N6a) its count: kept[9], or kept[10] for the scripts' */
+    char sx[640];                               /* (step N6a) the scripts' globals before */
 };
 
-static struct wbefore *w_take(void)
+static void script_globals(char *b, size_t n);
+
+static struct wbefore *w_take_k(int k)
 {
     struct wbefore *w;
 
-    if (file() == 0 || kept[9] >= CAP_H) {
+    if (file() == 0 || kept[k] >= (k == 10 ? CAP_X : CAP_H)) {
         return 0;
     }
     w = malloc(sizeof *w);
+    w->k = k;
+    script_globals(w->sx, sizeof w->sx);
     grab_maze(w->maze);
     grab(w->flags, 0x194B, 256);
     grab(w->mons, 0x8A82, 840);
@@ -853,6 +868,8 @@ static struct wbefore *w_take(void)
     return w;
 }
 
+#define w_take() w_take_k(9)
+
 static void w_record(struct wbefore *w, char f_, const s16 *a)
 {
     FILE *f = file();
@@ -863,7 +880,7 @@ static void w_record(struct wbefore *w, char f_, const s16 *a)
     if (w == 0) {
         return;
     }
-    kept[9]++;
+    kept[w->k]++;
     fprintf(f, "W %c", f_);
     for (i = 0; i < 11; i++) {
         fprintf(f, " %d", a[i]);
@@ -947,6 +964,12 @@ static void w_record(struct wbefore *w, char f_, const s16 *a)
         grab(cs, 0xFD9A, 0x94);
         put_hex(f, cs, 0x94);
         fprintf(f, " %s %d", in_n ? in_buf : "-", peek16(0x814A));
+    }
+    if (strchr("SPTE", f_)) {                  /* (step N6a) the scripts' globals before and after */
+        char sx[640];
+
+        script_globals(sx, sizeof sx);
+        fprintf(f, " %s %s", w->sx, sx);
     }
     fputc('\n', f);
     free(w->clock);
@@ -1123,4 +1146,194 @@ void SortSpellSlots(s16 who)
 
     a[0] = who;
     C_PROBE('Q', REAL_SortSpellSlots(who), a);
+}
+
+/* (step N6a) the level scripts (src/E122E.C): S RunCellScript(a cell, b mode) (122E:1DA8), P MoveParty(a cell)
+   (122E:0001), T TickLevelScriptTimer (08E6:1410), E StepDoor(a cell) (1414:03B4), as W records that end with the
+   scripts' globals before and after (SX SX', script_globals). Before the first of them on a level, an I record: I
+   level INF, the 7,500 bytes at gLevelInf (ds:8DCA), the level's unpacked INF the scripts are read from */
+static int inf_level = -1;
+
+static farptr far_at(u16 off)
+{
+    u32 v = peek32(TC_MKFP(tc_ds, off));
+
+    return TC_MKFP((u16)(v >> 16), (u16)v);
+}
+
+/* gEvalTop (ds:A9EE), gScriptDone (A9EC), gScriptStackDepth (F50E), gScriptCell (B800), gScriptTrigger (FB36),
+   gUnreadScriptFlag (FB76), gWallTrigger (EFD2), gStepCount (F540), gLevelTimerMode (F51B), gLevelTimerPeriod (F510),
+   gLevelTimerSteps (FB32), gDeadline (F512, hex), gTextAttr1 (811D), gTextAttr2 (811B); then gScriptStack's ten far
+   pointers as offsets from gLevelInf (F444); then gEvalStack's 30 words (A95C), comma-separated */
+static void script_globals(char *b, size_t n)
+{
+    size_t at;
+    long base;
+    int i;
+
+    at = (size_t)snprintf(b, n, "%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%x,%d,%d", peek16(0xA9EE), peek(TC_MKFP(tc_ds, 0xA9EC)),
+                          peek16(0xF50E), peek16(0xB800), peek16(0xFB36), peek(TC_MKFP(tc_ds, 0xFB76)), peek16(0xEFD2),
+                          peek16(0xF540), peek(TC_MKFP(tc_ds, 0xF51B)), peek16(0xF510), peek16(0xFB32),
+                          (unsigned)peek32(TC_MKFP(tc_ds, 0xF512)), peek16(0x811D), peek16(0x811B));
+    base = (long)TC_LINEAR(far_at(0x8DCA));
+    for (i = 0; i < 10 && at < n; i++) {
+        at += (size_t)snprintf(b + at, n - at, ",%ld", (long)TC_LINEAR(far_at((u16)(0xF444 + 4 * i))) - base);
+    }
+    for (i = 0; i < 30 && at < n; i++) {
+        at += (size_t)snprintf(b + at, n - at, ",%d", peek16((u16)(0xA95C + 2 * i)));
+    }
+}
+
+static void inf_dump(void)
+{
+    FILE *f = file();
+    int lv = peek16(0xFBC8);
+
+    if (f == 0 || lv == inf_level) {
+        return;
+    }
+    inf_level = lv;
+    fprintf(f, "I %d ", lv);
+    hex(f, far_at(0x8DCA), 7500);
+    fputc('\n', f);
+}
+
+#define S_PROBE(F, CALL, A) do { \
+        struct wbefore *w_; \
+        inf_dump(); \
+        w_ = w_take_k(10); \
+        calls[10]++; \
+        in_smi++; \
+        CALL; \
+        in_smi--; \
+        w_record(w_, F, A); \
+    } while (0)
+
+void RunCellScript(s16 cell, s16 mode)
+{
+    s16 a[11] = {0};
+
+    a[0] = cell, a[1] = mode;
+    S_PROBE('S', REAL_RunCellScript(cell, mode), a);
+}
+
+/* (step N6a) level D's scene "triggers" (LEVD_TRIGGERS set): at the party's first move, every level loaded in turn
+   (as LoadLevelOp does: ResetLevel, SaveLevelState, LoadLevel) and every entry of its trigger table run, twice, in
+   each mode its mask lets through (1, 2, 4, 8, 10h) and in 40h, the party put on the cell for 1 and 2, then cell 0's
+   script in 20h and the level's timer made due; the level loaded again whenever a script left it. The scripts are
+   recorded as any are (S, P, T, E records). Meanwhile CharOverlay (the event panels, which wait for the player: N7)
+   does nothing; a record that reaches one is not compared */
+static int trig_on, trig_done;
+
+static void poke16(u16 off, s16 v)
+{
+    tc_mem[TC_LINEAR(TC_MKFP(tc_ds, off))] = (u8)v;
+    tc_mem[TC_LINEAR(TC_MKFP(tc_ds, (u16)(off + 1)))] = (u8)((u16)v >> 8);
+}
+
+static u16 inf16(u16 at)
+{
+    farptr inf = far_at(0x8DCA);
+
+    return (u16)(peek(tc_fp_add(inf, at)) | peek(tc_fp_add(inf, (u16)(at + 1))) << 8);
+}
+
+/* the members of the party there alive at 100 hit points, so no trap ends the game (gChars +1 status, +1B hp, +1C
+   the maximum: CheckPartyWiped) */
+static void heal_all(void)
+{
+    int w;
+    u16 rec;
+
+    for (w = 0; w < 6; w++) {
+        rec = (u16)(0xF580 + 243 * w);
+        if (peek(TC_MKFP(tc_ds, (u16)(rec + 1))) & 1) {
+            tc_mem[TC_LINEAR(TC_MKFP(tc_ds, (u16)(rec + 0x1B)))] = 100;
+            tc_mem[TC_LINEAR(TC_MKFP(tc_ds, (u16)(rec + 0x1C)))] = 100;
+        }
+    }
+}
+
+static void trig_load(int lv)
+{
+    ResetLevel();
+    SaveLevelState(peek16(0xFBC8));
+    LoadLevel((s16)lv);
+}
+
+static void triggers(void)
+{
+    static const u8 modes[6] = {1, 2, 4, 8, 0x10, 0x40};
+    int lv, pass, e, n, m;
+    u16 at, cell;
+    u8 mask;
+
+    trig_on = 1;
+    for (lv = 1; lv <= 12; lv++) {
+        trig_load(lv);
+        for (pass = 0; pass < 2; pass++) {
+            at = inf16(0);
+            n = inf16(at);
+            for (e = 0; e < n; e++) {
+                for (m = 0; m < 6; m++) {
+                    if (peek16(0xFBC8) != lv) {
+                        trig_load(lv);
+                    }
+                    at = inf16(0);
+                    cell = inf16((u16)(at + 2 + 5 * e));
+                    mask = peek(tc_fp_add(far_at(0x8DCA), (u16)(at + 4 + 5 * e)));
+                    if ((modes[m] & (((mask & 0xF8) >> 3) | 0xE0)) == 0) {
+                        continue;
+                    }
+                    if (modes[m] <= 2) {
+                        poke16(0xFBCA, (s16)cell);
+                    }
+                    heal_all();
+                    RunCellScript((s16)cell, modes[m]);
+                }
+            }
+            if (peek16(0xFBC8) != lv) {
+                trig_load(lv);
+            }
+            RunCellScript(0, 0x20);
+            poke16(0xF540, 1000);
+            TickLevelScriptTimer();
+        }
+    }
+    trig_on = 0;
+}
+
+void MoveParty(s16 cell)
+{
+    s16 a[11] = {0};
+
+    if (!trig_done && getenv("LEVD_TRIGGERS") != 0) {
+        trig_done = 1;
+        triggers();
+    }
+    a[0] = cell;
+    S_PROBE('P', REAL_MoveParty(cell), a);
+}
+
+void CharOverlay(s16 mode)
+{
+    if (trig_on) {
+        return;
+    }
+    REAL_CharOverlay(mode);
+}
+
+void TickLevelScriptTimer(void)
+{
+    s16 a[11] = {0};
+
+    S_PROBE('T', REAL_TickLevelScriptTimer(), a);
+}
+
+void StepDoor(s16 who)
+{
+    s16 a[11] = {0};
+
+    a[0] = who;
+    S_PROBE('E', REAL_StepDoor(who), a);
 }

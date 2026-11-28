@@ -85,6 +85,12 @@ PROBES = (
     ("SortSpellSlots", "E0EF3", "void SortSpellSlots(s16 who)"),
     ("DispatchKeyWait", "E16A5", "s16 DispatchKeyWait(farptr head)"),
     ("ReadKey", "port/asm/E1AAD", "/*@ 1AAD:038E */ s16 ReadKey(void)"),
+    # the level scripts (step N6a)
+    ("RunCellScript", "E122E", "void RunCellScript(s16 cell, s16 mode)"),
+    ("MoveParty", "E122E", "void MoveParty(s16 cell)"),
+    ("TickLevelScriptTimer", "E08E6", "void TickLevelScriptTimer(void)"),
+    ("StepDoor", "E1414", "void StepDoor(s16 who)"),
+    ("CharOverlay", "EOV5", "void CharOverlay(s16 mode)"),
 )
 # faults of the decomp's port that level D's copy corrects, until the decomp's own fix: (unit, the generated text,
 # what replaces it, why); a patch that finds nothing stops the build (fixed in the decomp: drop it). None now. The
@@ -585,6 +591,13 @@ def scenes(replay) -> tuple[list, dict]:
         sp.write_bytes(save)
         dirs[name] = replay.game_dir(OUT / ("scene-%s-game" % name), sp)
         jobs.append((name, playtest.parse("save %s\n" % name + start + clicks)))
+    # (step N6a) "triggers": the fixture's party steps forward, and the probe (LEVD_TRIGGERS: tools/levd/probe.c
+    # triggers) runs every level's every trigger then
+    sp = saves / "triggers.SAV"
+    sp.write_bytes(base)
+    dirs["triggers"] = replay.game_dir(OUT / "scene-triggers-game", sp)
+    moves = "".join("click %s\nwait 3000\n" % c for c in ("35 134", "35 152", "11 152", "57 152", "11 134", "35 134"))
+    jobs.append(("triggers", playtest.parse("save triggers\n" + start + moves + "wait 30000\n")))
     return jobs, dirs
 
 
@@ -642,7 +655,9 @@ def cmd_run() -> int:
     jobs += [("levd-" + n, rs) for n, rs in sj]
     gamedirs.update(sg)
     with cf.ThreadPoolExecutor(os.cpu_count() or 4) as pool:
-        futs = {pool.submit(playtest.play, n, rs, EXE, gamedirs, {"LEVD_OUT": str(fresh(RUNS / ("play-" + n)))}): n
+        futs = {pool.submit(playtest.play, n, rs, EXE, gamedirs, dict({"LEVD_OUT": str(fresh(RUNS / ("play-" + n)))},
+                                                                     **({"LEVD_TRIGGERS": "1"} if n == "levd-triggers"
+                                                                        else {}))): n
                 for n, rs in jobs}
         for f in cf.as_completed(futs):
             r = f.result()
@@ -662,7 +677,8 @@ def cmd_run() -> int:
 # the record kinds (src/rules/host/main.c levd) and the functions they are
 KINDS = (("D", "RollDice"), ("M", "MemberIs"), ("H", "HealCharacter"), ("C", "ItemClassAllowed"),
          ("U", "CanUseHand"), ("S", "ScanListItem"), ("P", "SetMouseItem"), ("X", "state rules"),
-         ("Q", "ClickFloorItem"), ("R", "RebuildItemList"), ("T", "clock rules"), ("W", "monster rules"))
+         ("Q", "ClickFloorItem"), ("R", "RebuildItemList"), ("T", "clock rules"), ("W", "monster rules"),
+         ("Z", "script rules"))
 
 
 def cmd_check() -> int:
@@ -672,6 +688,7 @@ def cmd_check() -> int:
     rows, total, bad = [], {k: [0, 0] for k, _ in KINDS}, []
     calls = {}                          # the probe's counts (its N lines)
     strays = skipped = 0
+    ops, exprs = [0] * 26, [0] * 39               # (step N6a) the scripts' opcodes run, by FFh - op; expressions' bytes
     for d in sorted(RUNS.iterdir()):
         files = sorted(str(f) for f in d.glob("*.levd"))
         if not files:
@@ -690,6 +707,10 @@ def cmd_check() -> int:
                 strays += int(p[2])
             elif p[:2] == ["levd", "skipped"]:
                 skipped += int(p[2])
+            elif p[:2] == ["levd", "ops"]:
+                ops = [a + int(b) for a, b in zip(ops, p[2:])]
+            elif p[:2] == ["levd", "exprs"]:
+                exprs = [a + int(b) for a, b in zip(exprs, p[2:])]
             elif p[0] == "levd":
                 got[p[1]] = (int(p[2]), int(p[3]))
                 total[p[1]][0] += int(p[2])
@@ -710,6 +731,8 @@ def cmd_check() -> int:
           "members -1 or 6, outside the party; %d calls not compared: the mouse off (N5b7), a remapped icon (N5f), "
           "uses of later steps: attacks, spells, a spell's end)"
           % (", ".join("%s %d" % (n, c) for n, c in calls.items()), strays, skipped))
+    print("(the scripts' opcodes run on the host build, FFh down to E6h: %s; the expressions' bytes, literals then DAh "
+          "up to FFh: %s)" % (" ".join(str(v) for v in ops), " ".join(str(v) for v in exprs)))
     for b in bad[:20]:
         print("nlevd: " + b.replace(str(RUNS) + "/", ""))
     nbad = sum(v[1] for v in total.values())

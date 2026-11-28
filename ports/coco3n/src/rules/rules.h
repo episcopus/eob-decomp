@@ -434,6 +434,20 @@ void k_clrview(void);
 void k_mask(u8 start);
 void k_pointer_off(void);
 void k_pointer_on(void);
+/* (step N6a) script.c: the level scripts (RunCellScript and its opcodes, MoveParty, the doors and effect 12's step,
+   TickLevelScriptTimer), on r_inf, the level's unpacked INF */
+extern const u8 *r_inf;
+extern s16 r_eval[30], r_etop, r_sdepth, r_scell, r_strig, r_steps;
+extern u16 r_sstack[10], r_tperiod, r_tsteps;
+extern u8 r_sdone, r_unread, r_tmode, r_attr1, r_attr2, r_sfar;
+extern u32 r_deadline;
+void r_script(s16 cell, u8 mode);
+void r_move_party(s16 cell);
+void r_step_door(s16 cell);
+void r_open_door(s16 cell);
+void r_close_door(s16 cell);
+void r_toggle_door(s16 cell, s8 slot);
+void r_level_timer(void);
 #define K_FXC ((u8 *)L_FXC)
 #ifndef RULES_HOST
 #define F_ANY ((u8 *)0x0100)

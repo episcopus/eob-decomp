@@ -1206,6 +1206,43 @@ keys), about 1 KB of interface code with no page free for it (docs/MEMORY.md). T
 and every screen takes the keys; N5b7c waits for M3's overlay (rarely run code read from the card), built when N6 or
 a later step first runs out of room. N5 is otherwise done; N6 is next.
 
+### 4.6 The level scripts (N6)
+
+The PC's levels are driven by scripts: Westwood's bytecode in each level's INF file, 26 opcodes run by
+`RunCellScript` (122E:1DA8, src/E122E.C; whitepaper 5.5). A cell's script runs when the party steps on or off it,
+an item is put down or picked up there, a thing in flight enters it, its wall is clicked or SPACE is pressed at it,
+or (cell 0) the level's timer fires. The scripts open doors, change walls, show text, set the level's and the game's
+flags, spawn monsters, launch spells and items, move the party, give experience and change the level. The steps:
+
+| Step | What |
+|---|---|
+| N6a | the interpreter and its opcodes as native rules (`src/rules/script.c`): `RunCellScript`, `EvaluateScriptExpr`, `MoveParty`, the doors (`OpenDoor`, `CloseDoor`, `ToggleDoor` and effect 12's `StepDoor`), `TickLevelScriptTimer`; proven on the host build (level D) |
+| N6b | the level change (LOAD LEVEL, ECh: `ResetLevel`, `SaveLevelState`, `LoadLevel`), each level's state kept (the PC's `LEVELS.TMP`: the walls and the monsters, on the card), the stairs instead of N and P |
+| N6c | the wall handlers (`DispatchWallHandler` 122E:0896: the door buttons, the levers, the niches, forcing a door) and the CoCo: the scripts run from the kernel's moves, clicks and keys, the INF's scripts and trigger table baked per level, the text's colours |
+
+**N6a, the interpreter (2026-11-27).** `src/rules/script.c` follows src/E122E.C handler by handler, on the level's
+INF (`r_inf`). A cell's trigger is found by searching the INF's trigger table, as `LoadLevel` builds the maze's bytes
++4 and +7 from it (the masks of the cell's entries ORed, the last entry's offset). The expression stack, the call
+stack and the scripts' globals are the PC's, stale entries included. Two quirks of the game's own:
+
+- level 3's script at 03B6h sets a flag of monster record 30, one past the table; on the PC that writes into the
+  item table after it (item 0's flags cleared, a bit set in item 1's), and the native rules do the same;
+- the single-member DAMAGE takes the dice count, not the roll (QUIRK 122E:12CE, whitepaper 5.5.3).
+
+LOAD LEVEL (N6b) and the event panels (E6h, `CharOverlay`, N7) stop a script on the host build and its record is
+left out (counted as skipped); PLAY SOUND and the door's steps are silent until N8, but they mark the clock (`r_now`),
+as the PC's clock runs while its sound driver plays.
+
+Proof (level D, `tools/nlevd.py`). The probe records `RunCellScript`, `MoveParty`, `TickLevelScriptTimer` and
+`StepDoor` as W records with the scripts' globals before and after, and each level's INF (`I` records). The goldens
+and playtests reach few scripts (the start of level 1), so a new scene, "triggers", has the probed port run every
+level's every trigger twice in each mode its mask allows and in 40h (the party put on the cell for 1 and 2, kept
+alive), then cell 0's script and the level's timer; `CharOverlay` does nothing meanwhile. Every opcode the INFs use ran
+(HEAL and IDENTIFY appear in none). Not reached in an expression: the dice (DBh), a member's class (DCh), an item in
+a cell (F2h), `>=` and `<=` (they sit behind conditions the fixture's party and the harness do not meet; N6c's CoCo
+check is to reach them). Result: 509,059 checkpoints, none different from the host build, 150,617 of them the
+scripts' (6,280 from the scene).
+
 ## 5. How each piece is proven
 
 The project's rule holds here: evidence or it did not happen, and tools write the verdicts.

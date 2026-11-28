@@ -276,8 +276,8 @@ static s16 ref_roll(s8 count, s8 sides, s8 bonus)
 /* level D (tools/nlevd.py): the calls the probe recorded in the decomp's port (tools/levd/probe.c), each made
    again here on the state it had, the answers and the states after compared. One line of counts for each kind,
    "levd KIND same differ", then a line for each of the first differences, "x FILE:LINE KIND what" */
-#define LV_KINDS "DMHCUSPXQRTW"
-#define LV_N 12
+#define LV_KINDS "DMHCUSPXQRTWZ"
+#define LV_N 13
 static long lv_same[LV_N], lv_bad[LV_N], lv_strays, lv_skipped;
 static int lv_shown;
 
@@ -491,6 +491,77 @@ static int w_field(const char *h, u8 *last, int n)
     return unhex(h, last, n);
 }
 
+/* (step N6a) the levels' INFs (I records) and the scripts' globals (tools/levd/probe.c script_globals: 14 values,
+   gScriptStack's ten offsets, gEvalStack's 30 words) */
+#define SX_N 54
+static u8 lv_infs[13][7500];
+static int lv_inf_have[13];
+
+static int sx_read(const char *t, long *v)
+{
+    char *e;
+    int k;
+
+    for (k = 0; k < SX_N; k++) {
+        v[k] = strtol(t, &e, k == 11 ? 16 : 10);
+        if (e == t) {
+            return 0;
+        }
+        t = *e == ',' ? e + 1 : e;
+    }
+    return 1;
+}
+
+static void sx_set(const long *v)
+{
+    int k;
+
+    r_etop = (s16)v[0];
+    r_sdone = (u8)v[1];
+    r_sdepth = (s16)v[2];
+    r_scell = (s16)v[3];
+    r_strig = (s16)v[4];
+    r_unread = (u8)v[5];
+    r_steps = (s16)v[7];
+    r_tmode = (u8)v[8];
+    r_tperiod = (u16)v[9];
+    r_tsteps = (u16)v[10];
+    r_deadline = (u32)v[11];
+    r_attr1 = (u8)v[12];
+    r_attr2 = (u8)v[13];
+    for (k = 0; k < 10; k++) {
+        r_sstack[k] = (u16)v[14 + k];
+    }
+    for (k = 0; k < 30; k++) {
+        r_eval[k] = (s16)v[24 + k];
+    }
+}
+
+static int sx_same(const long *v, char f, char *what, size_t n)
+{
+    long now[SX_N];
+    int k;
+
+    memset(now, 0, sizeof now);
+    now[0] = r_etop, now[1] = r_sdone, now[2] = r_sdepth, now[3] = r_scell, now[4] = r_strig, now[5] = r_unread;
+    now[6] = v[6], now[7] = r_steps, now[8] = r_tmode, now[9] = r_tperiod, now[10] = r_tsteps;
+    now[11] = (long)r_deadline, now[12] = r_attr1, now[13] = r_attr2;
+    for (k = 0; k < 10; k++) {
+        now[14 + k] = r_sstack[k];
+    }
+    for (k = 0; k < 30; k++) {
+        now[24 + k] = r_eval[k];
+    }
+    for (k = 0; k < SX_N; k++) {
+        if ((k == 11 ? (long)(u32)now[k] != (long)(u32)v[k] : (k >= 14 && k < 24 ? (u16)now[k] != (u16)v[k]
+                                                                                : now[k] != v[k]))) {
+            snprintf(what, n, "W %c: the scripts' global %d is %ld, the port's %ld", f, k, now[k], v[k]);
+            return 0;
+        }
+    }
+    return 1;
+}
+
 static void lv_monsters(const char *file, long line, char *s)
 {
     char f, what[240];
@@ -500,6 +571,8 @@ static void lv_monsters(const char *file, long line, char *s)
     static u8 cs1[CS_SIZE], cs2[CS_SIZE];
     char *inp = 0;
     int mouse = 0, ans = 0;
+    int kx = 11;                                /* (step N6a) the scripts' records are kind Z */
+    long sx1[SX_N], sx2[SX_N];
     static u8 msg[8192], mons2[840], st_after[sizeof(struct GameState)], maze2[4096], fl2[180], heads2[2048];
     struct Monster *obj;
 
@@ -507,10 +580,13 @@ static void lv_monsters(const char *file, long line, char *s)
         w_file = file;
         memset(w_maze, 0, sizeof w_maze);
     }
+    if (s[1] == ' ' && strchr("SPTE", s[2]) && s[2] != 0) {
+        kx = 12;
+    }
     if (sscanf(s, "W %c %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %x %x %d %d %d %d %n", &f, &a[0], &a[1],
                &a[2], &a[3], &a[4], &a[5], &a[6], &a[7], &a[8], &a[9], &a[10], &cell, &dir, &panel, &region, &sel,
                &seed, &seed2, &vd, &vd2, &cnt, &cnt2, &n) != 23) {
-        lv_differ(file, line, 11, "unreadable");
+        lv_differ(file, line, kx, "unreadable");
         return;
     }
     vc = s + n;
@@ -539,7 +615,7 @@ static void lv_monsters(const char *file, long line, char *s)
                       &sg1[6], &sg1[7], &sg1[8], &sg1[9], &sg1[10], &sg1[11]) != 12
             || sscanf(g2, "%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d", &sg2[0], &sg2[1], &sg2[2], &sg2[3], &sg2[4], &sg2[5],
                       &sg2[6], &sg2[7], &sg2[8], &sg2[9], &sg2[10], &sg2[11]) != 12) {
-            lv_differ(file, line, 11, "no TICKS' or spells' globals");
+            lv_differ(file, line, kx, "no TICKS' or spells' globals");
             return;
         }
     }
@@ -552,19 +628,31 @@ static void lv_monsters(const char *file, long line, char *s)
         char *mo_ = ip ? lv_next(ip) : 0;
 
         if (mo_ == 0 || !unhex(c1, cs1, CS_SIZE) || !unhex(c2, cs2, CS_SIZE)) {
-            lv_differ(file, line, 11, "unreadable camp fields");
+            lv_differ(file, line, kx, "unreadable camp fields");
             return;
         }
         inp = ip;
         mouse = atoi(mo_);
     }
+    if (kx == 12) {                             /* (step N6a) the scripts' globals before and after */
+        char *q = cm + strlen(cm) + 1;          /* (past TICKS' and the spells' globals before, cut above) */
+
+        q += strlen(q) + 1;
+        q += strlen(q) + 1;
+        char *x1 = lv_next(q), *x2 = x1 ? lv_next(x1) : 0;
+
+        if (x2 == 0 || !sx_read(x1, sx1) || !sx_read(x2, sx2)) {
+            lv_differ(file, line, kx, "unreadable scripts' globals");
+            return;
+        }
+    }
     if (cm == 0 || !w_field(ff, w_fl, 180) || !w_field(hd, w_heads, 2048)) {
-        lv_differ(file, line, 11, "unreadable flights or lists");
+        lv_differ(file, line, kx, "unreadable flights or lists");
         return;
     }
     if (tx == 0 || strlen(vc) != 72 || !w_field(mz, w_maze, 4096) || !w_field(fl, w_flags, 256)
         || !w_field(mo, w_mons, 840) || !w_field(st, w_state, (int)sizeof w_state) || !lv_clock(tk, e1, e2)) {
-        lv_differ(file, line, 11, "unreadable fields");
+        lv_differ(file, line, kx, "unreadable fields");
         return;
     }
     memcpy(mons2, w_mons, 840);
@@ -574,27 +662,27 @@ static void lv_monsters(const char *file, long line, char *s)
     memcpy(heads2, w_heads, 2048);
     if ((strcmp(mz2, "=") && !unhex(mz2, maze2, 4096)) || (strcmp(ff2, "=") && !unhex(ff2, fl2, 180))
         || (strcmp(hd2, "=") && !unhex(hd2, heads2, 2048))) {
-        lv_differ(file, line, 11, "unreadable MAZE', FL' or HEADS'");
+        lv_differ(file, line, kx, "unreadable MAZE', FL' or HEADS'");
         return;
     }
     if (strcmp(mo2, "=") && !unhex(mo2, mons2, 840)) {
-        lv_differ(file, line, 11, "unreadable MONS'");
+        lv_differ(file, line, kx, "unreadable MONS'");
         return;
     }
     if (strcmp(st2, "=") && !unhex(st2, st_after, (int)sizeof st_after)) {
-        lv_differ(file, line, 11, "unreadable STATE'");
+        lv_differ(file, line, kx, "unreadable STATE'");
         return;
     }
     n = strcmp(tx, "-") ? (int)strlen(tx) / 2 : 0;
     if (n >= (int)sizeof msg || (n > 0 && !unhex(tx, msg, n))) {
-        lv_differ(file, line, 11, "unreadable text");
+        lv_differ(file, line, kx, "unreadable text");
         return;
     }
     msg[n] = 0;
     if (cnt != 0 || cnt2 != 0) {
         snprintf(what, sizeof what, "W %c: the PC's maze counts the monsters of %d cells otherwise than its records "
                  "(%d after)", f, cnt, cnt2);
-        lv_differ(file, line, 11, what);
+        lv_differ(file, line, kx, what);
         return;
     }
     /* the call made on the record's before (the clock's end: r_now) */
@@ -664,6 +752,47 @@ static void lv_monsters(const char *file, long line, char *s)
         r_turn_undead();
     } else if (f == 'W') {
         r_use_wand((u8)a[0], (u8)a[1]);
+    } else if (kx == 12) {                      /* (step N6a) the scripts: the party's place from the state before */
+        int lv = G->hdr.curLevel;
+
+        if (lv < 1 || lv > 12 || !lv_inf_have[lv]) {
+            lv_differ(file, line, kx, "no INF for the level");
+            return;
+        }
+        if (sx1[0] < 0 || sx1[0] > 30 || sx1[2] < 0 || sx1[2] > 10) {
+            lv_skipped++;                       /* (the PC's stacks past the native's) */
+            return;
+        }
+        r_inf = lv_infs[lv];
+        sx_set(sx1);
+        k_cell = (u16)G->hdr.partyCell;
+        r_party_cell = G->hdr.partyCell;
+        k_dir = (u8)G->hdr.partyDir;
+        k_level = (u8)lv;
+        r_sfar = 0;
+        if (f == 'S') {
+            r_script((s16)a[0], (u8)a[1]);
+        } else if (f == 'P') {
+            r_move_party((s16)a[0]);
+        } else if (f == 'T') {
+            r_level_timer();
+        } else {
+            r_step_door((s16)a[0]);
+        }
+        if (r_sfar || G->hdr.curLevel != lv) {
+            lv_skipped++;                       /* a level change (N6b) or an overlay's panel (N7) reached */
+            return;
+        }
+        if (!sx_same(sx2, f, what, sizeof what)) {
+            lv_differ(file, line, kx, what);
+            return;
+        }
+        if (k_cell != (u16)cell || k_dir != (u8)dir) {
+            snprintf(what, sizeof what, "W %c(%d): the party at %d facing %d after, the port's %d facing %d", f, a[0],
+                     k_cell, k_dir, cell, dir);
+            lv_differ(file, line, kx, what);
+            return;
+        }
     } else if (strchr("KMRQ", f)) {
         memcpy(r_cs, cs1, CS_SIZE);
         r_mouse_off = (u8)mouse;
@@ -683,37 +812,37 @@ static void lv_monsters(const char *file, long line, char *s)
         if (in_bad) {
             snprintf(what, sizeof what, "%c(%d): the input read otherwise than the PC's (%s)", f, a[0],
                      in_bad == 1 ? "more of it" : in_bad == 2 ? "a key where a ReadKey was, or the other way" : "less");
-            lv_differ(file, line, 11, what);
+            lv_differ(file, line, kx, what);
             return;
         }
         if ((f == 'K' || f == 'R') && ans != a[10]) {
             snprintf(what, sizeof what, "%c(%d): answered %d, the port %d", f, a[0], ans, a[10]);
-            lv_differ(file, line, 11, what);
+            lv_differ(file, line, kx, what);
             return;
         }
         for (k = 0; k < CS_SIZE; k++) {
             if (r_cs[k] != cs2[k]) {
                 snprintf(what, sizeof what, "%c(%d): the camp's global ds:%04X is %02x, the port's %02x", f, a[0],
                          0xFD9A + k, r_cs[k], cs2[k]);
-                lv_differ(file, line, 11, what);
+                lv_differ(file, line, kx, what);
                 return;
             }
         }
         if (k_ticks != (u32)w_t2) {
             snprintf(what, sizeof what, "%c(%d): the clock after %08x, the port's %08x", f, a[0], (unsigned)k_ticks,
                      w_t2);
-            lv_differ(file, line, 11, what);
+            lv_differ(file, line, kx, what);
             return;
         }
     } else {
-        lv_differ(file, line, 11, "an unknown rule");
+        lv_differ(file, line, kx, "an unknown rule");
         return;
     }
     for (k = 0; k < 840; k++) {
         if (((u8 *)r_mons)[k] != mons2[k]) {
             snprintf(what, sizeof what, "W %c(%d): monster %d's byte %02x is %02x, the port's %02x", f, a[0], k / 28,
                      k % 28, ((u8 *)r_mons)[k], mons2[k]);
-            lv_differ(file, line, 11, what);
+            lv_differ(file, line, kx, what);
             return;
         }
     }
@@ -721,14 +850,14 @@ static void lv_monsters(const char *file, long line, char *s)
         if (((u8 *)&g_state)[k] != st_after[k]) {
             snprintf(what, sizeof what, "W %c(%d): the state's byte %04x is %02x, the port's %02x", f, a[0], k,
                      ((u8 *)&g_state)[k], st_after[k]);
-            lv_differ(file, line, 11, what);
+            lv_differ(file, line, kx, what);
             return;
         }
     }
     if (r_seed != (u32)seed2) {
         snprintf(what, sizeof what, "W %c(%d): rand's state after %08x, the port's %08x", f, a[0], (unsigned)r_seed,
                  seed2);
-        lv_differ(file, line, 11, what);
+        lv_differ(file, line, kx, what);
         return;
     }
     if (strcmp(k_msgbuf, (char *)msg)) {
@@ -740,19 +869,19 @@ static void lv_monsters(const char *file, long line, char *s)
         at = at > 20 ? at - 20 : 0;
         snprintf(what, sizeof what, "W %c(%d): printed \"%.60s\", the port \"%.60s\" (from byte %u)", f, a[0],
                  k_msgbuf + at, (char *)msg + at, (unsigned)at);
-        lv_differ(file, line, 11, what);
+        lv_differ(file, line, kx, what);
         return;
     }
     if (memcmp(k_maze, maze2, 4096)) {
         snprintf(what, sizeof what, "W %c(%d): the maze differs from the port's", f, a[0]);
-        lv_differ(file, line, 11, what);
+        lv_differ(file, line, kx, what);
         return;
     }
     for (k = 0; k < 180; k++) {
         if (((u8 *)r_flights)[k] != fl2[k]) {
             snprintf(what, sizeof what, "W %c(%d): flight %d's byte %02x is %02x, the port's %02x", f, a[0], k / 18,
                      k % 18, ((u8 *)r_flights)[k], fl2[k]);
-            lv_differ(file, line, 11, what);
+            lv_differ(file, line, kx, what);
             return;
         }
     }
@@ -760,24 +889,24 @@ static void lv_monsters(const char *file, long line, char *s)
         if ((u16)r_heads[k] != (u16)(heads2[2 * k] | heads2[2 * k + 1] << 8)) {
             snprintf(what, sizeof what, "W %c(%d): cell %d's list starts at %d, the port's at %d", f, a[0], k,
                      r_heads[k], (s16)(heads2[2 * k] | heads2[2 * k + 1] << 8));
-            lv_differ(file, line, 11, what);
+            lv_differ(file, line, kx, what);
             return;
         }
     }
     if (k_viewdirty != (u8)vd2) {
         snprintf(what, sizeof what, "W %c(%d): gViewDirty after %d, the port's %d", f, a[0], k_viewdirty, vd2);
-        lv_differ(file, line, 11, what);
+        lv_differ(file, line, kx, what);
         return;
     }
     if (!lv_clock_same(what, sizeof what, "W")) {
-        lv_differ(file, line, 11, what);
+        lv_differ(file, line, kx, what);
         return;
     }
     if (!sg_same(sg2, what, sizeof what)) {
-        lv_differ(file, line, 11, what);
+        lv_differ(file, line, kx, what);
         return;
     }
-    lv_same[11]++;
+    lv_same[kx]++;
 }
 
 /* the token after s's first space, s cut there (0 when there is none) */
@@ -1099,6 +1228,14 @@ static void lv_line(const char *file, long line, char *s)
         lv_timed(file, line, s, after);
     } else if (s[0] == 'W') {
         lv_monsters(file, line, s);
+    } else if (s[0] == 'I') {                   /* (step N6a) a level's INF */
+        int lv, n;
+
+        if (sscanf(s, "I %d %n", &lv, &n) != 1 || lv < 1 || lv > 12 || !unhex(s + n, lv_infs[lv], 7500)) {
+            lv_differ(file, line, 12, "unreadable INF");
+            return;
+        }
+        lv_inf_have[lv] = 1;
     } else if (s[0] == 'Q') {
         int slot, cell, dir, front, wall, flags, h0, h1, a0, a1, region, n, ahead, k;
         unsigned seed, seed2;
@@ -1268,6 +1405,19 @@ static int levd(int n, char **files)
     for (k = 0; k < LV_N; k++) {
         printf("levd %c %ld %ld\n", LV_KINDS[k], lv_same[k], lv_bad[k]);
         lv_bad[0] += k ? lv_bad[k] : 0;
+    }
+    {
+        extern long r_opcount[26], r_excount[39];
+
+        printf("levd ops");
+        for (k = 0; k < 26; k++) {
+            printf(" %ld", r_opcount[k]);
+        }
+        printf("\nlevd exprs");
+        for (k = 0; k < 39; k++) {
+            printf(" %ld", r_excount[k]);
+        }
+        printf("\n");
     }
     printf("levd strays %ld\n", lv_strays);
     printf("levd skipped %ld\n", lv_skipped);
