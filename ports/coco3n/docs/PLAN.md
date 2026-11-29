@@ -1346,6 +1346,7 @@ loads and plays the same. The steps:
 |---|---|
 | N7a | the camp's Game Options: Save Game and Load Game (SaveGame ovl3:1368, LoadGame ovl3:15B9: the CoCo's own save on the card, the state and the twelve levels' slots), Drop Character (DropCharacter ovl1:0000), Quit Game (ShutdownGame: the CoCo started again) (done 2026-11-28) |
 | N7b | Scribe Scrolls (ovl1:1691) (done 2026-11-28) |
+| N7c0 | room: the harness's checks to a card overlay, bank 11 (done 2026-11-29) |
 | N7c | the event panels (CallOverlayOp's overlay 5, `CharOverlay` modes 0 to 7: the members who join, the resurrection, the choices), with the portraits read from the card |
 | N7d | the start: the title's menu (LoadGamePanel ovl2:0846: the saved game or a new party) and character creation (overlay 0: CreateCharacter, the race, class, alignment, abilities, portrait and name) |
 | N7e | the exit test: a PC save loads and plays the same, and the CoCo's save goes back to the PC's format (`tools/nsave.py export`) and loads in the PC's game |
@@ -1427,6 +1428,31 @@ made scrolls of Armor and Burning Hands (H_RUL 137), Scribe Scrolls for member 3
 to 26Fh, the hands empty (H_RUL 138, `nrules.py scribe`); the list's screens looked at (Armor lit, then Burning Hands
 alone), as were the Game Options' boxes, now with their texts.
 
+**N7c0, room for the harness's checks (2026-11-29).** After N7b bank 10 had 73 bytes free, bank 4 122 and bank 3 254.
+The harness's checks (the code the game never runs) moved to bank 11, `src/rules/tests.c` and `stest.c`: the dice's
+(`r_selftest`, from the common bank), the party's and the clock's (`r_ptest`, `r_ttest`, bank 3), the monsters'
+(`r_mtest`, bank 4), the save's and the scripts' (`r_gtest`, `r_stest`, bank 10) and H_RUL 137 and 138 (the common
+bank), with their dispatch (`r_htest`). Bank 11 is the card's twelfth file, TESTS.BIN, read into $3E as the camp's
+bank 5 is (`menu.asm movl`, k_camp op 24: the cache's pictures given back, F_EVICT set) by `kern.c r_test` before each
+check. The harness asks for a check only from the kernel's main loop (`n1.asm rtest`), never while the camp's code is
+in $3E. What it found:
+
+- The checks that draw the view (`r_ftest`, `r_btest`, `r_xtest`) stay in their banks: the view's draw reads pictures
+  into $3E.
+- So does a post of the floor's lists (`fx.asm mitems`, from `floor.c r_post`): the monsters' check (a kobold killed)
+  hung when the kernel read its pictures over the running check. While a check runs, `r_post` only notes that a post is
+  due (`r_tpost`), and `r_test` posts after it.
+- Nothing tells that bank 11 is still in $3E: an empty cache (fx.asm c_ptr 0) is not enough, since a level change
+  empties it without the page changing (the scripts' check on levels 10 to 12 ran from level 9's pictures). So the bank
+  is read for each check: 16 sectors, about 30 checks a session.
+- The monsters' check names gNearPosPair's first quarters itself (bank 4's `g_mpos` is not this bank's to read);
+  `clock.c soonest` is exported as `r_soonest`.
+
+Room after it: the common bank 1,580 bytes, bank 3 1,418, bank 4 1,736, bank 10 1,530; bank 11 has 3,484. Proof: level
+D 541,065 checkpoints, none different (the door-lever playtest's own run 4 monster turns shorter than N7b's); MAME 447
+screens the model's, the dice, party, clock, monsters, save, scribe and the twelve levels' scripts checks the host
+build's, Quit to Disk BASIC's OK.
+
 ## 5. How each piece is proven
 
 The project's rule holds here: evidence or it did not happen, and tools write the verdicts.
@@ -1450,7 +1476,7 @@ The project's rule holds here: evidence or it did not happen, and tools write th
 | N4 | the interface: portraits, panels, text and fonts, the pointer (save-under on two screens), the mouse and joystick, the inventory and character screens | the playtests' menus and screens on the CoCo against the host's. Done so far: N4a, the party blocks; N4b, the message window; N4c, the pointer and the mouse; N4d, the inventory; N4e, the character information; N4f, the camp menu's frames and buttons (section 4.4) |
 | N5 | the rules: characters, items, combat, spells, monsters' turns, in native C, with the host build beside the decomp's port | level D passes on the goldens and playtests. First N5.0, the compiler bake-off (section 4.5): CMOC chosen, with its GPLv3 runtime. N5a: the banks (common and switched, farcall), the game state's pages, the kernel's services from C, the page budget; the dice and the first party rules; level D's tool (`tools/nlevd.py`), every checkpoint the same. N5a is done. N5b (section 4.5's table): N5b1 done, the saved game as the state and the kernel's tables from it; N5b2 done, the carried item; N5b3 done, the hands; N5b4 and N5b5 done, the inventory's places and the eat box; N5b6 done, the floor. N5c done: the clock and the timed effects. N5d done: the monsters' turns. N5e's rules done: the party's blows, things in flight (not yet drawn while they fly). N5f's rules done: the spells; the spell panel done. N5g done: the camp's memorizing, praying and resting. N5h done: things in flight, bursts, the cone, the flashes and the flames drawn. Lists 2a and 3a done: the spell panel with the inventory or the information up. N5b7a and N5b7b done: the keys through the nodes, the camp's keys. Deferred: the mouse off (N5b7c), until M3's overlay |
 | N6 | the level scripts (Westwood's bytecode, 26 opcodes), timers, level state | the scripts' effects equal the decomp's on every level. Done (2026-11-28): N6a to N6d (section 4.6) |
-| N7 | camp, rest, saves (native; a host tool imports a PC `EOBDATA.SAV`), character generation | a save from the PC loads and plays the same. Section 4.7's steps: N7a done, the camp's Game Options (Save Game, Load Game, Drop Character, Quit Game); N7b done, Scribe Scrolls |
+| N7 | camp, rest, saves (native; a host tool imports a PC `EOBDATA.SAV`), character generation | a save from the PC loads and plays the same. Section 4.7's steps: N7a done, the camp's Game Options (Save Game, Load Game, Drop Character, Quit Game); N7b done, Scribe Scrolls; N7c0 done, the harness's checks to a card overlay |
 | N8 | sound (the speaker effects on the DAC, `../coco3/docs/SOUND-STUDY.md`), the intro and the ending (cold, packed) | listened to by the host |
 | N9 | real hardware: HDB-DOS on the SuperIDE, XRoar's and the CoCo's GIME revisions | played on the host's CoCo 3 |
 

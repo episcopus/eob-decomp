@@ -1322,7 +1322,7 @@ LV_PAL          EQU     $E4             n1.asm's newpal
 LV_UID          EQU     $10F0           n1.asm's uidirty
 LV_LEVEL        EQU     $91             n1.asm's level
 mlvl    cmpa    #23
-        lbeq    movl
+        lbhs    movl
         cmpa    #22
         bne     @io
         lda     M_ARG+1
@@ -1408,10 +1408,12 @@ mdir    clr     <ide_lba
 * 23 (step N6d, the first of M3's overlays): the camp's code (the rules' bank 5, RULES3E.BIN, the card's tenth file)
 * read into $3E, the floor pictures' cache, at the camp's start: the pictures the cache held first given back to their
 * blobs as fx.asm mevict does (the window's first page at $6000 for I_PICS), the cache emptied, and F_EVICT set, so the
-* rules post the floor's lists again on the first pass after the camp, their pictures read again
+* rules post the floor's lists again on the first pass after the camp, their pictures read again. 24 (step N7c0): the
+* same for the harness's checks (the rules' bank 11, TESTS.BIN, the card's twelfth file: src/rules/kern.c r_test)
 LV_ICACHE       EQU     $3E
 LV_EVICT        EQU     $015A
-movl    lda     #PHYS_WIN
+movl    pshs    a
+        lda     #PHYS_WIN
         sta     $FFA3
         ldx     #I_PICS
 @p      lda     ,x
@@ -1437,10 +1439,15 @@ movl    lda     #PHYS_WIN
         clr     $1EEF
         inc     LV_EVICT
         bsr     mdir
+        puls    a                       (the carry kept)
         bcs     @x
-        lda     CBUF+288+13
+        ldx     #CBUF+288               the directory's tenth entry, or for 24 its twelfth
+        cmpa    #23
+        beq     @d
+        leax    64,x
+@d      lda     13,x
         sta     <ide_lba
-        ldd     CBUF+288+14
+        ldd     14,x
         std     <ide_lba+1
         lda     #LV_ICACHE
         sta     $FFA3

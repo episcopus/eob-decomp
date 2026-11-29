@@ -387,3 +387,24 @@ The coldest code went to the card, as section 6's M3 planned:
 The banks are nearly full. The harness's own checks (the scripts' check `stest.c`, 1.1 KB in bank 10; the digests in
 save.c and kern.c; the other banks' r_*test) take room the game will need for N7c and N7d. The next room is a second
 card overlay for them, read into $3E only when the harness asks, as the camp's is (M3).
+
+## 16. N7c0: the harness's checks to the card (2026-11-29)
+
+The harness's checks (4.7 KB of code the game never runs) are the rules' bank 11, the card's twelfth file TESTS.BIN,
+read into $3E for each check as the camp's bank 5 is read as the camp opens (`menu.asm movl`, k_camp op 24). The
+checks that draw the view stay in their banks, and the floor's post waits while a check runs (docs/PLAN.md 4.7, N7c0).
+
+| Where | Free after N7c0 |
+|---|---|
+| the common bank | 1,580 bytes |
+| bank 1 | 635 |
+| bank 2 | 551 |
+| bank 3 | 1,418 |
+| bank 4 | 1,736 |
+| bank 9 | 377 |
+| bank 10 | 1,530 |
+| bank 11 (the checks, $3E from the card) | 3,484 |
+| the camp's page ($28) | 147 |
+| the resident program | 110 |
+
+Banks 6, 7 and 8 ($3B to $3D) are unchanged: 233, 228 and 62 bytes.

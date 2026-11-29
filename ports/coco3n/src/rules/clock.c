@@ -199,7 +199,7 @@ static const char s_poison[] = " feels the effects of poison!\r";
 static const char s_paralysis[] = " is no longer paralyzed!\r";
 
 /* the smallest timer the member has (0 none) */
-static u32 soonest(struct CharRec *rec)
+u32 r_soonest(struct CharRec *rec)
 {
     u32 min;
     u8 i;
@@ -278,7 +278,7 @@ void r_char_effects(u8 who)
             }
         }
     }
-    min = soonest(rec);
+    min = r_soonest(rec);
     if (min != 0xFFFFFFFFUL) {
         r_fx[who + 6].period = min - *K_TICKS;
     } else {
@@ -298,7 +298,7 @@ void r_rearm(void)
         if (!r_member_is((s8)who, 1)) {
             continue;
         }
-        min = soonest(&G->chars[who]);
+        min = r_soonest(&G->chars[who]);
         e = &r_fx[who + 6];
         if (min != 0xFFFFFFFFUL) {
             e->period = min - *K_TICKS;
@@ -467,73 +467,3 @@ void r_status_effect(u8 who, u8 mask, const char *text, s8 attack, u8 count, s8 
     k_msg(s_bang);
 }
 
-/* the check of scripts/n1.sh (H_RUL 130, lua/n1.lua N1_TIMED): the clock and the timers on the party the save
-   gave, from the random state the harness set. The clock set to 5000; member 0 given giant strength for 3 times 546
-   ticks (ApplyItemEffect's case 1), member 1 poisoned (case 4: ApplyStatusEffect with its saving throw) and member 2
-   poisoned and slowed (effect flag 80h), member 3 damaged by 3; then the clock forward in steps of 200 ticks to
-   6800, the effects run at each (r_effects), member 1 cured at 6000 (ClearPoisonEffect). Into out, after each step
-   (10 of them): each member's hit points, status, strength and food (two words); then the effects' table's armed
-   bits and member 0's soonest timer's ticks left. The random state's high word returned; the host build does the
-   same (tools/nrules.py check). The four members' fields the check reads or changes are set first (alive, 30 hit
-   points, strength 16, food 50, no timers or effects), so the run before it does not matter; their names, classes,
-   levels, races and constitutions are the save's */
-static const char s_poisoned[] = "poisoned";
-
-u16 r_ttest(u16 *out)
-{
-    u8 step, who, k;
-    struct CharRec *rec;
-    u16 bits;
-
-    for (who = 0; who < 4; who++) {
-        rec = &G->chars[who];
-        rec->status = 1;
-        rec->hp = 30;
-        rec->maxHp = 30;
-        rec->strength = 16;
-        rec->baseStrength = 16;
-        rec->strengthPct = 0;
-        rec->baseStrengthPct = 0;
-        rec->food = 50;
-        rec->effectFlags = 0;
-        rec->mDF = 0;
-        rec->mE2 = 0;
-        rec->lastDamage = 0;
-        for (k = 0; k < 10; k++) {
-            rec->timers[k] = 0;
-            rec->mD5[k] = 0;
-        }
-    }
-    *K_TICKS = 5000;
-    r_fx_init();
-    r_rearm();
-    G->chars[0].strength = 0x16;
-    G->chars[0].strengthPct = 0;
-    r_char_effect(0, 3 * 0x222UL, 7, 1);
-    r_status_effect(1, 2, s_poisoned, 0, 1, 8, 1);
-    r_status_effect(2, 2, s_poisoned, 0, 1, 8, 1);
-    G->chars[2].effectFlags |= 0x80;
-    r_damage(3, 3);
-    k = 0;
-    for (step = 0; step < 10; step++) {
-        *K_TICKS += 200;
-        if (*K_TICKS == 6000) {
-            r_clear_poison(1);
-        }
-        r_effects();
-        for (who = 0; who < 4; who++) {
-            rec = &G->chars[who];
-            out[k++] = (u16)(((u16)(u8)rec->hp << 8) | rec->status);
-            out[k++] = (u16)(((u16)(u8)rec->strength << 8) | rec->food);
-        }
-    }
-    bits = 0;
-    for (who = 0; who < 16; who++) {
-        if (r_fx[who].active != 0) {
-            bits |= (u16)(1 << who);
-        }
-    }
-    out[k++] = bits;
-    out[k++] = (u16)(soonest(&G->chars[0]) - *K_TICKS);
-    return (u16)(r_seed >> 16);
-}

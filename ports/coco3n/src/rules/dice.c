@@ -51,24 +51,6 @@ s16 r_roll(s8 count, s8 sides, s8 bonus)
     return sum + bonus;
 }
 
-/* the check of scripts/n1.sh (H_RUL, lua/n1.lua): n rolls of the dice the game uses most, from the state the
-   harness set, into out; the state's high word is returned (the host build writes the same words) */
-static const u8 kinds[8][3] = {
-    { 1, 20, 0 }, { 1, 6, 0 }, { 2, 8, 1 }, { 1, 4, 0xFF }, { 3, 6, 0 }, { 1, 100, 0 }, { 1, 2, 0 }, { 4, 127, 3 }
-};
-
-u16 r_selftest(u16 *out, u8 n)
-{
-    u8 k;
-    const u8 *d;
-
-    for (k = 0; k < n; k++) {
-        d = kinds[k & 7];
-        out[k] = (u16)r_roll((s8)d[0], (s8)d[1], (s8)d[2]);
-    }
-    return (u16)(r_seed >> 16);
-}
-
 /* (step N5f) RandomRange (1AAA:0005): lo to hi by rand's scaling, again while it overshoots (rand 32767) */
 u16 r_range(u16 lo, u16 hi)
 {

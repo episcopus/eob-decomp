@@ -21,6 +21,8 @@ PHYS_RB9        EQU     $1A             the ninth's (the level scripts, step N6:
 *                                       drawing the decorations and doors mirrored)
 PHYS_RB10       EQU     $27             the tenth's (the bursts, out of the common bank; the walls' handlers: step N6d,
 *                                       the fifth's page until then)
+PHYS_RB11       EQU     $3E             the eleventh's: the harness's checks (step N7c0: read from the card into $3E as
+*                                       the fifth's is, for a check; src/rules/kern.c r_test)
 PHYS_STATE      EQU     $39             the game state's first block (and $3A)
 RCOM_BASE       EQU     $8000
 RB_BASE         EQU     $6000

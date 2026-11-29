@@ -137,6 +137,7 @@ void r_arm(u8 idx, u8 active);
 void r_effects(void);
 void r_char_effect(u8 who, u32 interval, s8 value, u8 first_empty);
 void r_char_effects(u8 who);
+u32 r_soonest(struct CharRec *rec);
 void r_rearm(void);
 void r_clear_slot(u8 who, s8 value);
 void r_clear_poison(u8 who);
@@ -527,6 +528,8 @@ void k_end(void);
 void k_flash(s8 who);
 void r_now(void);
 u16 r_test(u8 code, u16 *buf);
+u16 r_htest(u8 code, u16 *buf);                 /* (step N7c0) the harness's checks in bank 11 (tests.c) */
+extern u8 r_tovl, r_tpost;                      /* a check of bank 11 running; a post due (kern.c r_test) */
 void k_msg(const char *s);
 void k_pointer(u8 icon);
 void k_items(const u8 *lists);

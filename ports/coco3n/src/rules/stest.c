@@ -1,4 +1,5 @@
-/* stest.c: the harness's check of the level scripts (step N6, out of script.c into bank 10 since step N6d) */
+/* stest.c: the harness's check of the level scripts (step N6, out of script.c into bank 10 in step N6d, bank 11 since
+   step N7c0: tests.c) */
 #include "rules.h"
 
 /* (step N6) the harness's check of the scripts (H_RUL 135: lua/n1.lua N1_STEST; tools/nrules.py stest against the host

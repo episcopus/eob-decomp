@@ -144,8 +144,7 @@ void k_view(u8 frames)
    pdisp's kinds: 10 a hand, ClickHandSlot; 11 a place of the inventory, ClickInventorySlot; 12 the eat box,
    FeedInventoryMember; 13 the floor, ClickFloorItem; 0 none). The PC runs the effects after the press (RunMapLoop:
    the input, then RunEffects). r_test: the harness's checks (lua/n1.lua, H_RUL): 129 SetMouseItem of the buffer's
-   first word; else the random state from its first two words, then 1 to 127 rolls of r_selftest's dice, (128)
-   r_ptest's party or (130) r_ttest's clock into the buffer; the random state's high word returned */
+   first word; 132 to 134 the view's (things in flight, a burst, a flash); the others r_htest's (tests.c) */
 void r_press(u8 kind, u8 slot, u8 y, u8 button)
 {
     u16 key;
@@ -217,13 +216,19 @@ u8 r_flying(void)
     return 0;
 }
 
+/* (step N7c0) the harness's checks that are not the view's, in bank 11 (src/rules/tests.c), read from the card into
+   $3E (k_camp op 24, src/kern/menu.asm movl) for each check: the cache's pictures may have been read over it since,
+   even when it is empty again (a level change empties it), so nothing tells that it is still there. While the check
+   runs (r_tovl 2) the floor's lists are not posted, since the kernel would read their pictures into $3E over the
+   check's code: r_post notes it (r_tpost) and is called after */
+static const u8 tovl[1] = {24};
+u8 r_tovl, r_tpost;
+
 u16 r_test(u8 code, u16 *buf)
 {
 #ifndef RULES_HOST
-    struct ItemRecord *rec;
-    u8 i;
-#endif
-#ifndef RULES_HOST
+    u16 v;
+
     if (code == 132) {
         return r_ftest((u8 *)buf);              /* (step N5h) the things in flight drawn (src/rules/fly.c) */
     }
@@ -233,44 +238,24 @@ u16 r_test(u8 code, u16 *buf)
     if (code == 134) {
         return r_xtest((u8 *)buf);              /* a flash, the flames (src/rules/flash.c) */
     }
-    if (code == 136) {
-        return r_gtest(buf);                    /* (step N7a) a save's state (src/rules/save.c) */
-    }
-    if (code == 137) {                          /* (step N7b) member buf[0]'s place buf[1]: its item a scroll (22h) of */
-        rec = &G->items[G->chars[(u8)buf[0]].items[(u8)buf[1]]];   /* spell buf[2] (lua/n1.lua N1_SCRIBE) */
-        rec->type = 0x22;
-        rec->value = (s8)buf[2];
-        k_inv((u8)buf[0]);
-        return 0;
-    }
-    if (code == 138) {                          /* the six spell books, then member 0's two hands */
-        for (i = 0; i < 6; i++) {
-            buf[2 * i] = (u16)((u32)G->chars[i].spellBook >> 16);
-            buf[2 * i + 1] = (u16)G->chars[i].spellBook;
-        }
-        buf[12] = (u16)G->chars[0].items[0];
-        buf[13] = (u16)G->chars[0].items[1];
-        return 0;
-    }
 #endif
     if (code == 129) {
         r_set_mouse_item((s16)buf[0]);
         return 0;
     }
-    r_srand(buf[0], buf[1]);
-    if (code == 130) {
-        return r_ttest(buf);
+#ifndef RULES_HOST
+    k_camp(tovl);
+    r_tovl = 2;                                 /* (r_post meanwhile only noted, floor.c) */
+    v = r_htest(code, buf);
+    r_tovl = 0;
+    if (r_tpost) {
+        r_tpost = 0;
+        r_post();
     }
-    if (code == 131) {
-        return r_mtest(buf);
-    }
-    if (code == 135) {
-        return r_stest(buf);                    /* (step N6) the scripts (src/rules/script.c) */
-    }
-    if (code & 0x80) {
-        return r_ptest(buf);
-    }
-    return r_selftest(buf, code);
+    return v;
+#else
+    return r_htest(code, buf);
+#endif
 }
 
 /* (step N5g) the camp's drawing, packed for the kernel (src/kern/menu.asm mserv: the block copied into the camp's page

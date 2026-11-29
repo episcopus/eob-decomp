@@ -794,3 +794,32 @@ the emulated CoCo, two scrolls are scribed by the mage, their spells are added t
 are used up.
 
 Next up is N7c, the event panels, for instance when characters join the party.
+
+## N7c0: room for the harness's checks (2026-11-29)
+
+After N7b I was getting low on room in the code banks, with 73 bytes left in bank 10, 122 in bank 4 and 254 in bank 3. A
+lot of that was the code for the test harness's checks (dice, party, clock, monster, save, scripts) that the game itself
+doesn't actually run. There's 4.7 KB of that. This is a good candidate for the on card code trick I used for the camp's
+code, where the file is loaded into the floor pictures' cache page when the camp opens.
+
+I created a new bank 11 and a file on the card (TESTS.BIN) containing these checks, which the rules load into the cache
+page whenever the harness requests one of the checks. The checks which involve drawing the view (the things in flight,
+bursts, flashes) were left in place since they involve loading pictures in the cache page.
+
+The first time I ran the test the monsters' check hung. The rules were posting the floor's items when one of the
+monsters died, which would load their pictures in the cache page, over the running test code. Now the rules just note
+that a post is due when a check is running, and actually do it after the check returns.
+
+The second time I ran the test the scripts' check failed on levels 10 to 12. I had tried to optimize by not reloading
+the page when the cache appeared to be empty, but it turns out the cache gets emptied on a level change without clearing
+the page, so the test was running from the leftover pictures. Now it is reloaded each time. That's 16 sectors, but only
+about 30 checks per run.
+
+Now the free space is as follows: 1,580 bytes in the common bank, 1,418 in bank 3, 1,736 in bank 4, 1,530 in bank 10.
+Bank 11 which I created has 3,484 bytes free for future checks.
+
+The level D proof has 541,065 checkpoints, none different. In the emulator, 447 screens match the model. The dice,
+clock, monsters, save and load, scribe, and all twelve levels' scripts checks match the host build. Quit still reaches
+Disk BASIC.
+
+Next up is N7c, the event panels.

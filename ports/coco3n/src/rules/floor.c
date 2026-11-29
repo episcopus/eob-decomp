@@ -14,7 +14,8 @@ static u8 buf[POST_SIZE];
    item in DrawSlotItems' order (from the head's previous item, by nextLink) as its cell position, its jitter
    (gItemJitter by the item's number: x twice it), and its picture's entry in I_PICS (gIconPictureIndex of its icon);
    the cell 0FFFFh ends them. A level with more items than I_LISTS holds draws the first only (the PC has no limit;
-   no level of the game comes near it) */
+   no level of the game comes near it). (Step N7c0) While a harness's check runs from $3E (r_tovl 2, kern.c r_test),
+   whose pictures the kernel reads there, only noted: r_test posts after the check */
 void r_post(void)
 {
     u16 cell, at, room, n;
@@ -22,6 +23,12 @@ void r_post(void)
     u8 first, *count;
     struct ItemRecord *rec;
 
+#ifndef RULES_HOST
+    if (r_tovl == 2) {
+        r_tpost = 1;
+        return;
+    }
+#endif
     at = 0;
     room = I_LISTS_SIZE;
     for (cell = 0; cell < 1024; cell++) {

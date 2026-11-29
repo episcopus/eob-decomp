@@ -49,11 +49,15 @@ BANKS = (
     ("b7", 0x3C, 0x6000, ("spells", "gspell"), ()),
     ("b8", 0x3D, 0x6000, ("spellhit", "gspell2", "flash", "gflash", "keys"), ()),
     ("b9", 0x1A, 0x6000, ("script", "spellui"), ()),   # (step N7b: the spell panel from bank 2)
-    ("b10", 0x27, 0x6000, ("burst", "gburst", "wall", "gwall", "stest", "save", "scribe"), ()),
+    ("b10", 0x27, 0x6000, ("burst", "gburst", "wall", "gwall", "save", "scribe"), ()),
+    ("b11", 0x3E, 0x6000, ("tests", "stest"), ()),     # (step N7c0) the harness's checks: TESTS.BIN, read into $3E
 )
+# (step N7c0) a bank that shares its page with another's, by the name of its files (O/RULES-NAME.BIN, O/NAME.IMG)
+SHARED = {"b11": "TESTS"}
 # (step N5e) the banks in pages boot1 runs in ($39 to $3E: docs/MEMORY.md section 9), which START.IMG cannot carry: read
 # from the card after the boot (src/kern/menu.asm mlsave, the card's fifth file, RULES3B.BIN: the page flat)
-CARD_BANKS = (0x3B, 0x3C, 0x3D, 0x3E)    # (step N6d) $3E: the camp's overlay, RULES3E.BIN, read as the camp opens
+CARD_BANKS = (0x3B, 0x3C, 0x3D, 0x3E)    # (step N6d) $3E: the camp's overlay, RULES3E.BIN, read as the camp opens;
+                                         # (step N7c0) and the harness's checks', TESTS.BIN, read for a check
 # the kernel's entries (src/rules/rules.inc R_, src/kern/n1.asm rcall), in their order at $8000
 ENTRIES = ("r_srand", "r_rand", "r_roll", "r_selftest", "r_ptest", "r_sync", "r_enter", "r_set_mouse_item",
            "r_click_hand", "r_click_slot", "r_eat", "r_press", "r_test", "r_level", "r_boot", "r_camp", "r_fpost")
@@ -346,12 +350,13 @@ def cmd_map(o: str) -> int:
         out[bank].append((a, d))
     for bank, phys, base, cs, asms in BANKS:
         b = b"".join(bytes([0]) + len(d).to_bytes(2, "big") + a.to_bytes(2, "big") + d for a, d in out[bank])
-        (o / ("RULES-%02X.BIN" % phys)).write_bytes(b + bytes([0xFF, 0, 0, 0, 0]))
+        tag = SHARED.get(bank, "%02X" % phys)
+        (o / ("RULES-%s.BIN" % tag)).write_bytes(b + bytes([0xFF, 0, 0, 0, 0]))
         if phys in CARD_BANKS:                  # the page flat, for the card
             flat = bytearray(PAGE)
             for a, d in out[bank]:
                 flat[a - base:a - base + len(d)] = d
-            (o / ("RULES%02X.IMG" % phys)).write_bytes(bytes(flat))
+            (o / (("%s.IMG" % SHARED[bank]) if bank in SHARED else ("RULES%02X.IMG" % phys))).write_bytes(bytes(flat))
         d = info[bank]
         print("nrules: bank %s (block %02X) $%04X to $%04X: %d bytes, %d free: %d of code, %d of CMOC's runtime, "
               "%d of tables" % (bank, phys, base, d["end"] - 1, d["end"] - base, base + PAGE - d["end"], d["c"],
