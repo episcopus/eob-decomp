@@ -999,6 +999,82 @@ for lvl, c0, d0, ty, va, jx, jy in string.gmatch(os.getenv("N1_PORTAL") or "", "
   sshot("PORTALED")
   print(string.format("n1: the portal on level %d: the party on level %d", lvl, sp:read_u8(0x91)))
 end
+-- (step N7c4b) N1_ENDING "level:cell:dir:monster:mcell:flags": the ending, last in the session (tools/n1check.py
+-- ENDING): N to the level, the clock stopped (the monster stays), monster `monster` put on mcell and the game flags
+-- ORed with `flags` (H_RUL 142), the party put on the cell (its script: CallOverlayOp 9); the screen kept every half
+-- second until WinnerPanel's (c_on): the last before it ENDED (the view after the slide, tools/n1check.py ending_model),
+-- one in two seconds BOX; then the panel's pages (BOX), a confirm key each; then Disk BASIC's OK on the screen
+-- (ending.txt "ENDING ok", as N1_QUIT's quit.txt)
+for lvl, c0, d0, mk, mc, fl in string.gmatch(os.getenv("N1_ENDING") or "", "(%d+):(%d+):(%d+):(%d+):(%d+):(%x+)") do
+  lvl, c0, d0, fl = tonumber(lvl), tonumber(c0), tonumber(d0), tonumber(fl, 16)
+  local tries = 0
+  while sp:read_u8(0x91) ~= lvl and tries < 12 do
+    press(1, 0x40)
+    tries = tries + 1
+  end
+  settle()
+  sp:write_u8(0x1EFA, sp:read_u8(0x1EFA) | 1)
+  local words = {tonumber(mk), tonumber(mc), fl >> 16, fl & 0xFFFF}
+  for i, v in ipairs(words) do
+    sp:write_u8(0x1A00 + 2 * (i - 1), v >> 8)
+    sp:write_u8(0x1A01 + 2 * (i - 1), v & 0xFF)
+  end
+  sp:write_u8(0x10FB, 142)
+  local w0 = m.time:as_double()
+  while sp:read_u8(0x10FB) ~= 0 and m.time:as_double() - w0 < 20 do emu.wait(0.05) end
+  sp:write_u8(0x82, d0)
+  sp:write_u8(0x80, c0 >> 8)
+  sp:write_u8(0x81, c0 & 255)
+  local t0 = m.time:as_double()
+  local k, c, d, lv = 0, 0, 0, 0
+  while sp:read_u8(0x1FA1) == 0 and m.time:as_double() - t0 < 120 do
+    emu.wait(0.5)
+    if sp:read_u8(0x1FA1) == 0 then
+      k = k + 1
+      c, d, lv = state()
+      m.screens[":screen"]:snapshot(string.format("%s/ending-%d.png", out, k % 2))
+      if k % 4 == 0 then sshot("BOX") end
+    end
+  end
+  local t1 = m.time:as_double()
+  if k > 0 then                          -- (the last kept: the slide's end, the panel not yet drawn)
+    local fi = assert(io.open(string.format("%s/ending-%d.png", out, k % 2), "rb"))
+    local png = fi:read("a")
+    fi:close()
+    n = n + 1
+    local name = string.format("%02d-ENDED.png", n)
+    local fo = assert(io.open(out .. "/" .. name, "wb"))
+    fo:write(png)
+    fo:close()
+    logw(string.format("%s %d %d %d\n", name, c, d, lv))
+  end
+  local function basic_ok()              -- (Disk BASIC's OK on its text screen)
+    for a = 0x0401, 0x05FF do
+      if (sp:read_u8(a - 1) & 0x3F) == 0x0F and (sp:read_u8(a) & 0x3F) == 0x0B then return true end
+    end
+    return false
+  end
+  local ok, pages = false, 0
+  while not ok and pages < 8 do          -- (each page a key: string 33h's two, the password's; the program gone after
+    emu.wait(2)                          -- the last, so no wait on the key's being taken)
+    ok = basic_ok()
+    if not ok then
+      sshot("BOX")
+      sp:write_u8(0x1FA9, 0)
+      sp:write_u8(0x1FAA, 0x2B)
+      emu.wait(2)
+      pages = pages + 1
+      ok = basic_ok()
+    end
+  end
+  local ef = assert(io.open(out .. "/ending.txt", "w"))
+  ef:write(string.format("ENDING %s\n", ok and "ok" or "no"))
+  ef:close()
+  n = n + 1
+  m.screens[":screen"]:snapshot(string.format("%s/%02d-QUIT.png", out, n))
+  print(string.format("n1: the ending on level %d: %.1f s from the step to WinnerPanel; %d pages; then %s", lvl, t1 - t0,
+    pages, ok and "Disk BASIC's OK on the screen" or "no OK on the screen"))
+end
 -- (step N6) N1_STEST "STATE": the scripts' check (src/rules/script.c r_stest, H_RUL 135), a session of its own
 -- (scripts/n1.sh check runs it after the main one, from the boot): the clock stopped, then on each level (N to it) the
 -- level's maze and wall flags as its pack has them and the party's place, the random state STATE, the check; logged to

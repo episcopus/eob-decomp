@@ -1352,7 +1352,7 @@ loads and plays the same. The steps:
 | N7c2 | the NPC pictures (OUTTAKE's cells over the view: DrawCharPortrait), baked in each level's colours and read from the card (done 2026-11-29) |
 | N7c3 | the faces from the card: a member who joins (OUTTAKE's row A0h), and the PLAYFLD picture under an emptied block (Drop Character, ChooseChar) (done 2026-11-29) |
 | N7c4a | the portals' animation (mode 8, TileAnimation) (done 2026-11-29) |
-| N7c4b | the ending (mode 9: EndingAnimation, WinnerPanel, the machine started again) |
+| N7c4b | the ending (mode 9: EndingAnimation, WinnerPanel, the machine started again) (done 2026-11-29) |
 | N7d | the start: the title's menu (LoadGamePanel ovl2:0846: the saved game or a new party) and character creation (overlay 0: CreateCharacter, the race, class, alignment, abilities, portrait and name) |
 | N7e | the exit test: a PC save loads and plays the same, and the CoCo's save goes back to the PC's format (`tools/nsave.py export`) and loads in the PC's game |
 
@@ -1565,6 +1565,28 @@ sounds (N8). From the press to the next level: 17 s (the PC: about 9). Proof: le
 N1_PORTAL`): a stone made (H_RUL 141) and held at level 2's portal (cell 39's south face, wall type 68), its rectangle
 pressed: the animation, then level 7, cell 910, facing 3, its view the model's; 495 screens the model's.
 
+**N7c4b, the ending, done (2026-11-29).** Two ways in, as on the PC. Level 12's script at 0765h (cell 540, on
+entering: a monster on cell 572, SET FLAG game 12, CallOverlayOp 9) runs EndingAnimation, then WinnerPanel, then
+ShutdownGame; the last monster's death (type 21, KillMonster) runs WinnerPanel, then ShutdownGame (the host build keeps
+`k_end` there, and its scripts stop at mode 9). `src/rules/ending.c`, bank 13: PANELS.BIN's second 8 KB, read into
+$3E by `k_camp` op 26 (`menu.asm movl`: entry 12's sector plus 16). `tools/nbake.py ending_block`, in level 12's
+dither, after the portals in NPCS.BIN (the header's word at 30): XDEATH1's six frames (opaque), XDEATH2's four
+GetSpriteCellRle cells (colour 0 not drawn), and the slide's nineteen steps of XDEATH3's frame (from line 8). The PC
+draws each step on page 2 over the saved view and copies the view out; the CoCo saves the view to the hidden screen once
+(`c_copy`) and each step is, line by line, the bytes the frame does not wholly cover put back from there (a line with
+80h in the picture format: `pblit.asm r_restore_row`), then the frame's bytes, so nothing flickers. WinnerPanel in
+window 12 (x 8, y 4, 160 by 160) with its MORE box ((8Bh, A2h) to (A9h, AAh)): TEXT.DAT's string 33h (two pages), then
+with the twelve Beholder Bonuses (gGameFlags & 1FFEh) the title, the first four names and the password (the six living
+members' names, each character squared, summed; the low word in four hex digits, QUIRK ovl5:160A). The panels' text,
+input and picture code moved into `src/rules/ptext.h`, included by both banks with their windows' numbers (its
+variables panels.c's, shared: the rules' variables have no room for two sets); `pblit.asm` to the common bank. Not
+yet: the sounds (N8). From the step to WinnerPanel: 10.5 s (the PC's ticks: 138, 7.6 s). A row of the panel's text
+across the palette split (lines 118 to 123) takes the guard lines' contrast colour (`ui.asm utext`), grey. Proof:
+level D unchanged; MAME (`lua/n1.lua N1_ENDING`, last in the main session): monster 0 put on cell 572 and flags 1 to 11
+set (H_RUL 142), the party onto cell 540: the view after the slide (ENDED) the same as the pictures' model
+(`tools/n1check.py ending_model`) in all 11,088 pixels the pictures set; the panel's three pages, the password cdce
+(what the five members' names give); then Disk BASIC's OK; 504 screens the model's.
+
 ## 5. How each piece is proven
 
 The project's rule holds here: evidence or it did not happen, and tools write the verdicts.
@@ -1588,7 +1610,7 @@ The project's rule holds here: evidence or it did not happen, and tools write th
 | N4 | the interface: portraits, panels, text and fonts, the pointer (save-under on two screens), the mouse and joystick, the inventory and character screens | the playtests' menus and screens on the CoCo against the host's. Done so far: N4a, the party blocks; N4b, the message window; N4c, the pointer and the mouse; N4d, the inventory; N4e, the character information; N4f, the camp menu's frames and buttons (section 4.4) |
 | N5 | the rules: characters, items, combat, spells, monsters' turns, in native C, with the host build beside the decomp's port | level D passes on the goldens and playtests. First N5.0, the compiler bake-off (section 4.5): CMOC chosen, with its GPLv3 runtime. N5a: the banks (common and switched, farcall), the game state's pages, the kernel's services from C, the page budget; the dice and the first party rules; level D's tool (`tools/nlevd.py`), every checkpoint the same. N5a is done. N5b (section 4.5's table): N5b1 done, the saved game as the state and the kernel's tables from it; N5b2 done, the carried item; N5b3 done, the hands; N5b4 and N5b5 done, the inventory's places and the eat box; N5b6 done, the floor. N5c done: the clock and the timed effects. N5d done: the monsters' turns. N5e's rules done: the party's blows, things in flight (not yet drawn while they fly). N5f's rules done: the spells; the spell panel done. N5g done: the camp's memorizing, praying and resting. N5h done: things in flight, bursts, the cone, the flashes and the flames drawn. Lists 2a and 3a done: the spell panel with the inventory or the information up. N5b7a and N5b7b done: the keys through the nodes, the camp's keys. Deferred: the mouse off (N5b7c), until M3's overlay |
 | N6 | the level scripts (Westwood's bytecode, 26 opcodes), timers, level state | the scripts' effects equal the decomp's on every level. Done (2026-11-28): N6a to N6d (section 4.6) |
-| N7 | camp, rest, saves (native; a host tool imports a PC `EOBDATA.SAV`), character generation | a save from the PC loads and plays the same. Section 4.7's steps: N7a done, the camp's Game Options (Save Game, Load Game, Drop Character, Quit Game); N7b done, Scribe Scrolls; N7c0 done, the harness's checks to a card overlay; N7c1 done, the event panels' rules; N7c2 done, the NPC pictures; N7c3 done, the faces from the card; N7c4a done, the portals' animation |
+| N7 | camp, rest, saves (native; a host tool imports a PC `EOBDATA.SAV`), character generation | a save from the PC loads and plays the same. Section 4.7's steps: N7a done, the camp's Game Options (Save Game, Load Game, Drop Character, Quit Game); N7b done, Scribe Scrolls; N7c0 done, the harness's checks to a card overlay; N7c1 done, the event panels' rules; N7c2 done, the NPC pictures; N7c3 done, the faces from the card; N7c4a done, the portals' animation; N7c4b done, the ending |
 | N8 | sound (the speaker effects on the DAC, `../coco3/docs/SOUND-STUDY.md`), the intro and the ending (cold, packed) | listened to by the host |
 | N9 | real hardware: HDB-DOS on the SuperIDE, XRoar's and the CoCo's GIME revisions | played on the host's CoCo 3 |
 

@@ -830,8 +830,13 @@ static void flash(struct Monster *obj)
 
 /* KillMonster (08E6:0EC3): its drops (the first on a 1d2 of 1, the second always) copied and put on its cell, at its
    quarter (the centre's: 1d4 - 1); the type's experience to the party; to cell 0 (its slot free); a sleeping group
-   woken. The last monster's death (type 21: the winner's panel, then the program's end) ends the game here as a party
-   wiped out does (k_end; the panel is N6's) */
+   woken. The last monster's death (type 21): the winner's panel (ending.c r_winner, bank 13, read into $3E by k_camp
+   op 26), then the program's end (save.c r_quit, step N7c4b); the host build's ends the game as a party wiped out
+   does (k_end) */
+#ifndef RULES_HOST
+static const u8 eovl[1] = {26};                 /* (k_camp op 26: bank 13, PANELS.BIN's second 8 KB, into $3E) */
+#endif
+
 void r_kill_monster(struct Monster *obj)
 {
     s8 roll;
@@ -854,7 +859,14 @@ void r_kill_monster(struct Monster *obj)
     r_post();
     r_mpost();
     if (obj->typeIndex == 0x15) {
+#ifdef RULES_HOST
         k_end();
+#else
+        k_camp(eovl);
+        r_tovl = 2;
+        r_winner();
+        r_quit();
+#endif
     }
     if (obj->mode == 8) {
         alert_sleepers();

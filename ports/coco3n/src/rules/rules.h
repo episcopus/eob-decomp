@@ -548,6 +548,12 @@ extern const u8 g_pntypes;
 #ifdef RULES_HOST
 extern const u8 g_pdat[];
 #endif
+/* (step N7c4b) ending.c (bank 13, PANELS.BIN's second 8 KB, read into $3E): EndingAnimation and WinnerPanel, each then
+   ShutdownGame (r_quit); gending.c's strings (tools/nrules.py gending) */
+void r_ending(void);
+void r_winner(void);
+extern const u8 g_estr[];
+extern const u8 g_estr_at[];
 void r_remove_member(u8 who);
 /* (step N7c3) faces.c (bank 10): the faces' storages and the emptied places; face4.c (bank 4) and face5.c (bank 3):
    the fifth and sixth places' storages; k_pcopy (rcom.asm): bytes into a physical block */

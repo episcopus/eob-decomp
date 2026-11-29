@@ -599,6 +599,7 @@ static void steal(s8 who, s16 cell, s8 tag)
 /* one opcode, its operands from ip (past its byte), ip left at the next */
 #ifndef RULES_HOST
 static const u8 povl[1] = {25};                /* (k_camp op 25: bank 12, PANELS.BIN, into $3E) */
+static const u8 eovl[1] = {26};                 /* (step N7c4b, op 26: bank 13, the same file's second 8 KB) */
 #endif
 
 static void op(u8 o)
@@ -836,7 +837,8 @@ static void op(u8 o)
                                                    to 7 the panels (panels.c, bank 12, read from the card into $3E;
                                                    the floor's post waits meanwhile, kern.c r_tovl); the host build's
                                                    scripts stop there instead, level D comparing the panel's own O
-                                                   record (main.c); 9, the ending, stops the script (N7c4) */
+                                                   record (main.c); 9, the ending (step N7c4b: ending.c, bank 13,
+                                                   which ends the program; the host build's script stops) */
         t = nb();
         if (t == 10) {
             r_roll(1, 0x1E, -1);
@@ -864,6 +866,12 @@ static void op(u8 o)
             break;
         }
 #ifndef RULES_HOST
+        if (t == 9 && !r_stest_on) {
+            k_view(0);                          /* DrawViewFrame(1) */
+            k_camp(eovl);
+            r_tovl = 2;
+            r_ending();
+        }
         if (t < 8 && !r_stest_on) {             /* (the scripts' check: stopped there, as the host build's) */
             k_view(0);                          /* (step N7c2) DrawViewFrame(1): the view where the step went */
             k_camp(povl);

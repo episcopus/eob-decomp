@@ -5,27 +5,22 @@
    fourteenth, PANELS.DAT (tools/nrules.py panels_dat), read a byte at a time through the kernel's sector buffer (BUF,
    free while a panel is up: no view is drawn meanwhile). The panels draw through the camp's page (src/kern/menu.asm
    mserv: DrawFilledPanel, op 11; the 6 by 6 font's text, op 12; the fills), on the screen on view; the host build
-   draws nothing and reads the PC's recorded input (src/rules/host/main.c, level D's O records).
+   draws nothing and reads the PC's recorded input (src/rules/host/main.c, level D's O records). The text, the drawing,
+   the input and the pictures' lines are src/rules/ptext.h's (since step N7c4b, which bank 13 includes too).
 
-   Since step N7c2 the NPC's picture over the view (DrawCharPortrait, portrait below). Not yet: a new member's face (AddPartyMember's cut from
-   OUTTAKE: N7c3); an inventory open as the panel opens stays open (the PC closes it, RestorePortraitPanel). DrawText
-   here handles the line end, the space and the plain characters only: no text the panels draw (TEXT.DAT's, the
-   names, the code's) has the other control codes (02h, 06h, 09h, 13h) or a byte with bit 7 set. The scroll branch of
-   DrawTextLine is not here either: gScrollOn is 1 throughout the panels, so a full window always calls the scroll hook
-   (MessagePanel) first, which clears it */
+   Since step N7c2 the NPC's picture over the view (DrawCharPortrait, portrait below), since N7c3 a new member's face.
+   Not yet: an inventory open as the panel opens stays open (the PC closes it, RestorePortraitPanel) */
 #include "rules.h"
 
-#define SHOWN 0
-#define HIDDEN 2
-#define FILL 0x84                               /* gPanelFillColour, gPanelHighlight, gPanelShadow (tools/nui.py) */
-#define HILITE 0x82
-#define SHADE 0x87
 #define T_LEFT 8                                /* text window 9 (gRegions[9], ds:00FF): x 8, 38 columns, y 125, 63 */
 #define T_TOP 125                               /* lines; the 6 by 6 font */
 #define T_WIDTH 304
 #define T_HEIGHT 63
-#define FW 6
-#define FH 6
+#define M_L 0x11D                               /* MessagePanel's box, gTextPanelInView 0 */
+#define M_T 0xBD
+#define M_R 0x13B
+#define M_B 0xC5
+#define MORE_STR ((const char *)pstr(PS_MORE))
 #define POOL_AT ((u16)32 * 512)                 /* PANELS.DAT: the pool after TEXT.DAT's 32 sectors */
 #define PS_CANCEL 26                            /* g_pstr's strings after the menus' 26 (nrules.py gpanel checks) */
 #define PS_MORE 27
@@ -33,68 +28,21 @@
 #define PS_JOINS 29
 #define PS_LUCK 30
 #define PS_WHICH 31
-#define K_CONFIRM 0x2B
-#define K_CONFIRM2 0x3D
-#define K_CONFIRM3 0x61
-#define K_CONFIRM4 0x34
-#define K_CLICK 0x41
-#define K_CLICK2 0x42
-#define K_PREV 0x5C
-#define K_UP 0x60
-#define K_DOWN 0x62
-#define K_NEXT 0x66
 
 u8 r_w9col, r_w9row, r_w9a1;                    /* gRegions[9]'s cursor and text colour, kept between panels as
                                                    SetTextWindow keeps them (set at the boot: 3, 0, 0Fh) */
 s16 r_pcx, r_pcy, r_pclx, r_pcly;               /* gCursorX, gCursorY, gClickX, gClickY at the last key */
-static u8 t_col, t_row, t_a1;                   /* gTextCol, gTextRow, gTextAttr1 while window 9 is the window */
 static s8 r_res_pool;                           /* gResurrectedPoolChar (ds:EFC6) */
 static u8 r_dcount;                             /* gDeathListCount (ds:DDE0); gDeathList (ds:F4E6) r_dlist, at most
                                                    20 here (QUIRK ovl5:0BBE: the PC's list has no limit, its picker's
                                                    names 20) */
 
 #ifdef RULES_HOST
-static char p_line[82], p_word[82];
 static char p_names[220];
 static s16 r_dlist[20];
 #else
-#define p_line ((char *)0x0200)                 /* (low RAM the view's draw lists use, free while a panel is up) */
-#define p_word ((char *)0x0252)
 #define p_names ((char *)0x02A4)
 #define r_dlist ((s16 *)0x0380)                 /* (step N7c3: out of the rules' variables, which N7c3 needed) */
-#define BUF ((u8 *)0x0400)
-#define K_CON ((u8 *)0x1FA1)                    /* the camp's loop up (src/kern/inv.asm c_on): a press is the loop's
-                                                   (ptr.asm pdisp), a key too, and kkey maps the camp's page back */
-static u32 p_lba, n_lba;                        /* PANELS.DAT's and (step N7c2) NPCS.BIN's first sectors */
-static u32 p_cur;                               /* the card's sector BUF holds (FFFFFFFFh none) */
-void r_npc_row(u8 y, u8 xb, u8 n, const u8 *src);   /* (pblit.asm) */
-void r_opaque_row(u8 y, u8 xb, u8 n, const u8 *src);
-
-/* a card file's byte at `at` from its first sector `base`, through BUF */
-static u8 c_byte(u32 base, u16 at)
-{
-    u32 lba;
-
-    lba = base + (at >> 9);
-    if (lba != p_cur) {
-        p_cur = lba;
-        k_rsec(BUF, lba);
-    }
-    return BUF[at & 511];
-}
-#endif
-
-#ifndef RULES_HOST
-/* the card file's first sector, from the card's directory (sector 1: 32 bytes a file, the low three bytes at +13) */
-static u32 file_lba(u8 file)
-{
-    u8 *e;
-
-    k_rsec(BUF, 1);
-    p_cur = 1;
-    e = BUF + (u16)file * 32 + 13;
-    return ((u32)e[0] << 16) | ((u16)e[1] << 8) | e[2];
-}
 #endif
 
 static const u8 *pstr(u8 k)
@@ -102,153 +50,13 @@ static const u8 *pstr(u8 k)
     return g_pstr + g_pstr_at[k];
 }
 
-/* PANELS.DAT's byte at `at` (TEXT.DAT, then the pool) */
-static u8 p_byte(u16 at)
-{
-#ifdef RULES_HOST
-    return g_pdat[at];
-#else
-    return c_byte(p_lba, at);
-#endif
-}
-
-/* the camp's page's drawing (src/kern/menu.asm mserv) */
-static void c_panel(s16 x1, u8 y1, s16 x2, u8 y2, u8 hi, u8 sh, u8 fill)
-{
-#ifndef RULES_HOST
-    u8 b[11];
-
-    b[0] = 11;
-    b[1] = (u8)((u16)x1 >> 8);
-    b[2] = (u8)x1;
-    b[3] = y1;
-    b[4] = (u8)((u16)x2 >> 8);
-    b[5] = (u8)x2;
-    b[6] = y2;
-    b[7] = hi;
-    b[8] = sh;
-    b[9] = fill;
-    b[10] = SHOWN;
-    k_camp(b);
-#else
-    (void)x1; (void)y1; (void)x2; (void)y2; (void)hi; (void)sh; (void)fill;
-#endif
-}
-
-static void c_text6(s16 x, u8 y, u8 colour, u8 back, const char *s)
-{
-#ifndef RULES_HOST
-    u8 b[100];
-    u8 k;
-
-    b[0] = 12;
-    b[1] = SHOWN;
-    b[2] = colour;
-    b[3] = back;
-    b[4] = (u8)((u16)x >> 8);
-    b[5] = (u8)x;
-    b[6] = y;
-    for (k = 0; s[k] != 0 && k < 90; k++) {
-        b[7 + k] = (u8)s[k];
-    }
-    b[7 + k] = 0;
-    k_camp(b);
-#else
-    (void)x; (void)y; (void)colour; (void)back; (void)s;
-#endif
-}
-
-/* WaitKeyEvent (1AAD:05D3) & 8FFh: the next key or press, the pointer (gCursorX, gCursorY) and the press's place
-   (gClickX, gClickY) as it came; the CoCo's: a frame at a time, a left press 41h, a right one 42h, a key the
-   kernel read; the host build's: the PC's, recorded (main.c) */
-#ifndef RULES_HOST
-s16 r_pkey(void)
-{
-    u8 p;
-    u16 key;
-
-    for (;;) {
-        p = c_input(1);
-        r_pcx = (s16)*K_PX;
-        r_pcy = (s16)*K_PY;
-        key = *K_KEY;
-        if (key != 0) {
-            *K_KEY = 0;
-            return (s16)(key & 0x8FF);
-        }
-        if (p != 0) {
-            r_pclx = r_pcx;
-            r_pcly = r_pcy;
-            return p == 1 ? K_CLICK : K_CLICK2;
-        }
-    }
-}
-#endif
+#define PTEXT_VARS
+#include "ptext.h"
 
 /* (step N7c2) DrawCharPortrait (ovl5:00A1): the view as the panel found it (CopyRegion from page 6: here the hidden
    screen, where r_panel saved it), then the mode's picture (NPCS.BIN, tools/nbake.py npc_pictures: OUTTAKE's cells in
    the level's dither), mode 2's with the pool's character picked (gResurrectedPoolChar 0 to 5); a line at a time
    (pblit.asm), the pointer off meanwhile */
-#ifndef RULES_HOST
-/* a picture's lines from the card (its first sector `lba`, its offset there `at`): (line, first byte, count, then
-   (mask, pixels) pairs, or with the count's 80h the pixels alone), FFh the end; read a sector at a time into BUF and
-   each line drawn from there (step N7c4: a byte at a time through c_byte was too slow for the portals' frames; a
-   line across two sectors put together in p_line); the caller puts the pointer off meanwhile */
-static const u8 *s_p;
-static u16 s_left;
-static u32 s_lba;
-
-static u8 s_byte(void)
-{
-    if (s_left == 0) {
-        k_rsec(BUF, s_lba++);
-        s_p = BUF;
-        s_left = 512;
-    }
-    s_left--;
-    return *s_p++;
-}
-
-static void draw_rows(u32 lba, u16 at)
-{
-    const u8 *src;
-    u16 k, size;
-    u8 y, xb, n, op;
-
-    s_lba = lba + (at >> 9);
-    k_rsec(BUF, s_lba++);
-    p_cur = 0xFFFFFFFFUL;                       /* (BUF no longer c_byte's sector) */
-    s_p = BUF + (at & 511);
-    s_left = 512 - (at & 511);
-    for (;;) {
-        y = s_byte();
-        if (y == 0xFF) {
-            break;
-        }
-        xb = s_byte();
-        n = s_byte();
-        op = n & 0x80;
-        n &= 0x7F;
-        size = op ? (u16)n : (u16)n * 2;
-        if (s_left >= size) {
-            src = s_p;
-            s_p += size;
-            s_left -= size;
-        } else {
-            for (k = 0; k < size; k++) {
-                p_line[k] = (char)s_byte();
-            }
-            src = (const u8 *)p_line;
-        }
-        if (op) {
-            r_opaque_row(y, xb, n, src);
-        } else {
-            r_npc_row(y, xb, n, src);
-        }
-    }
-}
-#endif
-
 static void portrait(u8 mode)
 {
 #ifndef RULES_HOST
@@ -262,179 +70,6 @@ static void portrait(u8 mode)
 #else
     (void)mode;
 #endif
-}
-
-/* IsPointInsideRect (082C:0613): both edges in */
-static u8 inside(s16 x, s16 y, s16 l, s16 t, s16 r, s16 b)
-{
-    return (u8)(l <= x && x <= r && t <= y && y <= b);
-}
-
-static u8 slen(const char *s)
-{
-    u8 n;
-
-    for (n = 0; s[n] != 0; n++) {
-    }
-    return n;
-}
-
-static void scat(char *d, const char *s)
-{
-    d += slen(d);
-    while ((*d++ = *s++) != 0) {
-    }
-}
-
-/* ClearTextRegion (1DE7:0344) for window 9: the window filled (one pixel short on the right and the foot), the
-   cursor at the start */
-static void clear_text(void)
-{
-    c_fill(SHOWN, FILL, T_LEFT, T_TOP, T_LEFT + T_WIDTH - 1, T_TOP + T_HEIGHT - 1);
-    t_col = 0;
-    t_row = 0;
-}
-
-static void message_panel(void);
-
-/* DrawTextLine (1DE7:03B2), window 9: a full window calls the scroll hook (MessagePanel) first; then the line at the
-   cursor, and the cursor on: to the next row, or along it (to the next when it no longer fits) */
-static void text_line(char *text, u8 newline)
-{
-    if (FH * t_row > T_HEIGHT - FH) {
-        message_panel();
-    }
-    c_text6(T_LEFT + FW * t_col, (u8)(T_TOP + FH * t_row), t_a1, FILL, text);
-    if (newline) {
-        t_col = 0;
-        t_row++;
-    } else {
-        t_col = (u8)(t_col + slen(text));
-        if (T_WIDTH - FW < FW * t_col) {
-            t_col = 0;
-            t_row++;
-        }
-    }
-    text[0] = 0;
-}
-
-/* DrawText (1DE7:060A), window 9: the text from `s` (RAM) or, when `s` is 0, PANELS.DAT's from `at`; a word at a
-   time into the line, flushed through text_line as the window's width runs out, at a line end and at the end */
-static void draw_text(const char *s, u16 at)
-{
-    u8 len, col;
-    char ch;
-    char *line = p_line, *word = p_word;
-
-#ifdef RULES_HOST
-    k_msg(s != 0 ? s : (const char *)g_pdat + at);   /* (level D: what DrawText was given, as the probe has it) */
-#endif
-    len = 0;
-    line[0] = 0;
-    col = t_col;
-    for (;;) {
-        ch = s != 0 ? *s++ : (char)p_byte(at++);
-        if (ch == 0) {
-            break;
-        }
-        if (ch == 0x0D) {
-            word[len] = 0;
-            if ((u16)(len + col) * FW <= T_WIDTH) {
-                scat(line, word);
-                text_line(line, 1);
-            } else {
-                text_line(line, 1);
-                text_line(word, 1);
-            }
-            col = len = 0;
-        } else if (ch == ' ') {
-            if ((u16)(len + col) * FW <= T_WIDTH) {
-                if ((u16)(len + col + 1) * FW <= T_WIDTH && len + col != 0) {
-                    word[len++] = ' ';
-                }
-                word[len] = 0;
-                scat(line, word);
-            } else {
-                if ((u16)(len + 1) * FW <= T_WIDTH && len != 0) {
-                    word[len++] = ' ';
-                }
-                word[len] = 0;
-                text_line(line, 1);
-                col = 0;
-                line[0] = 0;
-                scat(line, word);
-            }
-            col = (u8)(col + len);
-            len = 0;
-        } else if ((u16)len * FW >= T_WIDTH) {
-            if (line[0]) {
-                text_line(line, 1);
-            }
-            word[len] = 0;
-            scat(line, word);
-            text_line(line, 1);
-            col = len = 0;
-            word[len++] = ch;
-        } else {
-            word[len++] = ch;
-        }
-    }
-    if (len != 0 || line[0] != 0) {
-        word[len] = 0;
-        if (T_WIDTH - FW >= (s16)((u16)(len + col) * FW)) {
-            scat(line, word);
-            text_line(line, 0);
-        } else {
-            text_line(line, 1);
-            text_line(word, 0);
-        }
-    }
-}
-
-/* MessagePanel (ovl5:025F, gTextPanelInView 0): the "MORE" box at (11Dh, BDh) to (13Bh, C5h), a key or a press on
-   it (KEY_CONFIRM, the fourth, the second; a press inside the box); then the box filled and the window cleared */
-static void message_panel(void)
-{
-    s16 key;
-    u8 done;
-
-    c_panel(0x11D, 0xBD, 0x13B, 0xC5, HILITE, SHADE, FILL);
-    c_text6(0x121, 0xBF, 0x0F, 0, (const char *)pstr(PS_MORE));
-#ifndef RULES_HOST
-    *K_KEY = 0;                                 /* FlushKeyBuffer */
-#endif
-    done = 1;
-    do {
-        key = r_pkey() & 0x8FF;
-        switch (key) {
-        case K_CLICK:
-        case K_CLICK2:
-            if (!inside(r_pclx, r_pcly, 0x11D, 0xBD, 0x13B, 0xC5)) {
-                break;
-            }
-            /* fall through */
-        case K_CONFIRM:
-        case K_CONFIRM4:
-        case K_CONFIRM2:
-            done = 0;
-            break;
-        }
-    } while (done);
-    c_fill(SHOWN, FILL, 0x11D, 0xBD, 0x13B, 0xC5);
-    clear_text();
-}
-
-/* PrintTableString (ovl5:03A9): TEXT.DAT's string `index` (1-based: the word at index - 1 its offset), then, when
-   `flag`, the message panel */
-static void print_text(u8 index, u8 flag)
-{
-    u16 k;
-
-    k = (u16)(index - 1) * 2;
-    draw_text(0, (u16)(p_byte(k) | (u16)p_byte(k + 1) << 8));
-    if (flag) {
-        message_panel();
-    }
 }
 
 /* ClearPanel (ovl5:021C): the text window cleared, then the panel's inside filled */
@@ -469,7 +104,7 @@ static s8 select_menu(u8 first, u8 count, const char **names)
             }
             drawn = i;
         }
-        key = r_pkey() & 0x8FF;
+        key = pkey() & 0x8FF;
         for (j = 0; j < count; j++) {
             row = (u8)(first + j);
             if (inside(r_pcx, r_pcy, g_prow_x[row], g_prow_y[row] + ybase, g_prow_x[row] + 0x5E,
@@ -1104,29 +739,12 @@ void r_panel(u8 mode)
 }
 
 #ifndef RULES_HOST
-/* a word of a card file (little-endian) */
-static u16 c_word(u32 lba, u16 at)
-{
-    return (u16)(c_byte(lba, at) | (u16)c_byte(lba, at + 1) << 8);
-}
-
 /* picture k of the level's portal (tools/nbake.py portal_block: its first sector, a word at 2k of the block's) */
 static u32 p_base;
 
 static void portal_pic(u8 k)
 {
     draw_rows(p_base + c_word(p_base, (u16)k * 2), 0);
-}
-
-/* WaitTicks: n of the PC's ticks, at 18.2 a second, 10/3 of the CoCo's frames (K_FRAMES, the vertical borders'),
-   counted from t0 (the step's start: the CoCo's drawing takes most of them, the PC's next to none) */
-static void wait_ticks(u16 t0, u8 n)
-{
-    u16 f;
-
-    f = (u16)n * 10 / 3;
-    while ((u16)(*K_FRAMES - t0) < f) {
-    }
 }
 #endif
 
@@ -1146,7 +764,7 @@ void r_portal(void)
 
     n_lba = file_lba(14);
     p_cur = 0xFFFFFFFFUL;
-    first = n_lba + c_word(n_lba, 28);
+    first = n_lba + c_word(n_lba, NPC_PORTALS);
     lvl = c_word(first, (u16)G->hdr.curLevel * 2);
     if (lvl == 0) {
         return;

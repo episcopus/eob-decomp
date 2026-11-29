@@ -936,3 +936,40 @@ portal, the animation plays, and the party arrives on level 7 where the script s
 495 screens match.
 
 Next is N7c4b, the ending.
+
+## N7c4b: the ending (2026-11-29)
+
+In the PC game the good ending comes from level 12's scripts: when the party steps onto one cell with a monster on the
+cell beyond it, the script sets the twelfth Beholder Bonus flag and calls the ending from the overlay. That plays an
+animation of Xanathar's death and shows a winner's panel before the game shuts down to DOS. Killing Xanathar outright
+(the last monster type) just shows the winner's panel and shuts down. On the CoCo the script used to stop at the
+ending, and killing Xanathar ended the game as if the party had been wiped out.
+
+Now both are like the PC's. The animation is made of pictures from three PC screens: six frames of Xanathar dying, four
+more drawn over them, then a glass frame sliding down over the view in nineteen steps. The baker dithers them in level
+12's colours and appends them to the NPC picture file on the card, about 107 KB, since the card's directory is full.
+
+The PC draws each slide step on a hidden page and then copies the whole view to the screen. On the CoCo I save the view
+to the hidden screen once, then for each step, a line at a time, copy back from there only the bytes the frame does not
+cover and draw the frame's bytes, so nothing flickers. That took a third kind of line in the picture format: one copied
+back from the hidden screen.
+
+The winner's panel shows the game's final story text, two pages of it. If all twelve Beholder Bonuses have been found,
+it also shows the names of the winning party and a password made from those names (the sum of each letter squared, its
+low 16 bits in hex, which is what the PC's printf reads from the long it is given). After the panel the CoCo restarts
+into Disk BASIC, as Quit Game does.
+
+The code is a new bank 13, stored in the second half of the panels' card file and loaded by a new kernel call. So that
+the text window and the MORE box are not written twice, the panels' text and picture code went into a header both banks
+include, each with its own window's sizes, and the line drawing moved to the common bank.
+
+From the step onto the cell to the winner's panel takes 10.5 seconds; the PC's ticks add up to 7.6. One row of the
+panel's text sits across the screen's palette split and comes out grey, by the same rule the message window follows
+there.
+
+Proof: level D unchanged at 551,316 checkpoints, none different. In the emulator the harness puts a monster on the cell
+beyond the trigger, sets the other eleven Beholder Bonus flags and steps the party onto the cell: the view after the
+slide matches the model built from the baked pictures in all 11,088 pixels they set, the panel's three pages follow
+with the password cdce (what the party's five names give), and Disk BASIC comes back. All 504 screens match.
+
+Next is N7d, the title's menu and character creation.

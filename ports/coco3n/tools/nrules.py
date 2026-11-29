@@ -39,7 +39,7 @@ PAGE = 0x2000
 # the banks: name, physical block (src/rules/rules.inc), CPU address, C files, assembly files (src/rules/). The
 # first is the common bank, mapped in slot 4 whenever the rules run; the others are switched in slot 3
 BANKS = (
-    ("com", 0x1F, 0x8000, ("dice", "kern", "campc", "gcampc", "gkeys", "gposx"), ("rcom",)),
+    ("com", 0x1F, 0x8000, ("dice", "kern", "campc", "gcampc", "gkeys", "gposx"), ("rcom", "pblit")),
     ("b1", 0x1E, 0x6000, ("party", "items", "sync", "gdata"), ()),
     ("b2", 0x1D, 0x6000, ("names", "gnames", "inv", "camp", "gcamp"), ()),
     ("b3", 0x1C, 0x6000, ("floor", "gfloor", "clock", "enter", "fly", "gfly", "face5"), ()),
@@ -51,10 +51,11 @@ BANKS = (
     ("b9", 0x1A, 0x6000, ("script", "spellui"), ()),   # (step N7b: the spell panel from bank 2)
     ("b10", 0x27, 0x6000, ("burst", "gburst", "wall", "gwall", "save", "scribe", "faces"), ()),
     ("b11", 0x3E, 0x6000, ("tests", "stest"), ()),     # (step N7c0) the harness's checks: TESTS.BIN, read into $3E
-    ("b12", 0x3E, 0x6000, ("panels", "gpanel"), ("pblit",)),   # (step N7c1) the event panels: PANELS.BIN, into $3E
+    ("b12", 0x3E, 0x6000, ("panels", "gpanel"), ()),          # (step N7c1) the event panels: PANELS.BIN, into $3E
+    ("b13", 0x3E, 0x6000, ("ending", "gending"), ()),         # (step N7c4b) the ending: after bank 12 in PANELS.BIN
 )
 # (step N7c0) a bank that shares its page with another's, by the name of its files (O/RULES-NAME.BIN, O/NAME.IMG)
-SHARED = {"b11": "TESTS", "b12": "PANELS"}
+SHARED = {"b11": "TESTS", "b12": "PANELS", "b13": "ENDING"}
 # (step N5e) the banks in pages boot1 runs in ($39 to $3E: docs/MEMORY.md section 9), which START.IMG cannot carry: read
 # from the card after the boot (src/kern/menu.asm mlsave, the card's fifth file, RULES3B.BIN: the page flat)
 CARD_BANKS = (0x3B, 0x3C, 0x3D, 0x3E)    # (step N6d) $3E: the camp's overlay, RULES3E.BIN, read as the camp opens;
@@ -64,7 +65,7 @@ ENTRIES = ("r_srand", "r_rand", "r_roll", "r_selftest", "r_ptest", "r_sync", "r_
            "r_click_hand", "r_click_slot", "r_eat", "r_press", "r_test", "r_level", "r_boot", "r_camp", "r_fpost")
 # a C file written by the build from the game's files, not kept in src/rules/ (cmd_gdata)
 GENERATED = ("gdata", "gnames", "gfloor", "gmons", "glevels", "gcombat", "gspell", "gspell2", "gcamp", "gcampc",
-             "gslots", "gfly", "gburst", "gflash", "gposx", "gkeys", "gwall", "gpanel")
+             "gslots", "gfly", "gburst", "gflash", "gposx", "gkeys", "gwall", "gpanel", "gending")
 # the kernel's addresses the rules' assembly uses (src/rules/rcom.asm)
 KERNEL = ("_card_read", "_card_write", "kserv", "umsg", "kptr", "draw", "irq", "firq", "kspan", "kspoff", "kcamp", "kblk",
           "rcall", "slots", "monst", "span", "kfxj", "slotsb", "bmap", "ovl", "mitems", "mlrd", "fxserv")
@@ -1048,6 +1049,31 @@ def gpanel() -> str:
             + "#ifdef RULES_HOST\nconst u8 g_pdat[%d] = {%s};\n#endif\n" % (len(dat), lst(dat)))
 
 
+# (step N7c4b) WinnerPanel's strings (ovl5:160A): MessagePanel's word, the winners' title, the separator, the
+# password's format (its "%04x" written by ending.c), in ending.c's ES_ order
+ENDING_STRS = (("more", 0x7CB7), ("title", 0x7E5C), ("sep", 0x7EDB), ("password", 0x7EDD))
+
+
+def gending() -> str:
+    """(step N7c4b) gending.c (bank 13): g_estr, NUL-ended, at g_estr_at; the format split at its "%04x" (the
+    password's start, then its end)"""
+    sys.path.insert(0, str(ROOT / "tools"))
+    import nslots
+    dg = nslots.dg()
+    strs = [dg[off:dg.index(b"\0", off)] for _, off in ENDING_STRS]
+    fmt = strs.pop()
+    if fmt.count(b"%04x") != 1 or b"%" in fmt.replace(b"%04x", b""):
+        raise SystemExit("nrules: WinnerPanel's format is not one \"%04x\"")
+    strs += fmt.split(b"%04x")
+    blob = b"".join(x + b"\0" for x in strs)
+    at = [sum(len(x) + 1 for x in strs[:k]) for k in range(len(strs))]
+    lst = lambda w: ", ".join(str(x) for x in w)      # noqa: E731
+    return ("/* gending.c: written by tools/nrules.py gdata from the game's files (do not edit, never commit) */\n"
+            '#include "rules.h"\n\n'
+            + "const u8 g_estr[%d] = {%s};\n" % (len(blob), lst(blob))
+            + "const u8 g_estr_at[%d] = {%s};\n" % (len(at), lst(at)))
+
+
 def cmd_gdata(o: str) -> int:
     rd = Path(o) / "rules"
     rd.mkdir(parents=True, exist_ok=True)
@@ -1055,7 +1081,7 @@ def cmd_gdata(o: str) -> int:
            ("glevels.c", glevels()), ("gcombat.c", gcombat())] + list(zip(("gspell.c", "gspell2.c"), gspell_split()))
     gen += list(zip(("gcamp.c", "gcampc.c"), gcamp())) + [("gslots.c", gslots()), ("gfly.c", gfly())]
     gen += list(zip(("gburst.c", "gflash.c", "gposx.c"), gburst())) + [("gkeys.c", gkeys()), ("gwall.c", gwall())]
-    gen += [("gpanel.c", gpanel())]
+    gen += [("gpanel.c", gpanel()), ("gending.c", gending())]
     dat = Path(o) / "PANELS.DAT"                # (step N7c1) the card's fourteenth file
     if not dat.exists() or dat.read_bytes() != panels_dat():
         dat.write_bytes(panels_dat())

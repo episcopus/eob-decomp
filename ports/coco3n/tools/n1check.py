@@ -41,6 +41,11 @@ SCRIBE = "0:0:1 0:1:2"
 # type and value): level 2's (cell 39's south face, wall type 68; its script at 1B3Eh: a stone of type 37 value 7 held,
 # CallOverlayOp 8, then LOAD LEVEL 7, cell 910, facing 3)
 PORTAL = "2:71:0:37:7"
+# (step N7c4b) the ending (lua/n1.lua N1_ENDING, last in the main session: level, cell, facing, monster, its cell, the
+# game flags ORed): level 12's cell 540 (its script at 0765h, on entering: a monster on cell 572, SET FLAG game 12,
+# CallOverlayOp 9), monster 0 put on 572; the flags of the eleven other Beholder Bonuses (1 to 11), so WinnerPanel
+# shows the password
+ENDING = "12:540:2:0:572:0ffe"
 # (step N7c1) the event panels the main session opens (lua/n1.lua N1_PANELS: level, the panel's cell, the facing, the
 # keys): level 4's injured dwarf (TemplePanel: Talk, then the confirm keys: Tend his wounds, yes, Taghor joins);
 # level 5's Armun (GiveItemPanel: Hear proposal, Help him, yes, Dohrum joins; the script asks the party to face 1)
@@ -118,6 +123,9 @@ def main(argv) -> int:
     for row in rows:
         name, cell, d, n = row[:4]
         cell, d, n = int(cell), int(d), int(n)
+        if name.endswith("ENDED.png"):          # (step N7c4b) the view after the ending's slide: what the pictures set
+            bad += ending_check(shots / name, play)
+            continue
         if name.endswith("BOX.png"):            # (step N7a) the yes/no box and the message box: not modelled (looked
             boxes += 1                          # at: the PC's AskYesNo and ShowMessageBox, src/rules/camp.c)
             continue
@@ -439,6 +447,61 @@ def saves_spec():
     out.append("drop=%d,%d" % reach(d.x, d.y, d.x + d.w, d.y + d.h))
     out.append("fifth=%d,%d" % reach(264, 117, 296, 142))
     return " ".join(out)
+
+
+def ending_model() -> list:
+    """(step N7c4b) the view after EndingAnimation's slide as src/rules/ending.c draws it from NPCS.BIN's ending block
+    (tools/nbake.py ending_block): 176 by 120 pixels, each a GIME colour index or None where the pictures leave the
+    dungeon's view (the frames' sides and the lines above them, which the slide puts back as they were)"""
+    blob = (Path(__file__).resolve().parent.parent / "build" / "n1" / "NPCS.BIN").read_bytes()
+    first = struct.unpack_from("<H", blob, 30)[0] * 512
+    at = [first + 512 * struct.unpack_from("<H", blob, first + 2 * k)[0] for k in range(29)]
+    scr = [None] * (176 * 120)
+    hidden = None
+    for k, p in enumerate(at):
+        if k == 10:
+            hidden = list(scr)                  # (the view saved to the hidden screen: c_copy)
+        while blob[p] != 0xFF:
+            y, xb, n = blob[p:p + 3]
+            p += 3
+            if y & 0x80:
+                y &= 0x7F
+                for x in range(2 * xb, 2 * (xb + n)):
+                    scr[y * 176 + x] = hidden[y * 176 + x]
+                continue
+            for q in range(n & 0x7F):
+                if n & 0x80:
+                    m, v = 0, blob[p]
+                    p += 1
+                else:
+                    m, v = blob[p:p + 2]
+                    p += 2
+                for h, x in ((4, 2 * (xb + q)), (0, 2 * (xb + q) + 1)):
+                    if (m >> h) & 15 == 0:
+                        scr[y * 176 + x] = (v >> h) & 15
+    return scr
+
+
+def ending_check(png: Path, play) -> int:
+    """(step N7c4b) an ENDED shot against ending_model, where the model has the pixel: 1 when any differs"""
+    b = nb.Baked(nb.ENDING_LEVEL, play)
+    want = ending_model()
+    px = Image.open(png).convert("RGB").load()
+    diff = known = 0
+    box = [176, 120, -1, -1]
+    for y in range(120):
+        for x in range(176):
+            c = want[y * 176 + x]
+            if c is None:
+                continue
+            known += 1
+            if px[2 * x, TOP + y] != GAMUT[npal.band(y, b.top, b.bottom)[c]]:
+                diff += 1
+                box = [min(box[0], x), min(box[1], y), max(box[2], x), max(box[3], y)]
+    print("n1check: %-14s the ending's view after the slide: %s (%d of its pixels the pictures')" % (
+        png.name, "the same" if diff == 0 else "%d pixels differ (x %d to %d, y %d to %d)"
+        % (diff, box[0], box[2], box[1], box[3]), known))
+    return 1 if diff else 0
 
 
 def portal_spec():
@@ -872,6 +935,9 @@ if __name__ == "__main__":
         sys.exit(0)
     if sys.argv[1:2] == ["portal"]:
         print(portal_spec())
+        sys.exit(0)
+    if sys.argv[1:2] == ["ending"]:
+        print(ENDING)
         sys.exit(0)
     if sys.argv[1:2] == ["stairs"]:
         print(STAIRS[0])

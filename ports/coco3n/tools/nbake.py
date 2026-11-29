@@ -1321,6 +1321,91 @@ def portal_block(view) -> bytes:
     return bytes(head + body)
 
 
+# (step N7c4b) the ending (src/EOV5.C EndingAnimation, ovl5:17C8: CallOverlayOp 9, on level 12) in level 12's dither,
+# as src/rules/ending.c draws it: XDEATH1's six frames (column (n % 3) * 0Dh, line (n / 3) * 58h, 0Dh by 58h, CopyRegion
+# to (4, 0Ah) in columns), opaque; XDEATH2's four (column (n % 2) * 0Eh, line (n / 2) * 58h, 0Eh by 58h:
+# GetSpriteCellRle's, colour 0 not drawn) at (20h, 0Ah), each over the screen as it is; then the slide's nineteen steps:
+# XDEATH3's cell (column 16h, line 0, 10h by 5Fh) at (18h, n * 5 - 5Ah), region 5 from line 8 (gRegions[5].top), over
+# the view the frames left (gSaveRectFromPage, gRestoreRectToPage): each line it covers, or covered the step before, put
+# back from the hidden screen (pblit.asm r_restore_row) where the cell is not wholly drawn, then the cell's bytes
+ENDING_LEVEL = 12
+SLIDE_X, SLIDE_TOP, SLIDE_STEPS = 0x18, 8, 0x13
+
+
+def slide_rows(cell, y0, prev) -> bytes:
+    """a slide step's lines: for each line the cell covers (from y0, clipped to lines SLIDE_TOP to 119) or covered the
+    step before (prev: those lines), the bytes not wholly the cell's put back (line with 80h, first byte, count), then
+    its wholly drawn bytes (opaque) and its others (masked) in the level's dither"""
+    view, (px, w, h) = cell
+    out = bytearray()
+    lines = [y for y in range(max(y0, SLIDE_TOP), min(y0 + h, 120))]
+    b0 = SLIDE_X // 2
+    for y in sorted(set(prev) - set(lines)):
+        out += bytes([0x80 | y, b0, w // 2])
+    for y in lines:
+        r = y - y0
+        kinds = []
+        for k in range(w // 2):
+            a, b = px[r * w + 2 * k], px[r * w + 2 * k + 1]
+            kinds.append("O" if a is not None and b is not None else "T" if a is None and b is None else "M")
+
+        def runs(want):
+            k = 0
+            while k < len(kinds):
+                if kinds[k] in want:
+                    j = k
+                    while j < len(kinds) and kinds[j] in want:
+                        j += 1
+                    yield k, j
+                    k = j
+                else:
+                    k += 1
+        for k, j in runs("MT"):
+            out += bytes([0x80 | y, b0 + k, j - k])
+        for want, opaque in (("O", True), ("M", False)):
+            for k, j in runs(want):
+                body = bytearray()
+                for q in range(k, j):
+                    v = m = 0
+                    for hh, c in ((4, 2 * q), (0, 2 * q + 1)):
+                        i = px[r * w + c]
+                        x = SLIDE_X + c
+                        if i is None:
+                            m |= 15 << hh
+                        else:
+                            v |= view[(y & 1) * 2 + (x & 1)][i] << hh
+                    body += bytes([v]) if opaque else bytes([m, v])
+                out += bytes([y, b0 + k, (0x80 if opaque else 0) | (j - k)]) + body
+    return bytes(out + b"\xFF"), lines
+
+
+def ending_block(view) -> bytes:
+    """the ending's pictures: a sector of 29 words, each picture's first sector (from the block's), then the pictures,
+    each from a sector of its own: the six frames, the four sprites, the slide's nineteen steps"""
+    import nslots
+    import nui
+    pages = [wwfmt.unpack(nslots.find("XDEATH%d.CPS" % k, Level(ENDING_LEVEL)))[0] for k in (1, 2, 3)]
+    pics = []
+    for k in range(6):
+        col, y = (k % 3) * 0x0D, (k // 3) * 0x58
+        px = [pages[0][(y + r) * 320 + col * 8 + c] for r in range(0x58) for c in range(0x0D * 8)]
+        pics.append(picture_rows([(px, 0x0D * 8, 0x58, 4 * 8, 0x0A)], view, opaque=True))
+    for k in range(4):
+        sh = nui.RleShape(pages[1], (k % 2) * 0x0E, (k // 2) * 0x58, 0x0E, 0x58)
+        pics.append(picture_rows([(sh.px, sh.w, sh.h, 0x20, 0x0A)], view))
+    sh = nui.RleShape(pages[2], 0x16, 0, 0x10, 0x5F)
+    prev = []
+    for k in range(SLIDE_STEPS):
+        rows, prev = slide_rows((view, (sh.px, sh.w, sh.h)), k * 5 - 0x5A, prev)
+        pics.append(rows)
+    head = bytearray(512)
+    body = bytearray()
+    for k, p in enumerate(pics):
+        struct.pack_into("<H", head, 2 * k, 1 + len(body) // 512)
+        body += p.ljust((len(p) + 511) // 512 * 512, b"\0")
+    return bytes(head + body)
+
+
 def bake_level(n: int):
     """level n's pack (image()) and its symbols; a stop is returned as its message (a SystemExit in a pool's
     worker would hang the pool)"""
@@ -1330,6 +1415,8 @@ def bake_level(n: int):
         npcs = {k: npc_rows(cells, b.view) for k, (lvn, cells) in enumerate(npc_pictures()) if lvn == n}
         if n in PORTAL_LEVELS:
             npcs["portal"] = portal_block(b.view)
+        if n == ENDING_LEVEL:
+            npcs["ending"] = ending_block(b.view)
     except SystemExit as e:
         return None, str(e), None
     return image(out, phys) + b.tail, sym, npcs
@@ -1346,7 +1433,7 @@ def cmd_levels(a) -> int:
         if pack is None:
             raise SystemExit(sym)
     # (step N7c2) NPCS.BIN, beside it: a word a picture (its rows' offset in the file), then each picture's rows
-    npcs = {k: v for _, _, d in res for k, v in d.items() if k != "portal"}
+    npcs = {k: v for _, _, d in res for k, v in d.items() if k not in ("portal", "ending")}
     # (step N7c4) the portals: a sector of each level's first sector (a word, at 2n, from that sector; 0 none) and from byte
     # 64 gPortalAnimScript, TileAnimation's pairs; then each portal level's block (portal_block) from a sector of its own
     phead, pbody = bytearray(512), bytearray()
@@ -1357,7 +1444,7 @@ def cmd_levels(a) -> int:
             struct.pack_into("<H", phead, 2 * n, 1 + len(pbody) // 512)
             pbody += d["portal"].ljust((len(d["portal"]) + 511) // 512 * 512, b"\0")
     n_pics = len(npc_pictures())
-    blob = bytearray(2 * n_pics + 2)
+    blob = bytearray(2 * n_pics + 4)
     for k in range(n_pics):
         struct.pack_into("<H", blob, 2 * k, len(blob))
         blob += npcs[k]
@@ -1367,7 +1454,12 @@ def cmd_levels(a) -> int:
     # last word names; a level's first sector is counted from there)
     first = (len(blob) + 511) // 512
     struct.pack_into("<H", blob, 2 * n_pics, first)
-    (Path(a.out).parent / "NPCS.BIN").write_bytes(bytes(blob).ljust(first * 512, b"\0") + bytes(phead + pbody))
+    # (step N7c4b) then the ending's block (ending_block), from the sector the header's word after that names
+    ending = next(d["ending"] for _, _, d in res if "ending" in d)
+    struct.pack_into("<H", blob, 2 * n_pics + 2, first + (len(phead) + len(pbody)) // 512)
+    (Path(a.out).parent / "NPCS.BIN").write_bytes(bytes(blob).ljust(first * 512, b"\0") + bytes(phead + pbody) + ending)
+    print("nbake: the ending's pictures, %d KB, in NPCS.BIN from sector %d"
+          % (len(ending) // 1024, first + (len(phead) + len(pbody)) // 512))
     print("nbake: the portals' pictures, %d levels, %d KB, in NPCS.BIN from sector %d"
           % (sum(1 for _, _, d in res if "portal" in d), len(pbody) // 1024, first))
     index, body = bytearray(512), bytearray()

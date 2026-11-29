@@ -450,3 +450,10 @@ No memory: the portals' pictures (580 KB for ten levels) are on the card in NPCS
 the card's sector buffer. The card's directory is full (sixteen files), so later data goes into an existing file. Bank
 12 (the panels and the portals) has 80 bytes free; the rules' variables 6,380 bytes of the 6,400.
 
+## 20. N7c4b: the ending (2026-11-29)
+
+Bank 13 (the ending, 3,129 bytes) is PANELS.BIN's second 8 KB, read into $3E like bank 12; the text code it shares
+with bank 12 is compiled into each (`ptext.h`), its variables once (bss). The line blitters moved to the common bank
+(1,298 bytes free there now), which gave bank 12 145 bytes free. The ending's pictures are 107 KB of NPCS.BIN. Low RAM
+$02A4 (the panels' names) is `r_restore_row`'s line buffer while the ending runs.
+

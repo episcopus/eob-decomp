@@ -1443,7 +1443,8 @@ mdir    clr     <ide_lba
 * blobs as fx.asm mevict does (the window's first page at $6000 for I_PICS), the cache emptied, and F_EVICT set, so the
 * rules post the floor's lists again on the first pass after the camp, their pictures read again. 24 (step N7c0): the
 * same for the harness's checks (the rules' bank 11, TESTS.BIN, the card's twelfth file: src/rules/kern.c r_test); 25
-* (step N7c1) for the event panels (bank 12, PANELS.BIN, the thirteenth: src/rules/script.c CallOverlayOp)
+* (step N7c1) for the event panels (bank 12, PANELS.BIN, the thirteenth: src/rules/script.c CallOverlayOp); 26 (step
+* N7c4b) for the ending (bank 13, the same file's second 8 KB)
 LV_ICACHE       EQU     $3E
 LV_EVICT        EQU     $015A
 movl    pshs    a
@@ -1482,10 +1483,16 @@ movl    pshs    a
         cmpa    #24
         beq     @d
         leax    32,x
-@d      lda     13,x
-        sta     <ide_lba
-        ldd     14,x
-        std     <ide_lba+1
+@d      ldb     13,x
+        stb     <ide_lba
+        ldu     14,x
+        cmpa    #26
+        bne     @s
+        leau    16,u                    (the second 8 KB)
+        cmpu    #16
+        bhs     @s
+        inc     <ide_lba
+@s      stu     <ide_lba+1
         lda     #LV_ICACHE
         sta     $FFA3
         ldx     #$6000
