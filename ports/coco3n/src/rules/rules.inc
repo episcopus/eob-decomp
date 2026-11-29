@@ -25,6 +25,8 @@ PHYS_RB11       EQU     $3E             the eleventh's: the harness's checks (st
 *                                       the fifth's is, for a check; src/rules/kern.c r_test)
 PHYS_STATE      EQU     $39             the game state's first block (and $3A)
 RCOM_BASE       EQU     $8000
+PHYS_RB12       EQU     $3E             the twelfth's: the event panels (step N7c1: read from the card into $3E as a panel
+*                                       opens; src/rules/panels.c)
 RB_BASE         EQU     $6000
 * the kernel's entries, the common bank's head (tools/nrules.py ENTRIES writes it in this order: LBRA each)
 R_SRAND         EQU     $8000           r_srand(hi, lo): the random state (src/rules/dice.c)

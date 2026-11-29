@@ -869,6 +869,82 @@ if os.getenv("N1_SCRIBE") and at.camp then
   sf:write("AFTER " .. rtest(138) .. "\n")
   sf:close()
 end
+-- (step N7c1) N1_PANELS "level:cell:dir:k1,k2,...;...": the event panels as the scripts open them: N to the level,
+-- the party put on the panel's cell facing dir as a step would (no H_PLACE: the rules run the cell's scripts, mode 1),
+-- the panel shot as BOX; the keys written into the kernel's key word (K_KEY, $1FA9: the PC's codes), each followed by
+-- a BOX shot; then confirm keys (2Bh) until the view is drawn again (the panel over), PANELED; the game flags and the
+-- members' status and names (H_RUL 139) to panels.txt as "LEVEL word ..." (tools/nrules.py panels)
+local function pkey(code)
+  sp:write_u8(0x1FA9, code >> 8)
+  sp:write_u8(0x1FAA, code & 0xFF)
+  local w0 = m.time:as_double()
+  while (sp:read_u8(0x1FA9) | sp:read_u8(0x1FAA)) ~= 0 and m.time:as_double() - w0 < 3 do emu.wait(0.02) end
+  emu.wait(0.4)
+end
+if os.getenv("N1_PANELS") then
+  local pf = assert(io.open(out .. "/panels.txt", "w"))
+  for lvl, c0, d0, ks in string.gmatch(os.getenv("N1_PANELS"), "(%d+):(%d+):(%d+):([%x,]*)") do
+    lvl, c0, d0 = tonumber(lvl), tonumber(c0), tonumber(d0)
+    local tries = 0
+    while sp:read_u8(0x91) ~= lvl and tries < 12 do
+      press(1, 0x40)
+      tries = tries + 1
+    end
+    settle()
+    local drawn = sp:read_u8(0xF1)
+    sp:write_u8(0x82, d0)
+    sp:write_u8(0x80, c0 >> 8)
+    sp:write_u8(0x81, c0 & 255)
+    if os.getenv("N1_DEBUG") then
+      local cpu = m.devices[":maincpu"]
+      local hist = {}
+      for t = 1, 2000 do
+        local pc, s = cpu.state["PC"].value, cpu.state["S"].value
+        hist[#hist + 1] = string.format("%04X/%04X/%02X", pc, s, sp:read_u8(0xFFA3))
+        if s > 0x0C00 or s < 0x0700 then
+          print("panel: the stack left: " .. table.concat(hist, " ", math.max(1, #hist - 40)))
+          break
+        end
+        emu.wait(0.001)
+      end
+    end
+    emu.wait(2)
+    sshot("BOX")
+    if os.getenv("N1_DEBUG") then
+      local cpu = m.devices[":maincpu"]
+      for t = 1, 6 do
+        local mm = {}
+        for a = 0xFFA0, 0xFFA7 do mm[#mm + 1] = string.format("%02x", sp:read_u8(a)) end
+        print(string.format("panel: PC %04X S %04X MMU %s key %02x%02x", cpu.state["PC"].value, cpu.state["S"].value,
+          table.concat(mm, " "), sp:read_u8(0x1FA9), sp:read_u8(0x1FAA)))
+        emu.wait(0.05)
+      end
+    end
+    for k in string.gmatch(ks, "%x+") do
+      pkey(tonumber(k, 16))
+      sshot("BOX")
+    end
+    local more = 0
+    while sp:read_u8(0xF1) == drawn and more < 40 do
+      pkey(0x2B)
+      more = more + 1
+      if sp:read_u8(0xF1) == drawn then sshot("BOX") end
+    end
+    repeat
+      drawn = sp:read_u8(0xF1)
+      emu.wait(0.3)
+    until sp:read_u8(0xF1) == drawn
+    sshot("PANELED")
+    sp:write_u8(0x10FB, 139)
+    local w0 = m.time:as_double()
+    while sp:read_u8(0x10FB) ~= 0 and m.time:as_double() - w0 < 20 do emu.wait(0.05) end
+    local w = {}
+    for i = 0, 19 do w[#w + 1] = string.format("%04x", (sp:read_u8(0x1A00 + 2 * i) << 8) | sp:read_u8(0x1A01 + 2 * i)) end
+    pf:write(lvl .. " " .. table.concat(w, " ") .. "\n")
+    print(string.format("n1: the panel on level %d over after %d confirm keys", lvl, more))
+  end
+  pf:close()
+end
 -- (step N6) N1_STEST "STATE": the scripts' check (src/rules/script.c r_stest, H_RUL 135), a session of its own
 -- (scripts/n1.sh check runs it after the main one, from the boot): the clock stopped, then on each level (N to it) the
 -- level's maze and wall flags as its pack has them and the party's place, the random state STATE, the check; logged to

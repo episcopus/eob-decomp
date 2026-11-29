@@ -6,8 +6,9 @@
    cell's byte +4 and puts the offset at +7; here the table is searched instead, the same answer: the masks of every
    entry of the cell ORed, the last one's offset). Words in the INF are little-endian, read a byte at a time.
 
-   Not yet: the overlay's panels (E6h, CharOverlay: N7) stop the script here and are counted (r_sfar), so level D
-   leaves their records out; PLAY SOUND (F6h) is sound's (N8). LOAD LEVEL (ECh) since step N6c */
+   Not yet: the ending (E6h 9: N7c4) stops the script here and is counted (r_sfar), as the panels (E6h 0 to 7) do in
+   the host build, so level D leaves those records out and compares the panels' own (step N7c1); PLAY SOUND (F6h) is
+   sound's (N8). LOAD LEVEL (ECh) since step N6c */
 #include "rules.h"
 
 const u8 *r_inf;                                /* gLevelInf (ds:8DCA) */
@@ -596,6 +597,10 @@ static void steal(s8 who, s16 cell, s8 tag)
 }
 
 /* one opcode, its operands from ip (past its byte), ip left at the next */
+#ifndef RULES_HOST
+static const u8 povl[1] = {25};                /* (k_camp op 25: bank 12, PANELS.BIN, into $3E) */
+#endif
+
 static void op(u8 o)
 {
     u8 t, a, b, i;
@@ -823,13 +828,42 @@ static void op(u8 o)
         }
         r_load_level(a, cell, t);
         break;
-    case 0xE6:                                  /* CallOverlayOp: the event panels are N7's; 10, the manual's word
+    case 0xE6:                                  /* CallOverlayOp (CharOverlay ovl5:1A82). 10, the manual's word
                                                    (FindWordPanel ovl2:09ED, on level 1's stairs), is not asked on the
-                                                   CoCo: its pick is drawn, as if answered */
-        if (nb() == 10) {
+                                                   CoCo: its pick is drawn, as if answered. (Step N7c1) 8, the portals'
+                                                   animation (TileAnimation ovl5:1204): its random draws only
+                                                   (ShuffleGrid's, 90h columns and 68h rows), nothing drawn (N7c4); 0
+                                                   to 7 the panels (panels.c, bank 12, read from the card into $3E;
+                                                   the floor's post waits meanwhile, kern.c r_tovl); the host build's
+                                                   scripts stop there instead, level D comparing the panel's own O
+                                                   record (main.c); 9, the ending, stops the script (N7c4) */
+        t = nb();
+        if (t == 10) {
             r_roll(1, 0x1E, -1);
             break;
         }
+        if (t == 8) {
+            for (i = 0; i < 0x90; i++) {
+                r_range(0, 0x8F);
+            }
+            for (i = 0; i < 0x68; i++) {
+                r_range(0, 0x67);
+            }
+            break;
+        }
+#ifndef RULES_HOST
+        if (t < 8 && !r_stest_on) {             /* (the scripts' check: stopped there, as the host build's) */
+            k_camp(povl);
+            r_tovl = 2;
+            r_panel(t);
+            r_tovl = 0;
+            if (r_tpost) {
+                r_tpost = 0;
+                r_post();
+            }
+            break;
+        }
+#endif
         r_sfar = 1;
         r_sdone = 1;
         break;

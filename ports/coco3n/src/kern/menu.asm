@@ -1198,7 +1198,40 @@ mserv   ldu     #M_ARG
         lbeq    sbox
         cmpa    #10
         lbeq    smclr
+        cmpa    #11
+        beq     spnl
+        cmpa    #12
+        beq     stx6
         rts
+
+* (step N7c1) the event panels' drawing (src/rules/panels.c). 11: DrawFilledPanel (x1, y1, x2, y2: words for x; the
+* highlight, the shadow, the fill) on the page M_ARG+10; 12: the 6 by 6 font's string M_ARG+7 at (x, y) in the
+* colour, on the background (0 none), on the page M_ARG+1
+spnl    lda     M_ARG+10
+        lbsr    spage
+        ldd     M_ARG+7
+        std     u_pa
+        lda     M_ARG+9
+        sta     u_pf
+        clr     u_pnf
+        ldx     M_ARG+1
+        ldy     M_ARG+4
+        lda     M_ARG+3
+        ldb     M_ARG+6
+        lbsr    upanel
+        lbra    sdone
+stx6    lda     M_ARG+1
+        lbsr    spage
+        ldd     M_ARG+4
+        std     u_x
+        lda     M_ARG+6
+        sta     u_y
+        ldd     M_ARG+2
+        sta     u_col
+        stb     u_bg
+        ldx     #M_ARG+7
+        lbsr    utext
+        lbra    sdone
 
 * spage: A = the page: 0 the screen on view, mapped with the pointer off it; 2 the hidden one. sdone: the pointer
 * back on the one on view
@@ -1409,7 +1442,8 @@ mdir    clr     <ide_lba
 * read into $3E, the floor pictures' cache, at the camp's start: the pictures the cache held first given back to their
 * blobs as fx.asm mevict does (the window's first page at $6000 for I_PICS), the cache emptied, and F_EVICT set, so the
 * rules post the floor's lists again on the first pass after the camp, their pictures read again. 24 (step N7c0): the
-* same for the harness's checks (the rules' bank 11, TESTS.BIN, the card's twelfth file: src/rules/kern.c r_test)
+* same for the harness's checks (the rules' bank 11, TESTS.BIN, the card's twelfth file: src/rules/kern.c r_test); 25
+* (step N7c1) for the event panels (bank 12, PANELS.BIN, the thirteenth: src/rules/script.c CallOverlayOp)
 LV_ICACHE       EQU     $3E
 LV_EVICT        EQU     $015A
 movl    pshs    a
@@ -1441,10 +1475,13 @@ movl    pshs    a
         bsr     mdir
         puls    a                       (the carry kept)
         bcs     @x
-        ldx     #CBUF+288               the directory's tenth entry, or for 24 its twelfth
+        ldx     #CBUF+288               the directory's tenth entry, for 24 its twelfth, for 25 its thirteenth
         cmpa    #23
         beq     @d
         leax    64,x
+        cmpa    #24
+        beq     @d
+        leax    32,x
 @d      lda     13,x
         sta     <ide_lba
         ldd     14,x

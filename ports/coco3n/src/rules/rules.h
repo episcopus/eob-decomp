@@ -528,7 +528,26 @@ void k_end(void);
 void k_flash(s8 who);
 void r_now(void);
 u16 r_test(u8 code, u16 *buf);
-u16 r_htest(u8 code, u16 *buf);                 /* (step N7c0) the harness's checks in bank 11 (tests.c) */
+u16 r_htest(u8 code, u16 *buf);
+/* (step N7c1) panels.c (bank 12, read into $3E as a panel opens): CharOverlay's modes 0 to 7; window 9's cursor and
+   colour kept between panels (set at the boot); WaitKeyEvent (the CoCo's; the host build's the PC's, recorded), the
+   pointer and the press's place at the last key; gpanel.c's tables (tools/nrules.py gpanel) */
+void r_panel(u8 mode);
+extern u8 r_w9col, r_w9row, r_w9a1;
+s16 r_pkey(void);
+extern s16 r_pcx, r_pcy, r_pclx, r_pcly;
+extern const u8 g_pstr[];
+extern const u16 g_pstr_at[];
+extern const u8 g_pmenu[];
+extern const u8 g_prow_x[11];
+extern const s8 g_prow_y[11];
+extern const s8 g_pvtc[16];
+extern const u8 g_pbones[];
+extern const u8 g_pntypes;
+#ifdef RULES_HOST
+extern const u8 g_pdat[];
+#endif
+void r_remove_member(u8 who);                 /* (step N7c0) the harness's checks in bank 11 (tests.c) */
 extern u8 r_tovl, r_tpost;                      /* a check of bank 11 running; a post due (kern.c r_test) */
 void k_msg(const char *s);
 void k_pointer(u8 icon);

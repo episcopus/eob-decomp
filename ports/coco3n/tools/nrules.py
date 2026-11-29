@@ -51,9 +51,10 @@ BANKS = (
     ("b9", 0x1A, 0x6000, ("script", "spellui"), ()),   # (step N7b: the spell panel from bank 2)
     ("b10", 0x27, 0x6000, ("burst", "gburst", "wall", "gwall", "save", "scribe"), ()),
     ("b11", 0x3E, 0x6000, ("tests", "stest"), ()),     # (step N7c0) the harness's checks: TESTS.BIN, read into $3E
+    ("b12", 0x3E, 0x6000, ("panels", "gpanel"), ()),   # (step N7c1) the event panels: PANELS.BIN, read into $3E
 )
 # (step N7c0) a bank that shares its page with another's, by the name of its files (O/RULES-NAME.BIN, O/NAME.IMG)
-SHARED = {"b11": "TESTS"}
+SHARED = {"b11": "TESTS", "b12": "PANELS"}
 # (step N5e) the banks in pages boot1 runs in ($39 to $3E: docs/MEMORY.md section 9), which START.IMG cannot carry: read
 # from the card after the boot (src/kern/menu.asm mlsave, the card's fifth file, RULES3B.BIN: the page flat)
 CARD_BANKS = (0x3B, 0x3C, 0x3D, 0x3E)    # (step N6d) $3E: the camp's overlay, RULES3E.BIN, read as the camp opens;
@@ -63,7 +64,7 @@ ENTRIES = ("r_srand", "r_rand", "r_roll", "r_selftest", "r_ptest", "r_sync", "r_
            "r_click_hand", "r_click_slot", "r_eat", "r_press", "r_test", "r_level", "r_boot", "r_camp", "r_fpost")
 # a C file written by the build from the game's files, not kept in src/rules/ (cmd_gdata)
 GENERATED = ("gdata", "gnames", "gfloor", "gmons", "glevels", "gcombat", "gspell", "gspell2", "gcamp", "gcampc",
-             "gslots", "gfly", "gburst", "gflash", "gposx", "gkeys", "gwall")
+             "gslots", "gfly", "gburst", "gflash", "gposx", "gkeys", "gwall", "gpanel")
 # the kernel's addresses the rules' assembly uses (src/rules/rcom.asm)
 KERNEL = ("_card_read", "_card_write", "kserv", "umsg", "kptr", "draw", "irq", "firq", "kspan", "kspoff", "kcamp", "kblk",
           "rcall", "slots", "monst", "span", "kfxj", "slotsb", "bmap", "ovl", "mitems", "mlrd", "fxserv")
@@ -959,6 +960,85 @@ def glevel(o: Path) -> str:
             + "".join("#define %s 0x%04X\n" % (k, got[k]) for k in want))
 
 
+# (step N7c1) the event panels (src/rules/panels.c, bank 12): their menus (far pointers into DGROUP), each in the
+# order g_pmenu's entries name them; the rows' places; the strings the code passes
+PANEL_MENUS = (("yesno", 0x7B23, 2), ("tendtalk", 0x7BA6, 3), ("tendleave", 0x7BB2, 2), ("proposal", 0x7BBA, 2),
+               ("helphim", 0x7BC2, 2), ("heal", 0x7BCA, 2), ("healres", 0x7BD2, 3), ("attack", 0x7BDE, 2),
+               ("killher", 0x7BE6, 3), ("surrender", 0x7BF2, 2), ("freehim", 0x7BFA, 3))
+PANEL_STRS = (("cancel", 0x7B9F), ("more", 0x7CB7), ("six", 0x7CBC), ("joins", 0x7D0E), ("luck", 0x7D77),
+              ("which", 0x7D9E))
+POOL, POOL_N = 0x7298, 9                        # gCharPool: nine records of 243 bytes
+TEXT_SECTORS = 32                               # PANELS.DAT: TEXT.DAT in its first 32 sectors, then the pool
+
+
+def panels_dat() -> bytes:
+    """(step N7c1) PANELS.DAT, the card's fourteenth file: TEXT.DAT (its offsets' table, then its 51 strings) in its
+    first TEXT_SECTORS sectors, then gCharPool's nine records, which panels.c reads a byte at a time"""
+    sys.path.insert(0, str(ROOT / "tools"))
+    import nslots
+
+    class L1:
+        n = 1
+
+    text = nslots.find("TEXT.DAT", L1)
+    if len(text) > TEXT_SECTORS * 512:
+        raise SystemExit("nrules: TEXT.DAT is %d bytes, more than %d sectors" % (len(text), TEXT_SECTORS))
+    return text.ljust(TEXT_SECTORS * 512, b"\0") + nslots.dg()[POOL:POOL + 243 * POOL_N]
+
+
+def gpanel() -> str:
+    """(step N7c1) gpanel.c (bank 12): the panels' menus and strings (g_pstr, NUL-ended, at g_pstr_at), each menu's
+    first string (g_pmenu), the rows' places (gMenuRowX ds:7B89, gMenuRowYOffset ds:7B94), gViewToCellPos (ds:1A1B,
+    no bank reads another's constants), the item types whose class (m09, +9, its low 7 bits) is 8 (BuildDeathList's
+    bones, as bits); for the host build, PANELS.DAT itself (the CoCo reads it from the card)"""
+    import struct
+    sys.path.insert(0, str(ROOT / "tools"))
+    import nslots
+
+    class L1:
+        n = 1
+
+    dg = nslots.dg()
+    strs, menu_at = [], []
+    for name, at, n in PANEL_MENUS:
+        menu_at.append(len(strs))
+        for k in range(n):
+            off = struct.unpack_from("<H", dg, at + 4 * k)[0]
+            strs.append(dg[off:dg.index(b"\0", off)])
+    str_at = {}
+    for name, off in PANEL_STRS:
+        str_at[name] = len(strs)
+        strs.append(dg[off:dg.index(b"\0", off)])
+    j = strs[str_at["joins"]]
+    if not j.startswith(b"%s"):
+        raise SystemExit("nrules: AddCharPanel's format is not \"%s ...\"")
+    strs[str_at["joins"]] = j[2:]               # (the name put before it by the code)
+    want = {"cancel": 26, "more": 27, "six": 28, "joins": 29, "luck": 30, "which": 31}   # (panels.c PS_)
+    if str_at != want:
+        raise SystemExit("nrules: the panels' strings are at %s, not panels.c's PS_ %s" % (str_at, want))
+    blob = b"".join(x + b"\0" for x in strs)
+    at = [sum(len(x) + 1 for x in strs[:k]) for k in range(len(strs))]
+    it = nslots.find("ITEMTYPE.DAT", L1)
+    nt = struct.unpack_from("<H", it, 0)[0]
+    bones = [0] * ((nt + 7) // 8)
+    for t in range(nt):
+        if it[2 + 16 * t + 9] & 0x7F == 8:
+            bones[t >> 3] |= 1 << (t & 7)
+    lst = lambda w: ", ".join(str(x) for x in w)      # noqa: E731
+    dat = panels_dat()
+    return ("/* gpanel.c: written by tools/nrules.py gdata from the game's files (do not edit, never commit) */\n"
+            '#include "rules.h"\n\n'
+            + "const u8 g_pstr[%d] = {%s};\n" % (len(blob), lst(blob))
+            + "const u16 g_pstr_at[%d] = {%s};\n" % (len(at), lst(at))
+            + "const u8 g_pmenu[%d] = {%s};\n" % (len(menu_at), lst(menu_at))
+            + "const u8 g_prow_x[11] = {%s};\n" % lst(dg[0x7B89:0x7B89 + 11])
+            + "const s8 g_prow_y[11] = {%s};\n" % lst(nslots.sbytes(0x7B94, 11))
+            + "const s8 g_pvtc[16] = {%s};\n" % lst(nslots.sbytes(0x1A1B, 16))
+            + "const u8 g_pbones[%d] = {%s};\n" % (len(bones), lst(bones))
+            + "const u8 g_pntypes = %d;\n" % nt
+            + "#ifdef RULES_HOST\nconst u8 g_pdat[%d] = {%s};\n#endif\n" % (len(dat), lst(dat)))
+
+
 def cmd_gdata(o: str) -> int:
     rd = Path(o) / "rules"
     rd.mkdir(parents=True, exist_ok=True)
@@ -966,6 +1046,10 @@ def cmd_gdata(o: str) -> int:
            ("glevels.c", glevels()), ("gcombat.c", gcombat())] + list(zip(("gspell.c", "gspell2.c"), gspell_split()))
     gen += list(zip(("gcamp.c", "gcampc.c"), gcamp())) + [("gslots.c", gslots()), ("gfly.c", gfly())]
     gen += list(zip(("gburst.c", "gflash.c", "gposx.c"), gburst())) + [("gkeys.c", gkeys()), ("gwall.c", gwall())]
+    gen += [("gpanel.c", gpanel())]
+    dat = Path(o) / "PANELS.DAT"                # (step N7c1) the card's fourteenth file
+    if not dat.exists() or dat.read_bytes() != panels_dat():
+        dat.write_bytes(panels_dat())
     if (Path(o) / "level.inc").exists():
         gen.append(("glevel.h", glevel(Path(o))))
     for name, text in gen:
@@ -1211,6 +1295,36 @@ def cmd_scribe(path: str, spec: str) -> int:
     return 1 if bad else 0
 
 
+def cmd_panels(path: str) -> int:
+    """(step N7c1) the event panels on the CoCo (lua/n1.lua N1_PANELS, tools/n1check.py PANELS): after level 4's,
+    Taghor is member 4 and gGameFlags has 2000h and 4000h (talked to, tended); after level 5's, Dohrum is member 5 and
+    the flags have 8000h and 10000h (the proposal heard, helped)"""
+    want = {4: (4, b"Tagh", 0x6000), 5: (5, b"Dohr", 0x18000)}
+    bad, seen = [], set()
+    for ln in Path(path).read_text().splitlines():
+        p = ln.split()
+        lv, w = int(p[0]), [int(x, 16) for x in p[1:]]
+        flags = (w[0] << 16) | w[1]
+        names = [bytes([w[3 + 3 * i] >> 8, w[3 + 3 * i] & 0xFF, w[4 + 3 * i] >> 8, w[4 + 3 * i] & 0xFF])
+                 for i in range(6)]
+        alive = [w[2 + 3 * i] & 1 for i in range(6)]
+        seen.add(lv)
+        who, name, f = want.get(lv, (None, None, 0))
+        if who is not None and (not alive[who] or names[who] != name):
+            bad.append("after level %d's panel member %d is %s (%s), not %s" % (lv, who, names[who],
+                                                                             "alive" if alive[who] else "not alive",
+                                                                             name.decode()))
+        if flags & f != f:
+            bad.append("after level %d's panel the game flags are %08x, without %x" % (lv, flags, f))
+        print("nrules: the panel on level %d on the CoCo: the party %s, the game flags %08x" % (
+            lv, ", ".join(n.rstrip(b"\0").decode("latin-1") for n, a in zip(names, alive) if a), flags))
+    if seen != set(want):
+        bad.append("the panels' records are for levels %s" % sorted(seen))
+    for b in bad:
+        print("nrules: the panels on the CoCo: " + b)
+    return 1 if bad else 0
+
+
 def cmd_stest(path: str) -> int:
     """(step N6) the scripts on the CoCo (lua/n1.lua N1_STEST, a session of its own from the boot: src/rules/script.c
     r_stest on each level in turn, the clock stopped) against the host build's from the saved game the CoCo booted,
@@ -1322,6 +1436,8 @@ def main(argv) -> int:
         return cmd_saves(argv[2], argv[3])
     if what == "scribe" and len(argv) == 4:
         return cmd_scribe(argv[2], argv[3])
+    if what == "panels" and len(argv) == 3:
+        return cmd_panels(argv[2])
     if what == "check" and len(argv) in (3, 4, 5):
         return cmd_check(argv[2], argv[3] if len(argv) >= 4 else None, argv[4] if len(argv) == 5 else None)
     print(__doc__)

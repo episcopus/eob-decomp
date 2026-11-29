@@ -187,7 +187,7 @@ void k_blocks(void)
 
 static const char *in_s;
 static char in_kind;
-static int in_key, in_x, in_y, in_bad;
+static int in_key, in_x, in_y, in_cx, in_cy, in_bad;
 static long in_left;
 
 static void in_start(const char *s)
@@ -210,6 +210,9 @@ static int in_next(char want)
             in_s += 1 + n;
         } else if (in_kind == 'R' && sscanf(in_s + 1, "%x*%ld%n", (unsigned *)&in_key, &in_left, &n) == 2) {
             in_s += 1 + n;
+        } else if (in_kind == 'E' && sscanf(in_s + 1, "%x,%d,%d,%d,%d*%ld%n", (unsigned *)&in_key, &in_x, &in_y, &in_cx,
+                                            &in_cy, &in_left, &n) == 6) {
+            in_s += 1 + n;                      /* (step N7c1) WaitKeyEvent's: the key, the pointer, the press's place */
         } else {
             in_bad = in_bad ? in_bad : 1;
             return 0;
@@ -242,6 +245,20 @@ u8 r_readkey(void)
 
 void r_wait1(void)
 {
+}
+
+/* (step N7c1) WaitKeyEvent in a panel (panels.c): the PC's recorded key, with gCursorX, gCursorY, gClickX, gClickY as
+   it came; past the record's input, a confirm key (2Bh), which ends any panel's menu and box */
+s16 r_pkey(void)
+{
+    if (!in_next('E')) {
+        return 0x2B;
+    }
+    r_pcx = (s16)in_x;
+    r_pcy = (s16)in_y;
+    r_pclx = (s16)in_cx;
+    r_pcly = (s16)in_cy;
+    return (s16)in_key;
 }
 
 /* the pointer's icon k_pointer was last given, and how many times it was */
@@ -866,7 +883,7 @@ static void lv_monsters(const char *file, long line, char *s)
             return;
         }
     }
-    if (strchr("KMRQV", f)) {                  /* (step N5g) the camp's globals before and after, the input, the mouse */
+    if (strchr("KMRQVp", f)) {                 /* (step N5g) the camp's globals before and after, the input, the mouse */
         char *g2 = cm + strlen(cm) + 1;        /* (past TICKS' and the spells' globals before, cut above) */
 
         g2 += strlen(g2) + 1;
@@ -1105,11 +1122,17 @@ static void lv_monsters(const char *file, long line, char *s)
             return;
         }
         hf_have = 0;
-    } else if (strchr("KMRQV", f)) {
+    } else if (strchr("KMRQVp", f)) {
         memcpy(r_cs, cs1, CS_SIZE);
         r_mouse_off = (u8)mouse;
         in_start(inp);
-        if (f == 'K') {
+        if (f == 'p') {                         /* (step N7c1) CharOverlay: a panel, with window 9's cursor before */
+            r_w9col = (u8)a[1];
+            r_w9row = (u8)a[2];
+            r_w9a1 = (u8)a[3];
+            r_disk_now();                       /* (the clock as it took window 9, after its files: a G record) */
+            r_panel((u8)a[0]);
+        } else if (f == 'K') {
             ans = r_select_member((u8)a[0]);
         } else if (f == 'M') {
             r_spell_screen((s8)a[0], (u8)a[1]);
@@ -1129,6 +1152,12 @@ static void lv_monsters(const char *file, long line, char *s)
             lv_differ(file, line, kx, what);
             return;
         }
+        if (f == 'p' && (r_w9col != (u8)a[4] || r_w9row != (u8)a[5] || r_w9a1 != (u8)a[6])) {
+            snprintf(what, sizeof what, "p(%d): window 9's cursor after at %d, %d (colour %d), the port's %d, %d (%d)",
+                     a[0], r_w9col, r_w9row, r_w9a1, a[4], a[5], a[6]);
+            lv_differ(file, line, kx, what);
+            return;
+        }
         if ((f == 'K' || f == 'R') && ans != a[10]) {
             snprintf(what, sizeof what, "%c(%d): answered %d, the port %d", f, a[0], ans, a[10]);
             lv_differ(file, line, kx, what);
@@ -1141,6 +1170,10 @@ static void lv_monsters(const char *file, long line, char *s)
                 lv_differ(file, line, kx, what);
                 return;
             }
+        }
+        if (f == 'p') {                         /* (step N7c1) the PC's clock runs while a panel reads its files and
+                                                   waits for the player: as given, as its input is */
+            k_ticks = (u32)w_t2;
         }
         if (k_ticks != (u32)w_t2) {
             snprintf(what, sizeof what, "%c(%d): the clock after %08x, the port's %08x", f, a[0], (unsigned)k_ticks,

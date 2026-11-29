@@ -823,3 +823,40 @@ clock, monsters, save and load, scribe, and all twelve levels' scripts checks ma
 Disk BASIC.
 
 Next up is N7c, the event panels.
+
+## N7c1: the event panels' rules (2026-11-29)
+
+N7c is the event panels, which are the conversations that the dungeon's scripts open. This includes the injured dwarf on
+level 4, Armun's dwarf clan and their cleric on level 5, the drow patrol on level 7, Shindia and Prince Keirgar on level
+10, and the surrender on level 12. So far, a panel just stopped its script on the CoCo. The stone portals' animation
+stopped its script the same way, so the portals never moved the party.
+
+I broke N7c into four pieces. N7c1, which I'm done with now, is the rules for the panels. This includes the eight
+panels, their menus, the story texts in the panel's text window with their MORE pages, the characters who join the party
+from the game's pool of nine pre-made characters, the healing and resurrection done by the cleric, and the items given
+and taken. N7c2, N7c3 and N7c4 will deal with the NPCs' pictures, the faces of new party members, and the portals'
+animation and the ending.
+
+The panel code is another overlay, read from the card into the same 8 KB page as the camp's code and the test code. The
+16 KB of story text and the pool's characters stay on the card and are read a sector at a time as the text gets drawn.
+
+The portals' animation is not drawn yet, but it now draws the same random numbers as the PC's does, so the scripts carry
+on and the game state stays the same.
+
+A few things went wrong along the way. First, the port of the decompiled game itself broke on any panel whose text
+filled the window. The panel sets a hook to its MORE box using an overlay segment number which the port can't resolve. I
+patched the copy level D uses; reporting it upstream is still to do.
+
+Second, the panel's frame on the PC runs one line past the bottom of the screen. The PC's driver clips it, but on the
+CoCo that line got drawn over its own program. Third, the CoCo kept reading the keyboard through the inventory's code
+page while the panel's code expected the camp's page. Setting the camp's "loop up" flag during a panel fixed that. Both
+of these crashed MAME before I figured them out.
+
+Level D now records each panel with the keys it read, and a new scene runs every panel with each choice: 551,316
+checkpoints, none of them different, 23 of them panels.
+
+In the emulated CoCo, the party steps onto the injured dwarf's cell on level 4, talks, tends his wounds and Taghor
+joins. Then on level 5 the party hears Armun out, agrees to help and Dohrum joins. All 477 screens that the check
+compares match the model.
+
+Next is N7c2, the NPC pictures.

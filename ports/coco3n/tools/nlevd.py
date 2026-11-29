@@ -85,6 +85,10 @@ PROBES = (
     ("SortSpellSlots", "E0EF3", "void SortSpellSlots(s16 who)"),
     ("DispatchKeyWait", "E16A5", "s16 DispatchKeyWait(farptr head)"),
     ("ReadKey", "port/asm/E1AAD", "/*@ 1AAD:038E */ s16 ReadKey(void)"),
+    ("WaitKeyEvent", "port/asm/E1AAD", "/*@ 1AAD:05D3 */ s16 WaitKeyEvent(void)"),   # (step N7c1) the panels' input
+    ("SetTextWindow", "E1DE7", "void SetTextWindow(s16 region)"),     # (step N7c1) the clock as a panel starts
+    ("RemovePartyMember", "E0D1C", "void RemovePartyMember(s16 who)"),   # and as it rearms the effects
+    ("ClearCharEffectSlot", "E1414", "void ClearCharEffectSlot(s16 who, s16 value)"),
     # the level scripts (step N6a)
     ("RunCellScript", "E122E", "void RunCellScript(s16 cell, s16 mode)"),
     ("MoveParty", "E122E", "void MoveParty(s16 cell)"),
@@ -109,8 +113,16 @@ PROBES = (
 # faults of the decomp's port that level D's copy corrects, until the decomp's own fix: (unit, the generated text,
 # what replaces it, why); a patch that finds nothing stops the build (fixed in the decomp: drop it). None now. The
 # first, DrawItemName's unrelocated 1F28:0000 (the port printed "taken." with no name), was fixed in the decomp
-# (unit e0bd2, merged 2026-11-26: playbook 80, note 5)
-PATCHES = ()
+# (unit e0bd2, merged 2026-11-26: playbook 80, note 5). (Step N7c1) The second: overlay 5's scroll hook
+PATCHES = (
+    # (step N7c1) the event panels' scroll hook: overlay 5 sets gScrollHook (ds:8117) to its MessagePanel through the
+    # stub, 02D0:00AC as the overlay's code has it (02D0h is TLINK's segment-table index times 8, which the overlay
+    # loader relocates to the stub segment, 211E). The port keeps the literal, so a panel whose text fills window 9
+    # stops it ("no C function at 02D0:00AC"); the port registers MessagePanel at the stub, 211E:00AC load-relative
+    ("EOV5", "tc_st_s16(TC_MKFP(tc_ds, 0x8119), ((s16)720));",
+     "tc_st_s16(TC_MKFP(tc_ds, 0x8119), (s16)(tc_load_seg + 0x211E));",
+     "the panels' scroll hook's segment, 02D0h (the overlay's segment-table index), relocated to the stub's"),
+)
 # level D's own scenes (scenes()): an edited copy of the fixture save (as tools/hostshots.py makes them) and the
 # clicks on it. "heal": members 0 to 3 at 10 of 24, 27 of 28, 5 of 17 and 18 of 18 hit points, a potion in each hand (the
 # fixture's item 95, type 39, value 2: healing, 2d4+2; member 2's first value 3, extra healing, 3d8+3), each drunk by
@@ -644,6 +656,11 @@ def scenes(replay) -> tuple[list, dict]:
     sp.write_bytes(base)
     dirs["saves"] = replay.game_dir(OUT / "scene-saves-game", sp)
     jobs.append(("saves", playtest.parse("save saves\n" + start + moves + "wait 30000\n")))
+    # (step N7c1) "panels": the same, the probe (LEVD_PANELS: probe.c panels) running each event panel with its answers
+    sp = saves / "panels.SAV"
+    sp.write_bytes(base)
+    dirs["panels"] = replay.game_dir(OUT / "scene-panels-game", sp)
+    jobs.append(("panels", playtest.parse("save panels\n" + start + moves + "wait 30000\n")))
     return jobs, dirs
 
 
@@ -716,7 +733,9 @@ def cmd_run() -> int:
                                                                         else {"LEVD_WALLS": str(walltabs())}
                                                                         if n == "levd-walls"
                                                                         else {"LEVD_SAVES": "1"}
-                                                                        if n == "levd-saves" else {}))): n
+                                                                        if n == "levd-saves"
+                                                                        else {"LEVD_PANELS": "1"}
+                                                                        if n == "levd-panels" else {}))): n
                 for n, rs in jobs}
         for f in cf.as_completed(futs):
             r = f.result()

@@ -1348,6 +1348,10 @@ loads and plays the same. The steps:
 | N7b | Scribe Scrolls (ovl1:1691) (done 2026-11-28) |
 | N7c0 | room: the harness's checks to a card overlay, bank 11 (done 2026-11-29) |
 | N7c | the event panels (CallOverlayOp's overlay 5, `CharOverlay` modes 0 to 7: the members who join, the resurrection, the choices), with the portraits read from the card |
+| N7c1 | the panels' rules (modes 0 to 7: CharOverlay's dispatch, the eight panels, SelectMenu, MessagePanel, DrawText in text window 9 with its paging, AddPartyMember's record from the pool, QueueItem, the heal and the resurrection) in an overlay bank read into $3E as the panel opens, TEXT.DAT and the pool's records on the card; the frame, the text and the menus drawn on the CoCo, not yet the NPC's picture nor a new member's face; mode 8 (the portals' animation) runs its random draws without drawing, so the portals' scripts go on (done 2026-11-29) |
+| N7c2 | the NPC pictures (OUTTAKE's cells over the view: DrawCharPortrait), baked in each level's colours and read from the card |
+| N7c3 | the faces from the card: a member who joins (OUTTAKE's row A0h), and the PLAYFLD picture under an emptied block (Drop Character, ChooseChar) |
+| N7c4 | the portals' animation (mode 8, TileAnimation) and the ending (mode 9: EndingAnimation, WinnerPanel, the machine started again) |
 | N7d | the start: the title's menu (LoadGamePanel ovl2:0846: the saved game or a new party) and character creation (overlay 0: CreateCharacter, the race, class, alignment, abilities, portrait and name) |
 | N7e | the exit test: a PC save loads and plays the same, and the CoCo's save goes back to the PC's format (`tools/nsave.py export`) and loads in the PC's game |
 
@@ -1453,6 +1457,59 @@ D 541,065 checkpoints, none different (the door-lever playtest's own run 4 monst
 screens the model's, the dice, party, clock, monsters, save, scribe and the twelve levels' scripts checks the host
 build's, Quit to Disk BASIC's OK.
 
+**N7c, the plan (2026-11-29).** The scripts open overlay 5's panels (CallOverlayOp, E6h; `src/EOV5.C CharOverlay`):
+modes 0 to 7 on levels 4 (0, the injured dwarf), 5 (1, Armun's clan; 2, the cleric), 6 (6, the quit panel), 7 (3,
+the drow patrol), 10 (4, Shindia; 7, Prince Keirgar) and 12 (5, surrender); mode 8, the portals' animation, on nine
+levels; 9, the ending, on level 12; 10, the manual's word, on 1 and 6 (not asked since N6c). Until N7c a panel stops
+its script (`script.c r_sfar`), so a portal's script never moves the party. A panel draws the NPC over the view
+(OUTTAKE's cells, region 5), a panel across the screen's foot ((0, 79h) to (13Fh, C8h), over the message window and
+the arrows), TEXT.DAT's story texts (51 of them, 16 KB, up to 1,813 bytes) in text window 9 in the 6 by 6 font, paged by
+MessagePanel's "MORE" box (gScrollHook), and SelectMenu's rows of one, two or three columns; after it the PC loads
+PLAYFLD and INVENT again and redraws the members.
+
+- The code: an overlay bank (bank 12, the card's thirteenth file), read into $3E as a panel opens (k_camp op 25), as
+  the camp's is; the floor's post waits while it runs (N7c0's `r_tovl`), since the cache's pictures would be read over it.
+- The texts: TEXT.DAT on the card, read through a cursor a sector at a time (as the scripts read their INF), so
+  DrawText takes a text byte by byte as the PC's does; the pool's nine records (2,187 bytes) on the card too, a
+  member's copied into its place as it joins.
+- The drawing: through the camp's page (`menu.asm mserv`): the filled panels (DrawFilledPanel), the 6 by 6 font's
+  text (a new op), the fills; the screen's foot drawn again after the panel from START.IMG's screens on the card, then
+  the compass and the members.
+- Proof: level D records CharOverlay (P records) with the input it read (WaitKeyEvent's keys, the pointer and the
+  press), the state after it and its random draws; a "panels" scene runs each mode on its level with each choice
+  (the game flags set as the story would), and mode 8. MAME opens each panel from its script and looks at its screens.
+
+**N7c1, done (2026-11-29).** `src/rules/panels.c` (bank 12, 6.8 KB, the card's thirteenth file PANELS.BIN; `gpanel.c`'s
+menus, rows and strings from EOB.EXE's data) is CharOverlay for modes 0 to 7 with its eight panels, SelectMenu,
+MessagePanel, PrintTableString, AddCharPanel, ChooseChar, AddPartyMember, QueueItem, BuildDeathList, HealLoop and
+ResurrectPicker, and RemoveCarriedItems (0D1C:01CA); DrawText and DrawTextLine for text window 9 (its cursor and colour
+kept between panels, as SetTextWindow keeps them). PANELS.DAT, the card's fourteenth file, holds TEXT.DAT and the pool's
+nine records, read through the kernel's sector buffer. The camp's page draws them: ops 11 (DrawFilledPanel) and 12 (the
+6 by 6 font's text), 25 (bank 12 into $3E); 56 bytes left there. After a panel the screen's foot is copied back from the
+hidden screen, the message window emptied, the blocks drawn again and the view. CallOverlayOp (script.c): 0 to 7 the
+panel, 8 the portals' animation's 248 random draws (ShuffleGrid's), 9 still stops the script (N7c4). What it found:
+
+- A fault of the decomp's port: overlay 5 sets gScrollHook to MessagePanel through the stub as the overlay's code has it,
+  02D0:00AC (02D0h the overlay's segment-table index, which the loader relocates); the port keeps the literal, so a
+  panel whose text fills window 9 stops it. Level D's copy is patched (`nlevd.py PATCHES`); to report upstream.
+- The panel's frame (0, 79h) to (13Fh, C8h) has its foot past the screen's last line: the PC's driver clips it, the
+  CoCo's `upanel` drew it at $E000, over the program. The panel is drawn to line 199.
+- `c_on` (the camp's loop up) must be set while a panel runs: without it a press goes to the map's nodes and `kkey` maps
+  the inventory's page back where the camp's code is.
+- The PC's clock moves while a panel reads its files and while the player reads, so the panel starts at the clock the
+  probe records as it takes window 9, and its RemovePartyMember and ClearCharEffectSlot (both rearm the members'
+  effects) at theirs (G records; on the CoCo its own clock). The clock after a panel is its input, as given.
+- The scripts' check (r_stest) stops at a panel as the host build does: a panel there would read bank 12 over it.
+- Not yet: the NPC's picture (N7c2), a new member's face (N7c3); an inventory open as a panel opens stays open.
+
+Proof. Level D: CharOverlay as p records (a camp record: WaitKeyEvent's keys with the pointer and the press, E tokens;
+window 9's cursor before and after), a "panels" scene: every mode on its level, each choice, Taghor, Dohrum, Tod (a
+member dropped) and Keirgar joining, the death list, the heal, the bribe with and without the egg, presses on and off
+the MORE box and a row, the pointer over a row: 551,316 checkpoints, none different (23 panels). MAME (`lua/n1.lua
+N1_PANELS`): the party steps onto level 4's dwarf (Talk, then Tend his wounds, yes: Taghor joins) and level 5's Armun
+(Hear proposal, Help him, yes: Dohrum joins), the keys written into K_KEY; `nrules.py panels` checks the members and the
+game flags (H_RUL 139); the panels' screens looked at; the views after them the model's.
+
 ## 5. How each piece is proven
 
 The project's rule holds here: evidence or it did not happen, and tools write the verdicts.
@@ -1476,7 +1533,7 @@ The project's rule holds here: evidence or it did not happen, and tools write th
 | N4 | the interface: portraits, panels, text and fonts, the pointer (save-under on two screens), the mouse and joystick, the inventory and character screens | the playtests' menus and screens on the CoCo against the host's. Done so far: N4a, the party blocks; N4b, the message window; N4c, the pointer and the mouse; N4d, the inventory; N4e, the character information; N4f, the camp menu's frames and buttons (section 4.4) |
 | N5 | the rules: characters, items, combat, spells, monsters' turns, in native C, with the host build beside the decomp's port | level D passes on the goldens and playtests. First N5.0, the compiler bake-off (section 4.5): CMOC chosen, with its GPLv3 runtime. N5a: the banks (common and switched, farcall), the game state's pages, the kernel's services from C, the page budget; the dice and the first party rules; level D's tool (`tools/nlevd.py`), every checkpoint the same. N5a is done. N5b (section 4.5's table): N5b1 done, the saved game as the state and the kernel's tables from it; N5b2 done, the carried item; N5b3 done, the hands; N5b4 and N5b5 done, the inventory's places and the eat box; N5b6 done, the floor. N5c done: the clock and the timed effects. N5d done: the monsters' turns. N5e's rules done: the party's blows, things in flight (not yet drawn while they fly). N5f's rules done: the spells; the spell panel done. N5g done: the camp's memorizing, praying and resting. N5h done: things in flight, bursts, the cone, the flashes and the flames drawn. Lists 2a and 3a done: the spell panel with the inventory or the information up. N5b7a and N5b7b done: the keys through the nodes, the camp's keys. Deferred: the mouse off (N5b7c), until M3's overlay |
 | N6 | the level scripts (Westwood's bytecode, 26 opcodes), timers, level state | the scripts' effects equal the decomp's on every level. Done (2026-11-28): N6a to N6d (section 4.6) |
-| N7 | camp, rest, saves (native; a host tool imports a PC `EOBDATA.SAV`), character generation | a save from the PC loads and plays the same. Section 4.7's steps: N7a done, the camp's Game Options (Save Game, Load Game, Drop Character, Quit Game); N7b done, Scribe Scrolls; N7c0 done, the harness's checks to a card overlay |
+| N7 | camp, rest, saves (native; a host tool imports a PC `EOBDATA.SAV`), character generation | a save from the PC loads and plays the same. Section 4.7's steps: N7a done, the camp's Game Options (Save Game, Load Game, Drop Character, Quit Game); N7b done, Scribe Scrolls; N7c0 done, the harness's checks to a card overlay; N7c1 done, the event panels' rules |
 | N8 | sound (the speaker effects on the DAC, `../coco3/docs/SOUND-STUDY.md`), the intro and the ending (cold, packed) | listened to by the host |
 | N9 | real hardware: HDB-DOS on the SuperIDE, XRoar's and the CoCo's GIME revisions | played on the host's CoCo 3 |
 

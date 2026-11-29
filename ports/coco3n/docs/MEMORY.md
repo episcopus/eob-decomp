@@ -408,3 +408,23 @@ checks that draw the view stay in their banks, and the floor's post waits while 
 | the resident program | 110 |
 
 Banks 6, 7 and 8 ($3B to $3D) are unchanged: 233, 228 and 62 bytes.
+
+## 17. N7c1: the event panels (2026-11-29)
+
+The panels' code is bank 12, a third tenant of $3E (PANELS.BIN, read as a panel opens, k_camp op 25); TEXT.DAT and the
+pool's characters are PANELS.DAT on the card (37 sectors), read a sector at a time into the kernel's BUF ($0400). While
+a panel is up it uses low RAM the view's draw list owns ($0200 to $0380: DrawText's line and word, the resurrection
+list's names), free then since no view is drawn.
+
+| Where | Free after N7c1 |
+|---|---|
+| the common bank | 1,556 bytes |
+| bank 3 | 1,403 |
+| bank 9 (the scripts) | 265 |
+| bank 12 (the panels, $3E from the card) | 1,362 |
+| the camp's page ($28) | 56 |
+| the rules' variables | 6,390 bytes used at $C600 |
+
+N7c2's NPC pictures cannot share $3E with bank 12 (1.3 KB free there, a picture up to 2.9 KB at 4 bits a pixel):
+they are to be drawn before the panel's code is read, or from another page.
+

@@ -209,7 +209,7 @@ u8 r_load_game(u8 title)
 /* RemovePartyMember (0D1C:035A): the member's status cleared, its items on the floor of the party's cell (each at a
    quarter of the two in front, RollDice(1, 2, -1)), the quiver's emptied the same way; the inventory's member the
    first if it was this one; the effects rearmed */
-static void remove_member(u8 who)
+void r_remove_member(u8 who)
 {
     struct CharRec *rec;
     s16 item, cell;
@@ -250,7 +250,7 @@ void r_drop(s8 who)
     if (who < 0 || !r_member_is(who, 1)) {
         return;
     }
-    remove_member((u8)who);
+    r_remove_member((u8)who);
     slot = (u8)who;
     if (who < 4) {
         slot = r_member_is(5, 1) ? 5 : 4;

@@ -8,7 +8,7 @@
 
 /* r_test's checks that are here (lua/n1.lua, H_RUL): (step N7a) 136 a save's state; (step N7b) 137 member buf[0]'s
    place buf[1]: its item a scroll (22h) of spell buf[2] (lua/n1.lua N1_SCRIBE); 138 the six spell books, then member
-   0's two hands; else the random state from buf's first two words, then 130 the clock, 131 the monsters, 135 the
+   0's two hands; (step N7c1) 139 the game flags, the members' status and names; else the random state from buf's first two words, then 130 the clock, 131 the monsters, 135 the
    scripts (stest.c), 128 and the others with 80h the party, 1 to 127 that many rolls of the dice */
 u16 r_htest(u8 code, u16 *buf)
 {
@@ -24,6 +24,17 @@ u16 r_htest(u8 code, u16 *buf)
         rec->type = 0x22;
         rec->value = (s8)buf[2];
         k_inv((u8)buf[0]);
+        return 0;
+    }
+    if (code == 139) {                          /* (step N7c1) gGameFlags, then each member's status and its name's
+                                                   first four letters (lua/n1.lua N1_PANELS) */
+        buf[0] = (u16)(G->hdr.gameFlags >> 16);
+        buf[1] = (u16)G->hdr.gameFlags;
+        for (i = 0; i < 6; i++) {
+            buf[2 + 3 * i] = G->chars[i].status;
+            buf[3 + 3 * i] = ((u16)(u8)G->chars[i].name[0] << 8) | (u8)G->chars[i].name[1];
+            buf[4 + 3 * i] = ((u16)(u8)G->chars[i].name[2] << 8) | (u8)G->chars[i].name[3];
+        }
         return 0;
     }
     if (code == 138) {

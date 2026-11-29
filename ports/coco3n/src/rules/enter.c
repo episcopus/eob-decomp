@@ -19,6 +19,8 @@ void r_enter(void)
         K_SWAP[b] = (u8)(((u16)v << 4) | (v >> 4));
     }
     r_levels_from_save();                       /* (step N7a) the saved levels back in LEVELS.TMP (save.c) */
+    r_w9col = 3;                                /* (step N7c1) text window 9 as the PC's data has it (gRegions[9]) */
+    r_w9a1 = 0x0F;
 #endif
     *K_TICKS = 1;
     *K_CLK = 2;                                 /* (the kernel's RAM there is not cleared at boot) */

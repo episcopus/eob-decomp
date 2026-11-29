@@ -221,7 +221,9 @@ u8 r_flying(void)
    even when it is empty again (a level change empties it), so nothing tells that it is still there. While the check
    runs (r_tovl 2) the floor's lists are not posted, since the kernel would read their pictures into $3E over the
    check's code: r_post notes it (r_tpost) and is called after */
+#ifndef RULES_HOST
 static const u8 tovl[1] = {24};
+#endif
 u8 r_tovl, r_tpost;
 
 u16 r_test(u8 code, u16 *buf)

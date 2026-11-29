@@ -127,6 +127,7 @@ s16 REAL_CampLoop(void);
 void REAL_SortSpellSlots(s16 who);
 s16 REAL_DispatchKeyWait(farptr head);
 s16 REAL_ReadKey(void);
+s16 REAL_WaitKeyEvent(void);
 void REAL_RunCellScript(s16 cell, s16 mode);
 void REAL_MoveParty(s16 cell);
 void REAL_TickLevelScriptTimer(void);
@@ -1008,7 +1009,7 @@ static void w_record(struct wbefore *w, char f_, const s16 *a)
         spell_globals(sg, sizeof sg);
         fprintf(f, " %s %s", w->sg, sg);
     }
-    if (strchr("KMRQV", f_)) {                 /* (step N5g) the camp's globals before and after, the input, the mouse */
+    if (strchr("KMRQVp", f_)) {                /* (step N5g) the camp's globals before and after, the input, the mouse */
         u8 cs[0x94];
 
         put_hex(f, w->cs, 0x94);
@@ -1174,6 +1175,40 @@ s16 ReadKey(void)
 
     if (in_camp) {
         snprintf(t, sizeof t, "R%x", (u16)k);
+        in_add(t);
+    }
+    return k;
+}
+
+/* (step N7c1) WaitKeyEvent in a panel: the key with the pointer and the press's place (gCursorX ds:8138, gCursorY
+   ds:813A, gClickX ds:8140, gClickY ds:8142) as E<key>,<x>,<y>,<cx>,<cy>; in the panels scene (pan_on) the key is the
+   scene's next (the places poked first), a confirm key (2Bh) once they are used up */
+static int pan_on, in_panel;                    /* (in_panel: a p record's call runs) */
+static const s16 *pan_keys;
+
+static void poke16(u16 off, s16 v);
+
+s16 WaitKeyEvent(void)
+{
+    s16 k;
+    char t[64];
+
+    if (pan_on) {
+        k = 0x2B;
+        if (pan_keys != 0 && pan_keys[0] != 0) {
+            k = pan_keys[0];
+            poke16(0x8138, pan_keys[1]);
+            poke16(0x813A, pan_keys[2]);
+            poke16(0x8140, pan_keys[3]);
+            poke16(0x8142, pan_keys[4]);
+            pan_keys += 5;
+        }
+    } else {
+        k = REAL_WaitKeyEvent();
+    }
+    if (in_camp && in_panel) {
+        snprintf(t, sizeof t, "E%x,%d,%d,%d,%d", (u16)k, peek16(0x8138), peek16(0x813A), peek16(0x8140),
+                 peek16(0x8142));
         in_add(t);
     }
     return k;
@@ -1394,6 +1429,8 @@ static void triggers(void)
 static int walls_done;
 static int saves_done;                          /* (step N7a, saves below) */
 static void saves(void);
+static int panels_done;                         /* (step N7c1, panels below) */
+static void panels(void);
 void ActivateWallAhead(void);
 void ClickWallAhead(s16 entry);
 
@@ -1477,19 +1514,46 @@ void MoveParty(s16 cell)
         saves_done = 1;
         saves();
     }
+    if (!panels_done && getenv("LEVD_PANELS") != 0) {
+        panels_done = 1;
+        panels();
+    }
     a[0] = cell;
     S_PROBE('P', REAL_MoveParty(cell), a);
 }
 
+/* (step N7c1) the panels (modes 0 to 7) as p records, a C record (with its input): a[0] the mode, a[1] to a[3] text
+   window 9's cursor (column, row) and text colour before (gRegions[9] +0Ch, +0Eh, +08h: ds:00FF), a[4] to a[6] after.
+   In the triggers scene a panel is not run (it waits for the player): 10 and 8 make their random draws (FindWordPanel's
+   pick; the portals' animation's ShuffleGrid, ovl5:1E1B: 90h columns, then 68h rows) */
 void CharOverlay(s16 mode)
 {
+    s16 a[11] = {0};
+    int k;
+
     if (trig_on) {
         if (mode == 10) {                       /* (step N6c) FindWordPanel answered: its pick drawn (ovl2:09ED) */
             RollDice(1, 0x1e, -1);
+        } else if (mode == 8) {
+            for (k = 0; k < 0x90; k++) {
+                RandomRange(0, 0x8F);
+            }
+            for (k = 0; k < 0x68; k++) {
+                RandomRange(0, 0x67);
+            }
         }
         return;
     }
-    REAL_CharOverlay(mode);
+    if (mode < 0 || mode > 7) {
+        REAL_CharOverlay(mode);
+        return;
+    }
+    a[0] = mode;
+    a[1] = peek16(0x00FF + 0x0C);
+    a[2] = peek16(0x00FF + 0x0E);
+    a[3] = peek16(0x00FF + 0x08);
+    C_PROBE('p', in_panel = 1; REAL_CharOverlay(mode); in_panel = 0; a[4] = peek16(0x00FF + 0x0C);
+            a[5] = peek16(0x00FF + 0x0E); a[6] = peek16(0x00FF + 0x08), a);
 }
 
 void TickLevelScriptTimer(void)
@@ -1615,6 +1679,38 @@ void AgeCharTimers(void)
     REAL_AgeCharTimers();
 }
 
+/* (step N7c1) the clock as a panel takes text window 9 (CharOverlay: after it read OUTTAKE and TEXT.DAT), a G line,
+   which the host build's p record starts the panel at */
+void REAL_SetTextWindow(s16 region);
+void REAL_RemovePartyMember(s16 who);
+void REAL_ClearCharEffectSlot(s16 who, s16 value);
+
+/* and as a panel's RemovePartyMember (ChooseChar) and ClearCharEffectSlot (HealLoop) start: both rearm the members'
+   effects, at a clock the panel's drawing and waiting moved */
+void RemovePartyMember(s16 who)
+{
+    if (in_panel) {
+        clock_pend();
+    }
+    REAL_RemovePartyMember(who);
+}
+
+void ClearCharEffectSlot(s16 who, s16 value)
+{
+    if (in_panel) {
+        clock_pend();
+    }
+    REAL_ClearCharEffectSlot(who, value);
+}
+
+void SetTextWindow(s16 region)
+{
+    if (in_panel && region == 9) {
+        clock_pend();
+    }
+    REAL_SetTextWindow(region);
+}
+
 #include <stdint.h>
 int platform_file_read(const char *name, uint8_t *buf, uint32_t size);
 
@@ -1705,5 +1801,112 @@ static void saves(void)
     DropCharacter(5);
     SaveGame();
     LoadGame();
+}
+
+/* (step N7c1) level D's scene "panels" (LEVD_PANELS set): at the party's first move, each panel (CharOverlay 0 to 7) on
+   its level (as LoadLevelOp loads it), the game flags as the story leaves them, each answered by the scene's keys
+   (pan_keys: key, gCursorX, gCursorY, gClickX, gClickY; then confirm keys): 0 talked to, tended (Taghor joins), left,
+   tended and refused; 1 the proposal heard and helped (the potions, the medallion, Dohrum joins), then the farewell,
+   then a type 6 item given up; 2 the cleric's resurrection with a dead member and Tod's bones (six members: one
+   dropped), its "come back later", the heal with the list empty; 6; 3 attacked, bribed without and with a kenku egg
+   (type 31h); 4 each choice; 7 Keirgar freed (a member dropped), killed, left; 5 each choice. Presses on a MORE box, off
+   it and on a menu's row; the pointer over a row */
+#define P_CHARS 0xF580
+#define P_ITEMS 0x8DD0
+#define P_FLAGS 0xFC04
+
+static s16 new_item(s8 type, s8 value)
+{
+    int i;
+    u16 r;
+
+    for (i = 1; i < 500; i++) {
+        r = (u16)(P_ITEMS + 14 * i);
+        if (peek16((u16)(r + 6)) == -1) {
+            tc_mem[TC_LINEAR(TC_MKFP(tc_ds, (u16)(r + 4)))] = (u8)type;
+            tc_mem[TC_LINEAR(TC_MKFP(tc_ds, (u16)(r + 13)))] = (u8)value;
+            poke16((u16)(r + 6), 0);
+            return (s16)i;
+        }
+    }
+    return 0;
+}
+
+static void give(int who, int place, s16 item)
+{
+    poke16((u16)(P_CHARS + 243 * who + 0x77 + 2 * place), item);
+}
+
+static void pan(int lv, int mode, const s16 *keys)
+{
+    if (peek16(0xFBC8) != lv) {
+        trig_load(lv);
+    }
+    poke16(0x8138, 0);
+    poke16(0x813A, 0);
+    pan_keys = keys;
+    pan_on = 1;
+    CharOverlay((s16)mode);
+    pan_on = 0;
+    pan_keys = 0;
+}
+
+static void panels(void)
+{
+    static const s16 talk[] = {0x66, 0, 0, 0, 0, 0x2B, 0, 0, 0, 0, 0x41, 0, 0, 10, 10, 0x41, 0, 0, 0x12C, 0xC0, 0};
+    static const s16 leave[] = {0x66, 0, 0, 0, 0, 0x2B, 0, 0, 0, 0, 0};
+    static const s16 refuse[] = {0x2B, 0, 0, 0, 0, 0x66, 0, 0, 0, 0, 0x2B, 0, 0, 0, 0, 0};
+    static const s16 next1[] = {0x66, 0, 0, 0, 0, 0x2B, 0, 0, 0, 0, 0};
+    static const s16 next2[] = {0x66, 0, 0, 0, 0, 0x66, 0, 0, 0, 0, 0x2B, 0, 0, 0, 0, 0};
+    static const s16 click[] = {0x41, 0, 0, 0x90, 145, 0x41, 0, 0, 0x90, 151, 0};
+    static const s16 hover[] = {0x62, 0x90, 145, 0, 0, 0x2B, 0x90, 151, 0, 0, 0};
+    static const s16 res[] = {0x66, 0, 0, 0, 0, 0x2B, 0, 0, 0, 0, 0x2B, 0, 0, 0, 0, 0x66, 0, 0, 0, 0, 0x2B, 0, 0, 0,
+                              0, 0};
+    u32 flags;
+    int w;
+    u16 r;
+
+    flags = peek32(TC_MKFP(tc_ds, P_FLAGS)) & ~0x0FFFE000UL;
+    poke32(P_FLAGS, flags);
+    pan(4, 0, talk);                            /* talk (presses off and on the MORE box), then tend: Taghor */
+    pan(4, 0, leave);
+    pan(4, 0, refuse);
+    pan(5, 1, 0);                               /* the proposal, help: Dohrum */
+    pan(5, 1, 0);                               /* the farewell */
+    give(0, 3, new_item(6, 0));                 /* CheckRemove6 */
+    pan(5, 1, 0);
+    tc_mem[TC_LINEAR(TC_MKFP(tc_ds, (u16)(P_CHARS + 243 * 1 + 0x1B)))] = (u8)-10;   /* member 1 dead (-10, alive) */
+    give(2, 4, new_item(0x21, 6));              /* Tod's bones */
+    pan(5, 2, res);                             /* resurrect: Tod; six members, member 0 dropped */
+    pan(5, 2, 0);                               /* "come back later" */
+    flags = peek32(TC_MKFP(tc_ds, P_FLAGS)) & ~0x20000UL;
+    poke32(P_FLAGS, flags);
+    for (w = 0; w < 6; w++) {                   /* wounded, poisoned: the heal */
+        r = (u16)(P_CHARS + 243 * w);
+        if (peek(TC_MKFP(tc_ds, (u16)(r + 1))) & 1) {
+            tc_mem[TC_LINEAR(TC_MKFP(tc_ds, (u16)(r + 0x1B)))] = 3;
+        }
+    }
+    tc_mem[TC_LINEAR(TC_MKFP(tc_ds, (u16)(P_CHARS + 243 * 2 + 1)))] |= 2;
+    pan(5, 2, 0);
+    pan(6, 6, 0);
+    pan(7, 3, 0);                               /* attack */
+    pan(7, 3, next1);                           /* bribe, no egg */
+    give(1, 5, new_item(0x31, 0));
+    pan(7, 3, next1);                           /* bribe with the egg */
+    pan(10, 4, 0);
+    pan(10, 4, next1);
+    pan(10, 4, next2);
+    pan(10, 7, next2);                          /* leave, then kill, then free (a member dropped) */
+    pan(10, 7, next1);
+    flags = peek32(TC_MKFP(tc_ds, P_FLAGS)) & ~0x4000000UL;
+    poke32(P_FLAGS, flags);
+    pan(10, 7, 0);
+    pan(12, 5, next1);
+    pan(12, 5, 0);
+    flags = peek32(TC_MKFP(tc_ds, P_FLAGS)) & ~0x6000UL;  /* the menu's rows pressed and hovered */
+    poke32(P_FLAGS, flags);
+    pan(4, 0, click);
+    pan(4, 0, hover);
 }
 
