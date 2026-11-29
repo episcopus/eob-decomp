@@ -883,3 +883,30 @@ Proof: level D is unchanged at 551,316 checkpoints, none different, since the pi
 the dwarf and Armun appear over the view, and all the pictures look right rendered in their levels' colours.
 
 Next is N7c3, the new members' faces from the card.
+
+## N7c3: faces from the card (2026-11-29)
+
+Next up for the CoCo port was faces for the party. The CoCo interface pages have had a place for the four faces from the
+test party, but up to now these faces have been baked in, and faces for party members that have joined since (Taghor and
+Dohrum in N7c1) have been empty.
+
+N7c3 adds a card file for the faces. The six places now each have somewhere to store their face, the first four in the
+interface's page like before, and the fifth and sixth in two of the rules' banks since the interface pages are now full.
+When the face in the place is for a different party member, the rules load the correct face from the new card file,
+which holds all the faces from the game: the nine for the pre-made characters and the sixty for characters made in
+character creation, which N7d will need.
+
+The same file also holds the play screen under the six party blocks, and N7c3 uses it to restore the marble background
+under a block when a party member is dropped, like the PC does by reloading its play screen.
+
+The emulator check revealed a few bugs. The most serious had been there since N7c1: the camp wouldn't open after a
+panel. The panel's copy of the bottom of the screen was 40 columns wide and the camp's copy routine only buffers 22, so
+it wrote over the camp's own code. Copying it in two halves fixed that. Another is that the places for the faces started
+out empty, and the kernel would draw an empty face as 256 lines of garbage, so now the faces are loaded at the boot for
+all party members. And a compiler quirk: CMOC typed a conditional of 128 or 92 as a signed char, so 128 became -128 and
+the background got drawn 192 pixels to the left.
+
+Proof: level D is unchanged at 551,316 checkpoints, none different. In the emulator, after the two panels, Taghor and
+Dohrum show their faces, then the camp's Drop Character drops Dohrum and his place shows the play screen.
+
+Next is N7c4, the portals' animation and the ending.

@@ -925,6 +925,26 @@ if os.getenv("N1_PANELS") then
   end
   pf:close()
 end
+-- (step N7c3) after the panels (six members): Drop Character of member 5 (Dohrum), the camp left: its block emptied
+-- (the play screen under it, from the card), the others' faces read from the card; shot as BOX (looked at), and the
+-- members (H_RUL 139) to panels.txt as "DROP word ..."
+if os.getenv("N1_PANELS") and at.drop then
+  stick(at.camp[1], at.camp[2])          -- (the pointer there first, while the panel's redraws end)
+  emu.wait(3)
+  for _, k in ipairs({"camp", "go", "drop", "fifth", "oexit", "exit"}) do
+    sclick(k)
+  end
+  emu.wait(3)
+  sshot("BOX")
+  sp:write_u8(0x10FB, 139)
+  local w0 = m.time:as_double()
+  while sp:read_u8(0x10FB) ~= 0 and m.time:as_double() - w0 < 20 do emu.wait(0.05) end
+  local w = {}
+  for i = 0, 19 do w[#w + 1] = string.format("%04x", (sp:read_u8(0x1A00 + 2 * i) << 8) | sp:read_u8(0x1A01 + 2 * i)) end
+  local pf = assert(io.open(out .. "/panels.txt", "a"))
+  pf:write("DROP " .. table.concat(w, " ") .. "\n")
+  pf:close()
+end
 -- (step N6) N1_STEST "STATE": the scripts' check (src/rules/script.c r_stest, H_RUL 135), a session of its own
 -- (scripts/n1.sh check runs it after the main one, from the boot): the clock stopped, then on each level (N to it) the
 -- level's maze and wall flags as its pack has them and the party's place, the random state STATE, the check; logged to

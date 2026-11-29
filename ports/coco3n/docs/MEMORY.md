@@ -428,3 +428,19 @@ list's names), free then since no view is drawn.
 N7c2's NPC pictures cannot share $3E with bank 12 (1.3 KB free there, a picture up to 2.9 KB at 4 bits a pixel):
 they are to be drawn before the panel's code is read, or from another page.
 
+## 18. N7c3: the faces' storages (2026-11-29)
+
+No interface page had room for two more portraits (1,026 bytes each; the six shape pages have 63 to 569 bytes free),
+so the fifth and sixth places' storages are constants in banks 4 and 3 (`face4.c`, `face5.c`), which the kernel's
+`ushape` maps at $4000 as it does any shape's page; the first four stay in page $2F. The faces themselves (69) and the
+play screen under each block are on the card (PARTY.BIN). To make room in the rules' variables, the panels' death list
+moved to low RAM ($0380, free while a panel is up).
+
+| Where | Free after N7c3 |
+|---|---|
+| the common bank | 1,478 bytes |
+| bank 3 | 364 |
+| bank 4 | 700 |
+| bank 10 | 618 |
+| bank 12 (the panels) | 821 |
+

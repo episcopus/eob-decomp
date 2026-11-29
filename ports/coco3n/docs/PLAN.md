@@ -1350,7 +1350,7 @@ loads and plays the same. The steps:
 | N7c | the event panels (CallOverlayOp's overlay 5, `CharOverlay` modes 0 to 7: the members who join, the resurrection, the choices), with the portraits read from the card |
 | N7c1 | the panels' rules (modes 0 to 7: CharOverlay's dispatch, the eight panels, SelectMenu, MessagePanel, DrawText in text window 9 with its paging, AddPartyMember's record from the pool, QueueItem, the heal and the resurrection) in an overlay bank read into $3E as the panel opens, TEXT.DAT and the pool's records on the card; the frame, the text and the menus drawn on the CoCo, not yet the NPC's picture nor a new member's face; mode 8 (the portals' animation) runs its random draws without drawing, so the portals' scripts go on (done 2026-11-29) |
 | N7c2 | the NPC pictures (OUTTAKE's cells over the view: DrawCharPortrait), baked in each level's colours and read from the card (done 2026-11-29) |
-| N7c3 | the faces from the card: a member who joins (OUTTAKE's row A0h), and the PLAYFLD picture under an emptied block (Drop Character, ChooseChar) |
+| N7c3 | the faces from the card: a member who joins (OUTTAKE's row A0h), and the PLAYFLD picture under an emptied block (Drop Character, ChooseChar) (done 2026-11-29) |
 | N7c4 | the portals' animation (mode 8, TileAnimation) and the ending (mode 9: EndingAnimation, WinnerPanel, the machine started again) |
 | N7d | the start: the title's menu (LoadGamePanel ovl2:0846: the saved game or a new party) and character creation (overlay 0: CreateCharacter, the race, class, alignment, abilities, portrait and name) |
 | N7e | the exit test: a PC save loads and plays the same, and the CoCo's save goes back to the PC's format (`tools/nsave.py export`) and loads in the PC's game |
@@ -1525,6 +1525,31 @@ three tables (none of the dungeon's bones are theirs: not drawn). Proof: level D
 dwarf on level 4 and Armun on level 5 over the view; the fourteen pictures looked at, rendered from NPCS.BIN in their
 levels' palettes.
 
+**N7c3, done (2026-11-29).** Each of the six places has a portrait storage, which U_PORTS points the kernel at: the
+first four in the interface's page $2F (`nui.py` U_FACE0 to U_FACE3, around the effects' code there), the fifth and
+sixth in banks 4 and 3 (`face4.c`, `face5.c`: 1,026 bytes each, the shapes' format), their entries written when a face
+is first read in. `src/rules/faces.c` (bank 10): as k_member fills a live member's record, its face is read into its
+place's storage when it holds another's (r_ports); at the boot every member's, alive or not (LoadGame cuts each one);
+as it empties a place's record, the play screen under the block is put back on both screens (RedrawMember draws
+nothing for an absent member; the PC reloads PLAYFLD), unless the inventory is up. PARTY.BIN, the card's sixteenth
+file (`nbake.py party_bin`): the baked screen under each block (PLAYFLD in the shared colours there, the same on every
+level), then OUTTAKE's nine faces and CHARGENA's sixty. `rcom.asm k_pcopy` writes bytes into any physical block (mapped
+at $A000 for the copy). k_member's portrait slot is now the member's place (the model's `member_record` too); the model
+cuts every member's face. What it found:
+
+- A fault of N7c1's: the panel's closing copy of the screen's foot was 40 columns wide, and `menu.asm mcopy` copies 8
+  lines at a time through M_BUF (713 bytes, so 22 columns at most), so it wrote over the camp's page from M_BUF to
+  $548D, its code included: after a panel the camp did not open (a press there fell to other nodes). Copied in two
+  halves. N7c1's and N7c2's checks never opened the camp after a panel; this step's does (Drop Character).
+- An empty storage reads as a shape of no width, which `ushape` draws as 256 lines over whatever is there: an entry
+  points at a storage only once a face is in it.
+- CMOC types `(who & 1) ? 128 : 92` as a signed char (128 is -128): the block's x by arithmetic instead.
+
+Proof. Level D unchanged (the host build draws nothing): 551,316 checkpoints the same; `nrules.py sync`: the 15 tables
+the model's. MAME: the faces of Taghor and Dohrum after the two panels, and of the harness's fourth and fifth members
+(their faces read at the boot), every screen the model's (477); then the camp's Drop Character of member 5 (`lua/n1.lua`,
+after N1_PANELS): its place shows the play screen, `nrules.py panels` checks it is gone.
+
 ## 5. How each piece is proven
 
 The project's rule holds here: evidence or it did not happen, and tools write the verdicts.
@@ -1548,7 +1573,7 @@ The project's rule holds here: evidence or it did not happen, and tools write th
 | N4 | the interface: portraits, panels, text and fonts, the pointer (save-under on two screens), the mouse and joystick, the inventory and character screens | the playtests' menus and screens on the CoCo against the host's. Done so far: N4a, the party blocks; N4b, the message window; N4c, the pointer and the mouse; N4d, the inventory; N4e, the character information; N4f, the camp menu's frames and buttons (section 4.4) |
 | N5 | the rules: characters, items, combat, spells, monsters' turns, in native C, with the host build beside the decomp's port | level D passes on the goldens and playtests. First N5.0, the compiler bake-off (section 4.5): CMOC chosen, with its GPLv3 runtime. N5a: the banks (common and switched, farcall), the game state's pages, the kernel's services from C, the page budget; the dice and the first party rules; level D's tool (`tools/nlevd.py`), every checkpoint the same. N5a is done. N5b (section 4.5's table): N5b1 done, the saved game as the state and the kernel's tables from it; N5b2 done, the carried item; N5b3 done, the hands; N5b4 and N5b5 done, the inventory's places and the eat box; N5b6 done, the floor. N5c done: the clock and the timed effects. N5d done: the monsters' turns. N5e's rules done: the party's blows, things in flight (not yet drawn while they fly). N5f's rules done: the spells; the spell panel done. N5g done: the camp's memorizing, praying and resting. N5h done: things in flight, bursts, the cone, the flashes and the flames drawn. Lists 2a and 3a done: the spell panel with the inventory or the information up. N5b7a and N5b7b done: the keys through the nodes, the camp's keys. Deferred: the mouse off (N5b7c), until M3's overlay |
 | N6 | the level scripts (Westwood's bytecode, 26 opcodes), timers, level state | the scripts' effects equal the decomp's on every level. Done (2026-11-28): N6a to N6d (section 4.6) |
-| N7 | camp, rest, saves (native; a host tool imports a PC `EOBDATA.SAV`), character generation | a save from the PC loads and plays the same. Section 4.7's steps: N7a done, the camp's Game Options (Save Game, Load Game, Drop Character, Quit Game); N7b done, Scribe Scrolls; N7c0 done, the harness's checks to a card overlay; N7c1 done, the event panels' rules; N7c2 done, the NPC pictures |
+| N7 | camp, rest, saves (native; a host tool imports a PC `EOBDATA.SAV`), character generation | a save from the PC loads and plays the same. Section 4.7's steps: N7a done, the camp's Game Options (Save Game, Load Game, Drop Character, Quit Game); N7b done, Scribe Scrolls; N7c0 done, the harness's checks to a card overlay; N7c1 done, the event panels' rules; N7c2 done, the NPC pictures; N7c3 done, the faces from the card |
 | N8 | sound (the speaker effects on the DAC, `../coco3/docs/SOUND-STUDY.md`), the intro and the ending (cold, packed) | listened to by the host |
 | N9 | real hardware: HDB-DOS on the SuperIDE, XRoar's and the CoCo's GIME revisions | played on the host's CoCo 3 |
 

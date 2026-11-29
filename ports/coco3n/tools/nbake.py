@@ -1222,6 +1222,31 @@ def npc_rows(cells, view) -> bytes:
     return bytes(out + b"\xFF")
 
 
+# (step N7c3) PARTY.BIN, the card's sixteenth file: for each of the six places, the play screen under its block (64 by 50
+# at x 184 or 256, lines 2, 54 or 106: src/kern/ui.asm umember), as the baked screen has it (PLAYFLD in the interface's
+# solid colours there, the same on every level), 32 bytes a line, four sectors a place; then from sector 24 every face a
+# member can have in the portraits' shape format (tools/nui.py shape_bytes), three sectors each: OUTTAKE's nine (row
+# A0h: portraitIndex -1 to -9, AddPartyMember ovl5:070E) then CHARGENA's sixty (portraitIndex 0 to 59: column
+# (i % 10) * 4, line (i / 10) * 32, LoadGame ovl3:15B9)
+BLOCK_X, BLOCK_Y = (184, 256), (2, 54, 106)
+N_FACES_OUT, N_FACES_GEN = 9, 60
+
+
+def party_bin(screen: bytes, lv) -> bytes:
+    import nui
+    out = bytearray()
+    for who in range(6):
+        x, y = BLOCK_X[who & 1], BLOCK_Y[who >> 1]
+        rows = b"".join(screen[(y + r) * 160 + x // 2:(y + r) * 160 + x // 2 + 32] for r in range(50))
+        out += rows.ljust(4 * 512, b"\0")
+    sheets = (nui.picture("OUTTAKE", lv), nui.picture("CHARGENA", lv))
+    faces = [nui.RleShape(sheets[0], k * 4, 0xA0, 4, 0x20) for k in range(N_FACES_OUT)]
+    faces += [nui.RleShape(sheets[1], (p % 10) * 4, (p // 10) * 32, 4, 0x20) for p in range(N_FACES_GEN)]
+    for f in faces:
+        out += nui.shape_bytes(f).ljust(3 * 512, b"\0")
+    return bytes(out)
+
+
 def bake_level(n: int):
     """level n's pack (image()) and its symbols; a stop is returned as its message (a SystemExit in a pool's
     worker would hang the pool)"""
@@ -1291,6 +1316,7 @@ def cmd_level(a) -> int:
         blocks.append(bytes(PAGE))
         phys.append(k)
     (out / "START.IMG").write_bytes(image(blocks, phys))
+    (out / "PARTY.BIN").write_bytes(party_bin(b.screen, lv))      # (step N7c3)
     with open(out / "ui.inc", "w") as f:
         f.write("* the interface's symbols, from tools/nui.py ui_bake (do not edit)\n")
         for k, v in usym.items():

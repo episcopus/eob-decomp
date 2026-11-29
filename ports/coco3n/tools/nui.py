@@ -660,14 +660,14 @@ class Pictures:
         self.compass = nb.compass_shapes()
         self.portraits = [None] * 6
         sheet = picture("CHARGENA", lv)
-        for i, m in enumerate(g.members):
-            if m.status and m.portrait_index >= 0:
+        for i, m in enumerate(g.members):         # (step N7c3: every member's, alive or not, as the CoCo reads a
+            if m.portrait_index >= 0:              # face into a place whenever its member is: the harness's)
                 p = m.portrait_index
                 self.portraits[i] = RleShape(sheet, (p % 10) * 4, (p // 10) * 32, 4, 0x20)
-        if any(m.status and m.portrait_index < 0 for m in g.members):
+        if any(m.portrait_index < 0 for m in g.members):
             sheet = picture("OUTTAKE", lv)
             for i, m in enumerate(g.members):
-                if m.status and m.portrait_index < 0:
+                if m.portrait_index < 0:
                     self.portraits[i] = RleShape(sheet, -(m.portrait_index + 1) * 4, 0xA0, 4, 0x20)
 
 
@@ -1975,16 +1975,12 @@ def member_record(g: Game, who: int) -> bytes:
     """the fields RedrawMember reads, in the program's party table (src/kern/ui.asm, P_ offsets): status,
     name (11), hp, maxHp, m1E, lastDamage, lastAction 0 and 1, the hands' icons (NO_ITEM: empty), CanUseHand
     for each hand (the rules' answer: kept with the state until N5 computes it), effectFlags' low word,
-    mDF, mE0, the portrait's slot: (step N7a) the slot of the interface's portraits (U_PORTS, the fixture's party)
-    whose portraitIndex is the member's (src/rules/sync.c k_member, g_ports), the last that is"""
+    mDF, mE0, the portrait's slot: (step N7c3) the member's place's (U_PORTS: the face read into the place's storage
+    from the card when it is another's, src/rules/faces.c)"""
     m = g.members[who]
     if not m.status & 1:
         return bytes(MEMBER)
-    fixture = (REPO / "eob" / "EOBDATA.SAV").read_bytes()
-    port = who
-    for k in range(6):
-        if fixture[243 * k + 1] and s8(fixture[243 * k + 0x22]) == m.portrait_index:
-            port = k
+    port = who                                  # (step N7c3) each place's own storage, its member's face read into it
     icons = []
     for hand in (0, 1):
         item = m.items[hand]
@@ -2105,7 +2101,17 @@ def ui_bake(lv, save: bytes, top, bottom, view, play: bytes, screen: bytes):
     addr = SHAPE_BASE + len(pages[3])
     pages[3] += bgs
     sym["U_BGPAGE"], sym["U_BG0"], sym["U_BG1"] = PHYS_UI + 4, addr, addr + 1600
-    put("U_PORTS", b"".join(place(sh, 4) if sh else b"\0\0\0" for sh in pics.portraits))
+    # (step N7c3) a portrait's storage for each of the first four places, the fixture's member's face in it (blank when
+    # none); the fifth's and sixth's are in the rules' banks (src/rules/faces.c), whose entries the
+    # rules write at the boot. The rules read faces into them from the card (PARTY.BIN, tools/nbake.py party_bin)
+    blank = RleShape(bytes(W * 32), 0, 0, 4, 0x20)
+    ports = [place(sh if g.members[k].status else blank, 4) for k, sh in enumerate(pics.portraits[:4])]
+    if len({e[0] for e in ports}) != 1:
+        raise SystemExit("nui: the four portraits' storages are not in one page")
+    sym["U_FACEBK"] = ports[0][0]
+    for k, e in enumerate(ports):             # (around the effects' code in that page: not one after the other)
+        sym["U_FACE%d" % k] = struct.unpack(">H", e[1:])[0]
+    put("U_PORTS", b"".join(ports) + b"\0\0\0" * 2)
     # (step N5h) the three flash frames (gFlashFrames: DECORATE's (29, 0), (31, 0), (33, 0), 16 by 16), in the effects'
     # page, which draws them (src/kern/fx.asm, ushape: FlashPartyMembers, FlashViewDamage)
     put("U_FLASH", b"".join(place(nslots.Shape(picture("DECORATE", lv), x, 0, 2, 0x10), FX_PAGE)

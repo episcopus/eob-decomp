@@ -9,7 +9,7 @@
 
         SECTION com_code
         EXPORT  farcall,_k_msg,_k_pointer,_k_items,_k_end,_k_view_now,_r_boot,_k_spell_panel,_k_spell_unpanel,MUL168
-        EXPORT  _k_camp,_k_blocks,_k_mread,_k_fx,_k_clrview,_k_mask,_k_pointer_off,_k_pointer_on,_k_rsec,_k_wsec
+        EXPORT  _k_camp,_k_blocks,_k_mread,_k_fx,_k_clrview,_k_mask,_k_pointer_off,_k_pointer_on,_k_rsec,_k_wsec,_k_pcopy
 
 * farcall: X = an entry of a switched bank's head, B = that bank (its physical block). On the stack, the caller's
 * return, then its arguments. The caller's bank and return go to farcall's own stack (R_BSTK), so the callee
@@ -252,6 +252,31 @@ _k_clrview pshs u
 _k_mask ldx     2,s
         ldy     #LOWC+6
         jmp     kserv
+
+* k_pcopy(block, off, src, n) (step N7c3): n bytes from src to physical block `block` at offset off (of its 8 KB; on
+* into the next block past it), the block and the next mapped at $A000 and $C000 for the copy, where the game state
+* is, then the state again (the interrupts touch only the direct page and the GIME); src must not be in the state's
+* pages. The faces into their storages, the play screen under an emptied block (src/rules/faces.c)
+_k_pcopy pshs   u,y
+        lda     7,s                     the block
+        sta     $FFA5
+        inca
+        sta     $FFA6
+        ldd     8,s
+        anda    #$1F
+        addd    #$A000
+        tfr     d,x
+        ldu     10,s
+        ldy     12,s
+        beq     @x
+@l      lda     ,u+
+        sta     ,x+
+        leay    -1,y
+        bne     @l
+@x      ldd     #PHYS_STATE*256+PHYS_STATE+1
+        sta     $FFA5
+        stb     $FFA6
+        puls    u,y,pc
 
 * k_pointer_off, k_pointer_on: the pointer off the screen on view, and on it again (fx.asm's ops 2 and 3)
 _k_pointer_off ldx #fxoff

@@ -49,17 +49,19 @@ u8 r_w9col, r_w9row, r_w9a1;                    /* gRegions[9]'s cursor and text
 s16 r_pcx, r_pcy, r_pclx, r_pcly;               /* gCursorX, gCursorY, gClickX, gClickY at the last key */
 static u8 t_col, t_row, t_a1;                   /* gTextCol, gTextRow, gTextAttr1 while window 9 is the window */
 static s8 r_res_pool;                           /* gResurrectedPoolChar (ds:EFC6) */
-static s16 r_dlist[20];                         /* gDeathList (ds:F4E6), gDeathListCount (ds:DDE0): at most 20 here
-                                                   (QUIRK ovl5:0BBE: the PC's list has no limit, its picker's names 20) */
-static u8 r_dcount;
+static u8 r_dcount;                             /* gDeathListCount (ds:DDE0); gDeathList (ds:F4E6) r_dlist, at most
+                                                   20 here (QUIRK ovl5:0BBE: the PC's list has no limit, its picker's
+                                                   names 20) */
 
 #ifdef RULES_HOST
 static char p_line[82], p_word[82];
 static char p_names[220];
+static s16 r_dlist[20];
 #else
 #define p_line ((char *)0x0200)                 /* (low RAM the view's draw lists use, free while a panel is up) */
 #define p_word ((char *)0x0252)
 #define p_names ((char *)0x02A4)
+#define r_dlist ((s16 *)0x0380)                 /* (step N7c3: out of the rules' variables, which N7c3 needed) */
 #define BUF ((u8 *)0x0400)
 #define K_CON ((u8 *)0x1FA1)                    /* the camp's loop up (src/kern/inv.asm c_on): a press is the loop's
                                                    (ptr.asm pdisp), a key too, and kkey maps the camp's page back */
@@ -1034,7 +1036,11 @@ void r_panel(u8 mode)
     r_w9a1 = t_a1;
 #ifndef RULES_HOST
     *K_CON = 0;
-    c_copy(0, 0, 0x79, 40, 0x4F);               /* (the foot, lines 79h to C7h, from the hidden screen) */
+    c_copy(0, 0, 0x79, 20, 0x4F);               /* (the foot, lines 79h to C7h, from the hidden screen, in two
+                                                   halves: menu.asm mcopy takes 8 lines at a time through M_BUF,
+                                                   713 bytes, so a copy is at most 22 columns wide; step N7c3: a
+                                                   40-column copy here wrote over the camp's code) */
+    c_copy(0, 20, 0x79, 20, 0x4F);
     c_fill(SHOWN, 0x0C, 8, 179, 279, 196);      /* the message window as PLAYFLD has it, on both screens */
     c_fill(HIDDEN, 0x0C, 8, 179, 279, 196);
 #endif
@@ -1042,6 +1048,8 @@ void r_panel(u8 mode)
         r_redraw(i);
     }
 #ifndef RULES_HOST
+    r_post();                                   /* (step N7c3) the floor's lists, which QueueItem and SurrenderPanel
+                                                   changed, for that view (r_tovl 2: posted after the panel's bank) */
     *K_VIEWDIRTY = 1;                           /* (DrawViewFrame draws it at once, gViewDirty 0 after: here the
                                                    kernel's next pass does) */
 #else

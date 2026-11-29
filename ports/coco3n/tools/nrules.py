@@ -42,14 +42,14 @@ BANKS = (
     ("com", 0x1F, 0x8000, ("dice", "kern", "campc", "gcampc", "gkeys", "gposx"), ("rcom",)),
     ("b1", 0x1E, 0x6000, ("party", "items", "sync", "gdata"), ()),
     ("b2", 0x1D, 0x6000, ("names", "gnames", "inv", "camp", "gcamp"), ()),
-    ("b3", 0x1C, 0x6000, ("floor", "gfloor", "clock", "enter", "fly", "gfly"), ()),
-    ("b4", 0x1B, 0x6000, ("monst", "gmons", "mlevel"), ()),
+    ("b3", 0x1C, 0x6000, ("floor", "gfloor", "clock", "enter", "fly", "gfly", "face5"), ()),
+    ("b4", 0x1B, 0x6000, ("monst", "gmons", "mlevel", "face4"), ()),
     ("b5", 0x3E, 0x6000, ("slots", "gslots", "rest", "select"), ()),
     ("b6", 0x3B, 0x6000, ("combat", "flight", "gcombat"), ()),
     ("b7", 0x3C, 0x6000, ("spells", "gspell"), ()),
     ("b8", 0x3D, 0x6000, ("spellhit", "gspell2", "flash", "gflash", "keys"), ()),
     ("b9", 0x1A, 0x6000, ("script", "spellui"), ()),   # (step N7b: the spell panel from bank 2)
-    ("b10", 0x27, 0x6000, ("burst", "gburst", "wall", "gwall", "save", "scribe"), ()),
+    ("b10", 0x27, 0x6000, ("burst", "gburst", "wall", "gwall", "save", "scribe", "faces"), ()),
     ("b11", 0x3E, 0x6000, ("tests", "stest"), ()),     # (step N7c0) the harness's checks: TESTS.BIN, read into $3E
     ("b12", 0x3E, 0x6000, ("panels", "gpanel"), ("pblit",)),   # (step N7c1) the event panels: PANELS.BIN, into $3E
 )
@@ -387,13 +387,8 @@ def gdata() -> str:
     dg = nslots.dg()
     feel_end = dg.index(b"\0\0", 0x3893) + 2
     lst = lambda v: ", ".join(str(x) for x in v)      # noqa: E731
-    # (step N7a) the portraits the interface's page holds (tools/nui.py U_PORTS, from the fixture's party): each
-    # entry's portraitIndex (+22h), 7Fh for an empty one, so k_member finds a member's by its index
-    save = (ROOT.parent.parent / "eob" / "EOBDATA.SAV").read_bytes()
-    ports = [(save[243 * k + 0x22] ^ 0x80) - 0x80 if save[243 * k + 1] else 0x7F for k in range(6)]
     return ("/* gdata.c: written by tools/nrules.py gdata from the game's files (do not edit, never commit) */\n"
             '#include "rules.h"\n\n'
-            + "const s8 g_ports[6] = {%s};\n" % lst(ports)
             + "const u8 g_item_types[%d][16] = {\n%s\n};\n" % (n, "\n".join(rows))
             + "const u8 g_ntypes = %d;\n" % n
             + "const s8 g_class_bits[15] = {%s};\n" % lst(bits)
@@ -908,8 +903,13 @@ def gwall() -> str:
     blob = b"".join(n + b"\0" for n in names)
     at = [sum(len(n) + 1 for n in names[:k]) for k in range(33)]
     lst = lambda w: ", ".join(str(x) for x in w)      # noqa: E731
+    # (step N7a, in bank 10 since step N7c3) the faces the interface's storages hold as baked (tools/nui.py U_FACE0,
+    # the fixture's party): each place's portraitIndex (+22h), 7Fh for an empty one (src/rules/faces.c r_party_boot)
+    save = (ROOT.parent.parent / "eob" / "EOBDATA.SAV").read_bytes()
+    ports = [(save[243 * k + 0x22] ^ 0x80) - 0x80 if save[243 * k + 1] else 0x7F for k in range(6)]
     return ("/* gwall.c: written by tools/nrules.py gdata from the game's files (do not edit, never commit) */\n"
             '#include "rules.h"\n\nconst s16 g_force_roll[36] = {%s};\n' % ", ".join(str(x) for x in v)
+            + "const s8 g_ports[6] = {%s};\n" % ", ".join(str(x) for x in ports)
             + "const s8 g_w_view_to_cell[16] = {%s};\n" % ", ".join(str(x) for x in vtc)
             + "const u8 g_mnames[%d] = {%s};\n" % (len(blob), lst(blob))
             + "const u16 g_mnames_at[33] = {%s};\n" % lst(at))
@@ -956,8 +956,16 @@ def glevel(o: Path) -> str:
             got[m.group(1)] = int(m.group(2), 16)
     if set(got) != set(want):
         raise SystemExit("nrules: %s has no %s" % (o / "level.inc", ", ".join(sorted(set(want) - set(got)))))
-    return ("/* glevel.h: written by tools/nrules.py gdata from the baker's level.inc (do not edit) */\n"
-            + "".join("#define %s 0x%04X\n" % (k, got[k]) for k in want))
+    # (step N7c3) and the interface's (O/ui.inc): the portraits' directory and the first four places' storages
+    uwant = ("PHYS_UI", "U_PORTS", "U_FACEBK", "U_FACE0", "U_FACE1", "U_FACE2", "U_FACE3")
+    for ln in (o / "ui.inc").read_text().splitlines():
+        m = re.match(r"(\w+)\s+EQU\s+\$([0-9A-Fa-f]+)", ln)
+        if m and m.group(1) in uwant:
+            got[m.group(1)] = int(m.group(2), 16)
+    if not set(uwant) <= set(got):
+        raise SystemExit("nrules: %s has no %s" % (o / "ui.inc", ", ".join(sorted(set(uwant) - set(got)))))
+    return ("/* glevel.h: written by tools/nrules.py gdata from the baker's level.inc and ui.inc (do not edit) */\n"
+            + "".join("#define %s 0x%04X\n" % (k, got[k]) for k in want + uwant))
 
 
 # (step N7c1) the event panels (src/rules/panels.c, bank 12): their menus (far pointers into DGROUP), each in the
@@ -1303,6 +1311,13 @@ def cmd_panels(path: str) -> int:
     bad, seen = [], set()
     for ln in Path(path).read_text().splitlines():
         p = ln.split()
+        if p[0] == "DROP":                      # (step N7c3) Drop Character of member 5 after them: not alive
+            w = [int(x, 16) for x in p[1:]]
+            if w[2 + 3 * 5] & 1:
+                bad.append("member 5 is alive after Drop Character")
+            print("nrules: Drop Character on the CoCo: member 5 %s" % ("still there" if w[17] & 1 else "dropped"))
+            seen.add("drop")
+            continue
         lv, w = int(p[0]), [int(x, 16) for x in p[1:]]
         flags = (w[0] << 16) | w[1]
         names = [bytes([w[3 + 3 * i] >> 8, w[3 + 3 * i] & 0xFF, w[4 + 3 * i] >> 8, w[4 + 3 * i] & 0xFF])
@@ -1318,8 +1333,8 @@ def cmd_panels(path: str) -> int:
             bad.append("after level %d's panel the game flags are %08x, without %x" % (lv, flags, f))
         print("nrules: the panel on level %d on the CoCo: the party %s, the game flags %08x" % (
             lv, ", ".join(n.rstrip(b"\0").decode("latin-1") for n, a in zip(names, alive) if a), flags))
-    if seen != set(want):
-        bad.append("the panels' records are for levels %s" % sorted(seen))
+    if seen != set(want) | {"drop"}:
+        bad.append("the panels' records are for %s" % sorted(str(x) for x in seen))
     for b in bad:
         print("nrules: the panels on the CoCo: " + b)
     return 1 if bad else 0

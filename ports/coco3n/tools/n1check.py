@@ -43,6 +43,8 @@ SCRIBE = "0:0:1 0:1:2"
 PANELS = "4:432:0:66,2B 5:335:1:"
 SCRIPT_DRAWN = {
     (9, 445): "the thieves' hall trap: level 9's script at 1011h (cell 445, on entering) throws a dart from cell 413",
+    (5, 335): "Armun's panel (GiveItemPanel's QueueItem: six rations and the medallion on the party's cell), which the "
+              "model's floor, the save's, lacks (step N7c3)",
 }
 MSG_LINES, MSG_BYTES = range(176, 200), 144     # the message window and its frame: x 0 to 287 (nui.MSG_AREA)
 
@@ -403,7 +405,8 @@ def saves_spec():
     """(step N7a) lua/n1.lua's N1_SAVES and N1_QUIT, "name=jx,jy ...": the stick's readings nearest the centres of the
     camp's icon (camp), Game Options (go), Load Game (load), Save Game (save), Quit Game (quit), the Game Options' Exit
     (oexit), the Camp's Exit (exit), and the yes/no box's Yes and No (yes, no: menu 5, buttons 32 and 33); (step N7b)
-    Scribe Scrolls (scribe), member 3's portrait (mage) and the scroll list's first row (row)"""
+    Scribe Scrolls (scribe), member 3's portrait (mage) and the scroll list's first row (row); (step N7c3) Drop
+    Character (drop) and member 5's portrait (fifth)"""
     import nui
 
     def reach(x0, y0, x1, y1):
@@ -427,6 +430,10 @@ def saves_spec():
     # (step N7b) member 3's block in the member picker (its portrait) and Scribe Scrolls' first row (x 8, line 32h)
     out.append("mage=%d,%d" % reach(264, 65, 296, 90))
     out.append("row=%d,%d" % reach(8, 0x32, 0xB0, 0x3A))
+    # (step N7c3) Drop Character (button 9) and member 5's block in the member picker (its portrait)
+    d = defs[9]
+    out.append("drop=%d,%d" % reach(d.x, d.y, d.x + d.w, d.y + d.h))
+    out.append("fifth=%d,%d" % reach(264, 117, 296, 142))
     return " ".join(out)
 
 

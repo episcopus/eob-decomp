@@ -463,7 +463,7 @@ void r_sound_now(u8 sound);                     /* (step N6d) the clock after th
 #endif
 extern const s16 g_force_roll[36];
 extern const s8 g_w_view_to_cell[16];
-extern const s8 g_ports[6];                     /* (step N7a, bank 1) each portrait's portraitIndex (U_PORTS) */
+extern const s8 g_ports[6];                     /* (step N7a; bank 10 since N7c3) the baked faces' portraitIndex */
 /* (step N7a) save.c (bank 10): the camp's Game Options; the card's sectors (src/kern/ide.asm card_read, card_write:
    0, or the card's status) */
 void r_reset_level(void);
@@ -547,7 +547,15 @@ extern const u8 g_pntypes;
 #ifdef RULES_HOST
 extern const u8 g_pdat[];
 #endif
-void r_remove_member(u8 who);                 /* (step N7c0) the harness's checks in bank 11 (tests.c) */
+void r_remove_member(u8 who);
+/* (step N7c3) faces.c (bank 10): the faces' storages and the emptied places; face4.c (bank 4) and face5.c (bank 3):
+   the fifth and sixth places' storages; k_pcopy (rcom.asm): bytes into a physical block */
+void r_member_art(u8 who);
+void r_party_boot(void);
+extern u8 r_ports[6], r_bgdone[6];
+u16 r_face4_at(void);
+u16 r_face5_at(void);
+void k_pcopy(u8 block, u16 off, const u8 *src, u16 n);                 /* (step N7c0) the harness's checks in bank 11 (tests.c) */
 extern u8 r_tovl, r_tpost;                      /* a check of bank 11 running; a post due (kern.c r_test) */
 void k_msg(const char *s);
 void k_pointer(u8 icon);
