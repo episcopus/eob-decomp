@@ -1044,6 +1044,7 @@ def gpanel() -> str:
             + "const s8 g_pvtc[16] = {%s};\n" % lst(nslots.sbytes(0x1A1B, 16))
             + "const u8 g_pbones[%d] = {%s};\n" % (len(bones), lst(bones))
             + "const u8 g_pntypes = %d;\n" % nt
+
             + "#ifdef RULES_HOST\nconst u8 g_pdat[%d] = {%s};\n#endif\n" % (len(dat), lst(dat)))
 
 

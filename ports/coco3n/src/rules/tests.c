@@ -15,6 +15,7 @@ u16 r_htest(u8 code, u16 *buf)
 #ifndef RULES_HOST
     struct ItemRecord *rec;
     u8 i;
+    u16 k;
 
     if (code == 136) {
         return r_gtest(buf);
@@ -24,6 +25,19 @@ u16 r_htest(u8 code, u16 *buf)
         rec->type = 0x22;
         rec->value = (s8)buf[2];
         k_inv((u8)buf[0]);
+        return 0;
+    }
+    if (code == 141) {                          /* (step N7c4) a free item record made one of type buf[0] and value
+                                                   buf[1] (a portal's stone, lua/n1.lua N1_PORTAL); buf[0] its index */
+        for (k = 1; k < 500; k++) {
+            if (G->items[k].key == -1) {
+                G->items[k].type = (s8)buf[0];
+                G->items[k].value = (s8)buf[1];
+                G->items[k].key = 0;
+                buf[0] = k;
+                return 0;
+            }
+        }
         return 0;
     }
     if (code == 139) {                          /* (step N7c1) gGameFlags, then each member's status and its name's

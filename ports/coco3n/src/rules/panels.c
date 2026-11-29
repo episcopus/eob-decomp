@@ -67,7 +67,8 @@ static s16 r_dlist[20];
                                                    (ptr.asm pdisp), a key too, and kkey maps the camp's page back */
 static u32 p_lba, n_lba;                        /* PANELS.DAT's and (step N7c2) NPCS.BIN's first sectors */
 static u32 p_cur;                               /* the card's sector BUF holds (FFFFFFFFh none) */
-void r_npc_row(u8 y, u8 xb, u8 n);              /* (pblit.asm) */
+void r_npc_row(u8 y, u8 xb, u8 n, const u8 *src);   /* (pblit.asm) */
+void r_opaque_row(u8 y, u8 xb, u8 n, const u8 *src);
 
 /* a card file's byte at `at` from its first sector `base`, through BUF */
 static u8 c_byte(u32 base, u16 at)
@@ -188,30 +189,75 @@ s16 r_pkey(void)
    screen, where r_panel saved it), then the mode's picture (NPCS.BIN, tools/nbake.py npc_pictures: OUTTAKE's cells in
    the level's dither), mode 2's with the pool's character picked (gResurrectedPoolChar 0 to 5); a line at a time
    (pblit.asm), the pointer off meanwhile */
+#ifndef RULES_HOST
+/* a picture's lines from the card (its first sector `lba`, its offset there `at`): (line, first byte, count, then
+   (mask, pixels) pairs, or with the count's 80h the pixels alone), FFh the end; read a sector at a time into BUF and
+   each line drawn from there (step N7c4: a byte at a time through c_byte was too slow for the portals' frames; a
+   line across two sectors put together in p_line); the caller puts the pointer off meanwhile */
+static const u8 *s_p;
+static u16 s_left;
+static u32 s_lba;
+
+static u8 s_byte(void)
+{
+    if (s_left == 0) {
+        k_rsec(BUF, s_lba++);
+        s_p = BUF;
+        s_left = 512;
+    }
+    s_left--;
+    return *s_p++;
+}
+
+static void draw_rows(u32 lba, u16 at)
+{
+    const u8 *src;
+    u16 k, size;
+    u8 y, xb, n, op;
+
+    s_lba = lba + (at >> 9);
+    k_rsec(BUF, s_lba++);
+    p_cur = 0xFFFFFFFFUL;                       /* (BUF no longer c_byte's sector) */
+    s_p = BUF + (at & 511);
+    s_left = 512 - (at & 511);
+    for (;;) {
+        y = s_byte();
+        if (y == 0xFF) {
+            break;
+        }
+        xb = s_byte();
+        n = s_byte();
+        op = n & 0x80;
+        n &= 0x7F;
+        size = op ? (u16)n : (u16)n * 2;
+        if (s_left >= size) {
+            src = s_p;
+            s_p += size;
+            s_left -= size;
+        } else {
+            for (k = 0; k < size; k++) {
+                p_line[k] = (char)s_byte();
+            }
+            src = (const u8 *)p_line;
+        }
+        if (op) {
+            r_opaque_row(y, xb, n, src);
+        } else {
+            r_npc_row(y, xb, n, src);
+        }
+    }
+}
+#endif
+
 static void portrait(u8 mode)
 {
 #ifndef RULES_HOST
-    u16 at, k;
-    u8 y, xb, n;
-
     c_copy(0, 0, 0, 22, 120);
     if (mode == 2 && r_res_pool >= 0 && r_res_pool < 6) {
         mode = (u8)(8 + r_res_pool);
     }
-    at = (u16)(c_byte(n_lba, 2 * mode) | (u16)c_byte(n_lba, 2 * mode + 1) << 8);
     k_pointer_off();
-    for (;;) {
-        y = c_byte(n_lba, at++);
-        if (y == 0xFF) {
-            break;
-        }
-        xb = c_byte(n_lba, at++);
-        n = c_byte(n_lba, at++);
-        for (k = 0; k < (u16)n * 2; k++) {
-            p_line[k] = (char)c_byte(n_lba, at++);
-        }
-        r_npc_row(y, xb, n);
-    }
+    draw_rows(n_lba, (u16)(c_byte(n_lba, 2 * mode) | (u16)c_byte(n_lba, 2 * mode + 1) << 8));
     k_pointer_on();
 #else
     (void)mode;
@@ -1056,3 +1102,81 @@ void r_panel(u8 mode)
     *K_VIEWDIRTY = 0;
 #endif
 }
+
+#ifndef RULES_HOST
+/* a word of a card file (little-endian) */
+static u16 c_word(u32 lba, u16 at)
+{
+    return (u16)(c_byte(lba, at) | (u16)c_byte(lba, at + 1) << 8);
+}
+
+/* picture k of the level's portal (tools/nbake.py portal_block: its first sector, a word at 2k of the block's) */
+static u32 p_base;
+
+static void portal_pic(u8 k)
+{
+    draw_rows(p_base + c_word(p_base, (u16)k * 2), 0);
+}
+
+/* WaitTicks: n of the PC's ticks, at 18.2 a second, 10/3 of the CoCo's frames (K_FRAMES, the vertical borders'),
+   counted from t0 (the step's start: the CoCo's drawing takes most of them, the PC's next to none) */
+static void wait_ticks(u16 t0, u8 n)
+{
+    u16 f;
+
+    f = (u16)n * 10 / 3;
+    while ((u16)(*K_FRAMES - t0) < f) {
+    }
+}
+#endif
+
+/* (step N7c4) TileAnimation (ovl5:1204, CallOverlayOp 8): the portal's first state (block 0, the two strips 0, the
+   frame's first picture) over the view (here at once: the PC dissolves it in, ShuffleGrid ovl5:1E1B, whose random
+   draws script.c makes), 1Eh ticks, then gPortalAnimScript's pairs (ds:7C32, on the card after the portals' table, to
+   a negative byte): the blocks and strips of the first, the frame of the second (0 the first state's), 2 ticks each. The pictures
+   in the level's dither from the card (NPCS.BIN after the NPCs': the level's block, tools/nbake.py portal_block). Not
+   yet: the sounds (N8) */
+void r_portal(void)
+{
+#ifndef RULES_HOST
+    u32 first;
+    u16 sc, lvl, t0;
+    s8 i, li;
+    u8 f, lf;
+
+    n_lba = file_lba(14);
+    p_cur = 0xFFFFFFFFUL;
+    first = n_lba + c_word(n_lba, 28);
+    lvl = c_word(first, (u16)G->hdr.curLevel * 2);
+    if (lvl == 0) {
+        return;
+    }
+    p_base = first + lvl;
+    k_pointer_off();
+    portal_pic(0);
+    portal_pic(5);
+    portal_pic(10);
+    portal_pic(15);
+    wait_ticks(*K_FRAMES, 0x1E);
+    li = 0;
+    lf = 15;
+    for (sc = 64; (i = (s8)c_byte(first, sc)) >= 0; sc += 2) {
+        t0 = *K_FRAMES;
+        if (i != li) {                          /* (a picture as the last step drew it is not drawn again) */
+            portal_pic((u8)i);
+            portal_pic((u8)(5 + i));
+            portal_pic((u8)(10 + i));
+            li = i;
+        }
+        f = (u8)(15 + (s8)c_byte(first, sc + 1));
+        if (f != lf) {
+            portal_pic(f);
+            lf = f;
+        }
+        wait_ticks(t0, 2);
+    }
+    k_pointer_on();
+    *K_VIEWDIRTY = 1;
+#endif
+}
+

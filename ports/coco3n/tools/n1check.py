@@ -37,6 +37,10 @@ STAIRS = ("1:753:1:UP,F1,F1,UP", ((2, 755, 1), (2, 755, 0), (2, 755, 3), (1, 753
 # (step N7b) lua/n1.lua's N1_SCRIBE: member 0's two hands made scrolls of spells 1 and 2 (Armor, Burning Hands), which
 # member 3's book (the fixture's 26Ch) lacks
 SCRIBE = "0:0:1 0:1:2"
+# (step N7c4) the portal the main session opens (lua/n1.lua N1_PORTAL: level, the cell before it, the facing, the stone's
+# type and value): level 2's (cell 39's south face, wall type 68; its script at 1B3Eh: a stone of type 37 value 7 held,
+# CallOverlayOp 8, then LOAD LEVEL 7, cell 910, facing 3)
+PORTAL = "2:71:0:37:7"
 # (step N7c1) the event panels the main session opens (lua/n1.lua N1_PANELS: level, the panel's cell, the facing, the
 # keys): level 4's injured dwarf (TemplePanel: Talk, then the confirm keys: Tend his wounds, yes, Taghor joins);
 # level 5's Armun (GiveItemPanel: Hear proposal, Help him, yes, Dohrum joins; the script asks the party to face 1)
@@ -302,7 +306,7 @@ def main(argv) -> int:
         elif prev is not None and not name.endswith(("POKE.png", "DOOR.png", "MONS.png", "PARTY.png", "TEXT.png", "CARRY.png",
                                                        "INV.png", "INVX.png", "MTEST.png", "FLY.png", "BURST.png", "FLASH.png", "KEY.png",
                                                        "STAIRS.png", "WALL.png", "WALLAT.png", "SAVED.png",
-                                                       "MOVED.png", "LOADED.png", "QUITNO.png", "SCRIBED.png", "PANELED.png")):
+                                                       "MOVED.png", "LOADED.png", "QUITNO.png", "SCRIBED.png", "PANELED.png", "PORTALED.png")):
             key = name.split("-", 1)[1][:-4]
             want = expect_move(levels[prev[0]].lv, prev[1], prev[2], key, levels[prev[0]].decor.mons.recs)
             if want != (n, cell, d):
@@ -358,7 +362,7 @@ def main(argv) -> int:
         box = [320, 200, -1, -1]
         view_only = name.endswith(("MTEST.png", "FLY.png", "BURST.png", "STAIRS.png", "WALL.png", "WALLAT.png",
                                    "SAVED.png", "MOVED.png", "LOADED.png", "QUITNO.png", "SCRIBED.png",
-                                   "PANELED.png"))   # (step N5d) the monsters' check: its view (the party's blocks and the
+                                   "PANELED.png", "PORTALED.png"))   # (step N5d) the monsters' check: its view (the party's blocks and the
         for y in range(120 if view_only else 200):  # messages are the clock's and the monsters' checks', not modelled)
             for x in range(176 if view_only else 320):
                 b = g[y * 160 + x // 2]
@@ -435,6 +439,33 @@ def saves_spec():
     out.append("drop=%d,%d" % reach(d.x, d.y, d.x + d.w, d.y + d.h))
     out.append("fifth=%d,%d" % reach(264, 117, 296, 142))
     return " ".join(out)
+
+
+def portal_spec():
+    """(step N7c4) PORTAL and the stick's reading nearest the middle of the portal's wall's rectangle (its type's first,
+    as the CoCo bakes them: tools/nrules.py walltab): level:cell:dir:type:value:jx,jy"""
+    import nui
+    import nrules
+    import nslots
+    n, cell, d = (int(v) for v in PORTAL.split(":")[:3])
+    lv = nb.Level(n)
+    k = lv.side(nslots.view_cells(cell, d)[13], (d + 2) & 3)
+    wt = nrules.walltab(n)
+    p = 256
+    while wt[p] or wt[p + 1]:
+        if wt[p] == k:
+            break
+        p += 2 + 4 * wt[p + 1]
+    x0, y0, x1, y1 = wt[p + 2:p + 6]
+    best = None
+    for jx in range(64):
+        for jy in range(64):
+            x, y = nui.stick_pointer(jx, jy)
+            if x0 <= x <= x1 and y0 <= y <= y1:
+                dd = (2 * x - x0 - x1) ** 2 + (2 * y - y0 - y1) ** 2
+                if best is None or dd < best[0]:
+                    best = (dd, jx, jy)
+    return "%s:%d,%d" % (PORTAL, best[1], best[2])
 
 
 def walls_spec():
@@ -838,6 +869,9 @@ if __name__ == "__main__":
         sys.exit(0)
     if sys.argv[1:2] == ["panels"]:
         print(PANELS)
+        sys.exit(0)
+    if sys.argv[1:2] == ["portal"]:
+        print(portal_spec())
         sys.exit(0)
     if sys.argv[1:2] == ["stairs"]:
         print(STAIRS[0])

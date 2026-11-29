@@ -533,6 +533,7 @@ u16 r_htest(u8 code, u16 *buf);
    colour kept between panels (set at the boot); WaitKeyEvent (the CoCo's; the host build's the PC's, recorded), the
    pointer and the press's place at the last key; gpanel.c's tables (tools/nrules.py gpanel) */
 void r_panel(u8 mode);
+void r_portal(void);                            /* (step N7c4) TileAnimation */
 extern u8 r_w9col, r_w9row, r_w9a1;
 s16 r_pkey(void);
 extern s16 r_pcx, r_pcy, r_pclx, r_pcly;

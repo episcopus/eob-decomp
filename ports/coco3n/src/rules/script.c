@@ -831,8 +831,8 @@ static void op(u8 o)
     case 0xE6:                                  /* CallOverlayOp (CharOverlay ovl5:1A82). 10, the manual's word
                                                    (FindWordPanel ovl2:09ED, on level 1's stairs), is not asked on the
                                                    CoCo: its pick is drawn, as if answered. (Step N7c1) 8, the portals'
-                                                   animation (TileAnimation ovl5:1204): its random draws only
-                                                   (ShuffleGrid's, 90h columns and 68h rows), nothing drawn (N7c4); 0
+                                                   animation (TileAnimation ovl5:1204): its random draws (ShuffleGrid's,
+                                                   90h columns and 68h rows), then (step N7c4) drawn: panels.c; 0
                                                    to 7 the panels (panels.c, bank 12, read from the card into $3E;
                                                    the floor's post waits meanwhile, kern.c r_tovl); the host build's
                                                    scripts stop there instead, level D comparing the panel's own O
@@ -849,6 +849,18 @@ static void op(u8 o)
             for (i = 0; i < 0x68; i++) {
                 r_range(0, 0x67);
             }
+#ifndef RULES_HOST
+            if (!r_stest_on) {                  /* (step N7c4) drawn: panels.c r_portal (bank 12) */
+                k_camp(povl);
+                r_tovl = 2;
+                r_portal();
+                r_tovl = 0;
+                if (r_tpost) {
+                    r_tpost = 0;
+                    r_post();
+                }
+            }
+#endif
             break;
         }
 #ifndef RULES_HOST

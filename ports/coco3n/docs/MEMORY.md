@@ -444,3 +444,9 @@ moved to low RAM ($0380, free while a panel is up).
 | bank 10 | 618 |
 | bank 12 (the panels) | 821 |
 
+## 19. N7c4a: the portals' animation (2026-11-29)
+
+No memory: the portals' pictures (580 KB for ten levels) are on the card in NPCS.BIN and drawn a line at a time from
+the card's sector buffer. The card's directory is full (sixteen files), so later data goes into an existing file. Bank
+12 (the panels and the portals) has 80 bytes free; the rules' variables 6,380 bytes of the 6,400.
+

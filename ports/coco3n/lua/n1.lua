@@ -945,6 +945,60 @@ if os.getenv("N1_PANELS") and at.drop then
   pf:write("DROP " .. table.concat(w, " ") .. "\n")
   pf:close()
 end
+-- (step N7c4) N1_PORTAL "level:cell:dir:type:value:jx,jy": a portal (tools/n1check.py PORTAL): N to the level, the party set on
+-- the cell before it (H_PLACE: no step), facing it (F1 from one more), a free item record made the stone (H_RUL 141)
+-- and put on the pointer (129), the wall ahead pressed (the stick at jx, jy: its rectangle's middle): the animation shot as BOX every half second, then, the level
+-- loaded by the script, PORTALED (its view the model's)
+for lvl, c0, d0, ty, va, jx, jy in string.gmatch(os.getenv("N1_PORTAL") or "", "(%d+):(%d+):(%d+):(%d+):(%d+):(%d+),(%d+)") do
+  lvl, c0, d0 = tonumber(lvl), tonumber(c0), tonumber(d0)
+  local tries = 0
+  while sp:read_u8(0x91) ~= lvl and tries < 12 do
+    press(1, 0x40)
+    tries = tries + 1
+  end
+  settle()
+  sp:write_u8(0x80, c0 >> 8)
+  sp:write_u8(0x10FC, 1)
+  sp:write_u8(0x81, c0 & 255)
+  sp:write_u8(0x82, (d0 + 1) & 3)
+  press(6, 0x20)
+  local function ptest(code, words)
+    for i, v in ipairs(words) do
+      sp:write_u8(0x1A00 + 2 * (i - 1), v >> 8)
+      sp:write_u8(0x1A01 + 2 * (i - 1), v & 0xFF)
+    end
+    sp:write_u8(0x10FB, code)
+    local w0 = m.time:as_double()
+    while sp:read_u8(0x10FB) ~= 0 and m.time:as_double() - w0 < 20 do emu.wait(0.05) end
+    return (sp:read_u8(0x1A00) << 8) | sp:read_u8(0x1A01)
+  end
+  local item = ptest(141, {tonumber(ty), tonumber(va)})
+  ptest(129, {item})
+  emu.wait(1)
+  at.portal = {tonumber(jx), tonumber(jy)}
+  spress("portal")
+  local t0 = m.time:as_double()
+  for t = 1, 60 do
+    emu.wait(0.5)
+    if t % 2 == 0 then sshot("BOX") end
+    if sp:read_u8(0x91) ~= lvl then break end
+  end
+  print(string.format("n1: the portal's animation on level %d: %.1f s from the press to the level change", lvl,
+    m.time:as_double() - t0))
+  local w0 = m.time:as_double()            -- (the level's pack read, the party put on its cell, then the view drawn
+  local function cell() return (sp:read_u8(0x80) << 8) | sp:read_u8(0x81) end      -- there: $F2, $F3 its cell)
+  while (cell() == c0 or ((sp:read_u8(0xF2) << 8) | sp:read_u8(0xF3)) ~= cell()) and m.time:as_double() - w0 < 30 do
+    emu.wait(0.25)
+  end
+  emu.wait(1)
+  local drawn
+  repeat
+    drawn = sp:read_u8(0xF1)
+    emu.wait(0.5)
+  until sp:read_u8(0xF1) == drawn
+  sshot("PORTALED")
+  print(string.format("n1: the portal on level %d: the party on level %d", lvl, sp:read_u8(0x91)))
+end
 -- (step N6) N1_STEST "STATE": the scripts' check (src/rules/script.c r_stest, H_RUL 135), a session of its own
 -- (scripts/n1.sh check runs it after the main one, from the boot): the clock stopped, then on each level (N to it) the
 -- level's maze and wall flags as its pack has them and the party's place, the random state STATE, the check; logged to

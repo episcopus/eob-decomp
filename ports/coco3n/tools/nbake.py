@@ -1247,6 +1247,80 @@ def party_bin(screen: bytes, lv) -> bytes:
     return bytes(out)
 
 
+# (step N7c4) the portals' animation (src/EOV5.C TileAnimation, ovl5:1204) on each level whose scripts open it (CallOverlayOp
+# 8, then LOAD LEVEL): its 26 pictures in the level's dither, as panels.c portal draws them: PORTALA's five blocks (column
+# 0Fh, line 12h n, 0Fh by 12h, at (1Ch, 9)), five strips (column 3n, line 0, 3 by 4Bh, at (22h, 1Ch)), five more (line
+# 50h, at (78h, 1Ch)) and the frame's first state (column 1Eh, 8 by 4Dh, at (38h, 1Bh)), masked; PORTALB's ten frames
+# (column (n % 5) * 8, line (n / 5) * 4Dh, 8 by 4Dh, CopyRegion to (38h, 1Bh)), opaque
+PORTAL_LEVELS = (2, 4, 5, 6, 7, 8, 9, 10, 11, 12)
+
+
+def picture_rows(items, view, opaque=False) -> bytes:
+    """pictures as panels.c draws them (pblit.asm): for each line with anything drawn its line, its first byte and the
+    count of bytes, then (mask, pixels) pairs in the level's dither; opaque, the count with 80h and the pixels alone; a
+    line of FFh ends it. items: (pixels or None, width, height, x, y), drawn in turn, clipped to the view"""
+    canvas = [None] * (176 * 120)
+    for px, w, h, x0, y0 in items:
+        for r in range(h):
+            for c in range(w):
+                v = px[r * w + c]
+                if v is not None and 0 <= x0 + c < 176 and 0 <= y0 + r < 120:
+                    canvas[(y0 + r) * 176 + x0 + c] = v
+    out = bytearray()
+    for y in range(120):
+        pairs = []
+        for k in range(88):
+            v = m = 0
+            for h, x in ((4, 2 * k), (0, 2 * k + 1)):
+                i = canvas[y * 176 + x]
+                if i is None:
+                    m |= 15 << h
+                else:
+                    v |= view[(y & 1) * 2 + (x & 1)][i] << h
+            pairs.append((m, v))
+        drawn = [k for k, (m, _) in enumerate(pairs) if m != 0xFF]
+        if not drawn:
+            continue
+        run = pairs[drawn[0]:drawn[-1] + 1]
+        if opaque:
+            if any(m for m, _ in run):
+                raise SystemExit("nbake: an opaque picture's line %d has a hole" % y)
+            out += bytes([y, drawn[0], 0x80 | len(run)]) + bytes(v for _, v in run)
+        else:
+            out += bytes([y, drawn[0], len(run)])
+            for m, v in run:
+                out += bytes([m, v])
+    return bytes(out + b"\xFF")
+
+
+def portal_block(view) -> bytes:
+    """a level's portal pictures: a sector of 26 words, each picture's first sector (from the block's), then the
+    pictures, each from a sector of its own: the blocks 0 to 4, the first strips, the second, the frame's first state,
+    the ten frames"""
+    import nslots
+    a, _ = wwfmt.unpack(nslots.find("PORTALA.CPS", Level(1)))
+    b, _ = wwfmt.unpack(nslots.find("PORTALB.CPS", Level(1)))
+
+    def shape(page, col, y, cols, rows, x0, y0):
+        sh = nslots.Shape(page, col, y, cols, rows)
+        return (sh.px, sh.w, sh.h, x0, y0)
+
+    pics = [picture_rows([shape(a, 0x0F, k * 0x12, 0x0F, 0x12, 0x1C, 9)], view) for k in range(5)]
+    pics += [picture_rows([shape(a, k * 3, 0, 3, 0x4B, 0x22, 0x1C)], view) for k in range(5)]
+    pics += [picture_rows([shape(a, k * 3, 0x50, 3, 0x4B, 0x78, 0x1C)], view) for k in range(5)]
+    pics.append(picture_rows([shape(a, 0x1E, 0, 8, 0x4D, 0x38, 0x1B)], view))
+    for k in range(10):
+        col, y = (k % 5) * 8, (k // 5) * 0x4D
+        px = [b[(y + r) * 320 + col * 8 + c] for r in range(0x4D) for c in range(64)]
+        pics.append(picture_rows([(px, 64, 0x4D, 0x38, 0x1B)], view, opaque=True))
+    head = bytearray(512)                      # (each picture from a sector of its own: its sector, a word)
+    body = bytearray()
+    for k, p in enumerate(pics):
+        struct.pack_into("<H", head, 2 * k, 1 + len(body) // 512)
+        body += p.ljust((len(p) + 511) // 512 * 512, b"\0")
+    return bytes(head + body)
+
+
 def bake_level(n: int):
     """level n's pack (image()) and its symbols; a stop is returned as its message (a SystemExit in a pool's
     worker would hang the pool)"""
@@ -1254,6 +1328,8 @@ def bake_level(n: int):
         b = Baked(n)
         out, phys, sym = b.pack()
         npcs = {k: npc_rows(cells, b.view) for k, (lvn, cells) in enumerate(npc_pictures()) if lvn == n}
+        if n in PORTAL_LEVELS:
+            npcs["portal"] = portal_block(b.view)
     except SystemExit as e:
         return None, str(e), None
     return image(out, phys) + b.tail, sym, npcs
@@ -1270,15 +1346,30 @@ def cmd_levels(a) -> int:
         if pack is None:
             raise SystemExit(sym)
     # (step N7c2) NPCS.BIN, beside it: a word a picture (its rows' offset in the file), then each picture's rows
-    npcs = {k: v for _, _, d in res for k, v in d.items()}
+    npcs = {k: v for _, _, d in res for k, v in d.items() if k != "portal"}
+    # (step N7c4) the portals: a sector of each level's first sector (a word, at 2n, from that sector; 0 none) and from byte
+    # 64 gPortalAnimScript, TileAnimation's pairs; then each portal level's block (portal_block) from a sector of its own
+    phead, pbody = bytearray(512), bytearray()
+    import nslots
+    phead[64:64 + 126] = nslots.dg()[0x7C32:0x7C32 + 126]       # gPortalAnimScript (ds:7C32), from byte 64
+    for n, (_, _, d) in enumerate(res, 1):
+        if "portal" in d:
+            struct.pack_into("<H", phead, 2 * n, 1 + len(pbody) // 512)
+            pbody += d["portal"].ljust((len(d["portal"]) + 511) // 512 * 512, b"\0")
     n_pics = len(npc_pictures())
-    blob = bytearray(2 * n_pics)
+    blob = bytearray(2 * n_pics + 2)
     for k in range(n_pics):
         struct.pack_into("<H", blob, 2 * k, len(blob))
         blob += npcs[k]
     if len(blob) > 0xFFFF:
         raise SystemExit("nbake: NPCS.BIN is %d bytes, more than a word reaches" % len(blob))
-    (Path(a.out).parent / "NPCS.BIN").write_bytes(bytes(blob))
+    # (the card's directory holds sixteen files: the portals follow the NPCs' pictures, from the sector the header's
+    # last word names; a level's first sector is counted from there)
+    first = (len(blob) + 511) // 512
+    struct.pack_into("<H", blob, 2 * n_pics, first)
+    (Path(a.out).parent / "NPCS.BIN").write_bytes(bytes(blob).ljust(first * 512, b"\0") + bytes(phead + pbody))
+    print("nbake: the portals' pictures, %d levels, %d KB, in NPCS.BIN from sector %d"
+          % (sum(1 for _, _, d in res if "portal" in d), len(pbody) // 1024, first))
     index, body = bytearray(512), bytearray()
     for n, (pack, sym, _) in enumerate(res, 1):
         if sym != res[0][1]:
@@ -1288,7 +1379,7 @@ def cmd_levels(a) -> int:
     Path(a.out).write_bytes(bytes(index) + bytes(body))
     print("nbake: LEVELS.PAK, 12 levels, %d KB (%s)" % ((512 + len(body)) // 1024,
           ", ".join("%d: %d KB" % (n, len(p) // 1024) for n, (p, _, _) in enumerate(res, 1))))
-    print("nbake: NPCS.BIN, %d pictures, %d bytes" % (n_pics, len(blob)))
+    print("nbake: NPCS.BIN, %d pictures, %d bytes before the portals" % (n_pics, len(blob)))
     return 0
 
 

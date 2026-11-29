@@ -910,3 +910,29 @@ Proof: level D is unchanged at 551,316 checkpoints, none different. In the emula
 Dohrum show their faces, then the camp's Drop Character drops Dohrum and his place shows the play screen.
 
 Next is N7c4, the portals' animation and the ending.
+
+## N7c4a: the portals' animation (2026-11-29)
+
+In the PC game, using the right stone on a portal plays an animation of the portal opening before the party is carried
+to another level. On the CoCo the portals' scripts had stopped at the animation until N7c1, which made them carry on
+without drawing anything.
+
+Now the CoCo draws it. The baker cuts the animation's 26 pictures from the PC's two PORTAL sheets: five brightnesses of
+the stone blocks and of the two glyph strips, and the eleven states of the portal's middle. It dithers them in the
+colours of each of the ten levels with a portal, and they go on the card after the NPC pictures, about 580 KB in all.
+
+The panels' bank plays the PC's own animation script from the game's data, drawing each picture a line at a time and
+waiting the PC's two ticks between steps. The first version took about 30 seconds, because it read the card a byte at a
+time through a function call. Reading whole sectors and drawing each line straight from the card buffer, skipping
+pictures that have not changed since the last step, and turning the pointer off once for the whole animation brought it
+to about 17 seconds from the press to the next level. The PC takes about 9; the dissolve the PC opens with is not done
+yet.
+
+A harness detail: the view after the level change was being shot before it was drawn, so it now waits for the view drawn
+at the party's new place.
+
+Proof: level D unchanged at 551,316 checkpoints, none different. In the emulator the party holds the stone at level 2's
+portal, the animation plays, and the party arrives on level 7 where the script says, its view matching the model; all
+495 screens match.
+
+Next is N7c4b, the ending.
