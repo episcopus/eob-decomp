@@ -853,6 +853,7 @@ static void op(u8 o)
         }
 #ifndef RULES_HOST
         if (t < 8 && !r_stest_on) {             /* (the scripts' check: stopped there, as the host build's) */
+            k_view(0);                          /* (step N7c2) DrawViewFrame(1): the view where the step went */
             k_camp(povl);
             r_tovl = 2;
             r_panel(t);

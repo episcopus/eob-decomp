@@ -1166,15 +1166,72 @@ class Baked:
         return model_view_gime(self.view, v, flip)
 
 
+# (step N7c2) the event panels' NPC pictures (src/EOV5.C DrawCharPortrait, ovl5:00A1): each panel mode's cells of the
+# OUTTAKE sheet (gOuttakeCellRects, ds:7B2B: column, line, columns, lines), each drawn at (x, y) less its height and half
+# its width (DrawSheetCell ovl5:0000), clipped to the view (region 5); picture 2 + 6 + n is mode 2's with the pool's
+# character n chosen (ResurrectPicker): cell 3 to the left, the character's two cells beside it (the function's three
+# tables, ds:7B77, 7B7D, 7B83: six entries, the pool's first six; QUIRK ovl5:00A1, a later one reads past them, and none
+# of the dungeon's bones are theirs). Each picture in the level the scripts open it on
+NPC_MODES = ((4, ((2, 0x58, 0x68),)), (5, ((0, 0x58, 0x68),)), (5, ((3, 0x58, 0x68),)), (7, ((7, 0x58, 0x68),)),
+             (10, ((6, 0x58, 0x68),)), (12, ((0x12, 0x58, 0x58),)), (6, ((0x11, 0x58, 0x68),)),
+             (10, ((4, 0x58, 0x68),)))
+
+
+def npc_pictures():
+    """the pictures: (level, [(cell, x, y)]), modes 0 to 7 then mode 2 with each of the pool's first six"""
+    import nslots
+    dg = nslots.dg()
+    a, b, yoff = dg[0x7B77:0x7B7D], dg[0x7B7D:0x7B83], dg[0x7B83:0x7B89]
+    return list(NPC_MODES) + [(5, ((3, 0x3C, 0x68), (a[n], 0x74, 0x68), (b[n], 0x74, yoff[n]))) for n in range(6)]
+
+
+def npc_rows(cells, view) -> bytes:
+    """a picture as the panels draw it (src/rules/pblit.asm): for each line with anything drawn its line, its first
+    byte (of 160) and the count of bytes, then (mask, pixels) pairs in the level's dither; a line of FFh ends it"""
+    import nslots
+    dg = nslots.dg()
+    rects = dg[0x7B2B:0x7B2B + 76]
+    page, _ = wwfmt.unpack(nslots.find("OUTTAKE.CPS", Level(1)))
+    canvas = [None] * (176 * 120)
+    for cell, x, y in cells:
+        cx, cy, cw, ch = rects[4 * cell:4 * cell + 4]
+        sh = nslots.Shape(page, cx, cy, cw, ch)
+        x0, y0 = x - cw * 4, y - ch
+        for r in range(sh.h):
+            for c in range(sh.w):
+                v = sh.px[r * sh.w + c]
+                if v is not None and 0 <= x0 + c < 176 and 0 <= y0 + r < 120:
+                    canvas[(y0 + r) * 176 + x0 + c] = v
+    out = bytearray()
+    for y in range(120):
+        pairs = []
+        for k in range(88):
+            v = m = 0
+            for h, x in ((4, 2 * k), (0, 2 * k + 1)):
+                i = canvas[y * 176 + x]
+                if i is None:
+                    m |= 15 << h
+                else:
+                    v |= view[(y & 1) * 2 + (x & 1)][i] << h
+            pairs.append((m, v))
+        drawn = [k for k, (m, _) in enumerate(pairs) if m != 0xFF]
+        if drawn:
+            out += bytes([y, drawn[0], drawn[-1] - drawn[0] + 1])
+            for m, v in pairs[drawn[0]:drawn[-1] + 1]:
+                out += bytes([m, v])
+    return bytes(out + b"\xFF")
+
+
 def bake_level(n: int):
     """level n's pack (image()) and its symbols; a stop is returned as its message (a SystemExit in a pool's
     worker would hang the pool)"""
     try:
         b = Baked(n)
         out, phys, sym = b.pack()
+        npcs = {k: npc_rows(cells, b.view) for k, (lvn, cells) in enumerate(npc_pictures()) if lvn == n}
     except SystemExit as e:
-        return None, str(e)
-    return image(out, phys) + b.tail, sym
+        return None, str(e), None
+    return image(out, phys) + b.tail, sym, npcs
 
 
 def cmd_levels(a) -> int:
@@ -1184,18 +1241,29 @@ def cmd_levels(a) -> int:
     from multiprocessing import Pool
     with Pool() as pool:
         res = pool.map(bake_level, range(1, 13))
-    for pack, sym in res:
+    for pack, sym, _ in res:
         if pack is None:
             raise SystemExit(sym)
+    # (step N7c2) NPCS.BIN, beside it: a word a picture (its rows' offset in the file), then each picture's rows
+    npcs = {k: v for _, _, d in res for k, v in d.items()}
+    n_pics = len(npc_pictures())
+    blob = bytearray(2 * n_pics)
+    for k in range(n_pics):
+        struct.pack_into("<H", blob, 2 * k, len(blob))
+        blob += npcs[k]
+    if len(blob) > 0xFFFF:
+        raise SystemExit("nbake: NPCS.BIN is %d bytes, more than a word reaches" % len(blob))
+    (Path(a.out).parent / "NPCS.BIN").write_bytes(bytes(blob))
     index, body = bytearray(512), bytearray()
-    for n, (pack, sym) in enumerate(res, 1):
+    for n, (pack, sym, _) in enumerate(res, 1):
         if sym != res[0][1]:
             raise SystemExit("nbake: level %d's tables are not where level 1's are" % n)
         struct.pack_into(">H", index, 2 * n, 1 + len(body) // 512)
         body += pack
     Path(a.out).write_bytes(bytes(index) + bytes(body))
     print("nbake: LEVELS.PAK, 12 levels, %d KB (%s)" % ((512 + len(body)) // 1024,
-          ", ".join("%d: %d KB" % (n, len(p) // 1024) for n, (p, _) in enumerate(res, 1))))
+          ", ".join("%d: %d KB" % (n, len(p) // 1024) for n, (p, _, _) in enumerate(res, 1))))
+    print("nbake: NPCS.BIN, %d pictures, %d bytes" % (n_pics, len(blob)))
     return 0
 
 

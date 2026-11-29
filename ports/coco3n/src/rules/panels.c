@@ -7,7 +7,7 @@
    mserv: DrawFilledPanel, op 11; the 6 by 6 font's text, op 12; the fills), on the screen on view; the host build
    draws nothing and reads the PC's recorded input (src/rules/host/main.c, level D's O records).
 
-   Not yet: the NPC's picture over the view (DrawCharPortrait: N7c2), a new member's face (AddPartyMember's cut from
+   Since step N7c2 the NPC's picture over the view (DrawCharPortrait, portrait below). Not yet: a new member's face (AddPartyMember's cut from
    OUTTAKE: N7c3); an inventory open as the panel opens stays open (the PC closes it, RestorePortraitPanel). DrawText
    here handles the line end, the space and the plain characters only: no text the panels draw (TEXT.DAT's, the
    names, the code's) has the other control codes (02h, 06h, 09h, 13h) or a byte with bit 7 set. The scroll branch of
@@ -63,8 +63,22 @@ static char p_names[220];
 #define BUF ((u8 *)0x0400)
 #define K_CON ((u8 *)0x1FA1)                    /* the camp's loop up (src/kern/inv.asm c_on): a press is the loop's
                                                    (ptr.asm pdisp), a key too, and kkey maps the camp's page back */
-static u32 p_lba;                               /* PANELS.DAT's first sector; the sector BUF holds (FFFFh none) */
-static u16 p_sec;
+static u32 p_lba, n_lba;                        /* PANELS.DAT's and (step N7c2) NPCS.BIN's first sectors */
+static u32 p_cur;                               /* the card's sector BUF holds (FFFFFFFFh none) */
+void r_npc_row(u8 y, u8 xb, u8 n);              /* (pblit.asm) */
+
+/* a card file's byte at `at` from its first sector `base`, through BUF */
+static u8 c_byte(u32 base, u16 at)
+{
+    u32 lba;
+
+    lba = base + (at >> 9);
+    if (lba != p_cur) {
+        p_cur = lba;
+        k_rsec(BUF, lba);
+    }
+    return BUF[at & 511];
+}
 #endif
 
 #ifndef RULES_HOST
@@ -74,6 +88,7 @@ static u32 file_lba(u8 file)
     u8 *e;
 
     k_rsec(BUF, 1);
+    p_cur = 1;
     e = BUF + (u16)file * 32 + 13;
     return ((u32)e[0] << 16) | ((u16)e[1] << 8) | e[2];
 }
@@ -90,11 +105,7 @@ static u8 p_byte(u16 at)
 #ifdef RULES_HOST
     return g_pdat[at];
 #else
-    if ((at >> 9) != p_sec) {
-        p_sec = at >> 9;
-        k_rsec(BUF, p_lba + p_sec);
-    }
-    return BUF[at & 511];
+    return c_byte(p_lba, at);
 #endif
 }
 
@@ -170,6 +181,40 @@ s16 r_pkey(void)
     }
 }
 #endif
+
+/* (step N7c2) DrawCharPortrait (ovl5:00A1): the view as the panel found it (CopyRegion from page 6: here the hidden
+   screen, where r_panel saved it), then the mode's picture (NPCS.BIN, tools/nbake.py npc_pictures: OUTTAKE's cells in
+   the level's dither), mode 2's with the pool's character picked (gResurrectedPoolChar 0 to 5); a line at a time
+   (pblit.asm), the pointer off meanwhile */
+static void portrait(u8 mode)
+{
+#ifndef RULES_HOST
+    u16 at, k;
+    u8 y, xb, n;
+
+    c_copy(0, 0, 0, 22, 120);
+    if (mode == 2 && r_res_pool >= 0 && r_res_pool < 6) {
+        mode = (u8)(8 + r_res_pool);
+    }
+    at = (u16)(c_byte(n_lba, 2 * mode) | (u16)c_byte(n_lba, 2 * mode + 1) << 8);
+    k_pointer_off();
+    for (;;) {
+        y = c_byte(n_lba, at++);
+        if (y == 0xFF) {
+            break;
+        }
+        xb = c_byte(n_lba, at++);
+        n = c_byte(n_lba, at++);
+        for (k = 0; k < (u16)n * 2; k++) {
+            p_line[k] = (char)c_byte(n_lba, at++);
+        }
+        r_npc_row(y, xb, n);
+    }
+    k_pointer_on();
+#else
+    (void)mode;
+#endif
+}
 
 /* IsPointInsideRect (082C:0613): both edges in */
 static u8 inside(s16 x, s16 y, s16 l, s16 t, s16 r, s16 b)
@@ -805,6 +850,7 @@ static void resurrect_picker(void)
         n = -n - 1;
         remove_carried(0x21, (s8)(n + 1));
         r_res_pool = (s8)n;
+        portrait(2);
         add_char_panel((u8)n, (u8)(n * 2 + 0x20), -1, (u8)(n * 2 + 0x21));
     } else {
         G->chars[n].hp = G->chars[n].maxHp;
@@ -945,8 +991,11 @@ void r_panel(u8 mode)
 #ifndef RULES_HOST
     *K_CON = 1;
     p_lba = file_lba(13);
-    p_sec = 0xFFFF;
+    n_lba = file_lba(14);
+    p_cur = 0xFFFFFFFFUL;
+    c_copy(1, 0, 0, 22, 120);                   /* (the view saved, CopyRegion to page 6: the hidden screen's) */
 #endif
+    portrait(mode);
     c_panel(0, 0x79, 0x13F, 199, HILITE, SHADE, FILL);  /* (its foot, line C8h, is past the screen: the PC's driver
                                                    clips it, the CoCo's would draw it over the program at $E000) */
     c_fill(SHOWN, FILL, 1, 199, 0x13E, 199);

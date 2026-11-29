@@ -860,3 +860,26 @@ joins. Then on level 5 the party hears Armun out, agrees to help and Dohrum join
 compares match the model.
 
 Next is N7c2, the NPC pictures.
+
+## N7c2: the NPC pictures (2026-11-29)
+
+Today I put in the pictures for the NPCs. They are the injured dwarf, Armun, the dwarven cleric, the drow patrol leader,
+Shindia, Prince Keirgar in his bonds, the robed figure, and the beholder for the surrender.
+
+These are drawn by the PC over the dungeon view, the pictures coming from the OUTTAKE sheet. The baker now cuts the same
+cells and places them, clips them to the view and dithers them in the colours of the level they appear on. There are 14
+pictures: one per panel and six more for the resurrection, where the cleric stands beside the character being brought
+back.
+
+These live in a new card file of about 46 KB. A panel reads its picture a line at a time and draws it with a small new
+piece of assembly that maps the screen in for each line.
+
+The CoCo now draws the view where the step went before the panel opens, as the PC does, so the NPC stands in the right
+place. I ran into a bug where the routine looked up which screen is on view at the wrong address and always drew on the
+second screen. This happened to be the one shown on level 4, so the dwarf appeared there and Armun did not on level 5,
+until I read the screen's bytes back in the emulator and saw where they went.
+
+Proof: level D is unchanged at 551,316 checkpoints, none different, since the pictures are drawing only. In the emulator
+the dwarf and Armun appear over the view, and all the pictures look right rendered in their levels' colours.
+
+Next is N7c3, the new members' faces from the card.

@@ -51,7 +51,7 @@ BANKS = (
     ("b9", 0x1A, 0x6000, ("script", "spellui"), ()),   # (step N7b: the spell panel from bank 2)
     ("b10", 0x27, 0x6000, ("burst", "gburst", "wall", "gwall", "save", "scribe"), ()),
     ("b11", 0x3E, 0x6000, ("tests", "stest"), ()),     # (step N7c0) the harness's checks: TESTS.BIN, read into $3E
-    ("b12", 0x3E, 0x6000, ("panels", "gpanel"), ()),   # (step N7c1) the event panels: PANELS.BIN, read into $3E
+    ("b12", 0x3E, 0x6000, ("panels", "gpanel"), ("pblit",)),   # (step N7c1) the event panels: PANELS.BIN, into $3E
 )
 # (step N7c0) a bank that shares its page with another's, by the name of its files (O/RULES-NAME.BIN, O/NAME.IMG)
 SHARED = {"b11": "TESTS", "b12": "PANELS"}
