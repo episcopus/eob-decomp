@@ -32,6 +32,7 @@ PHYS_RB13       EQU     $3E             the thirteenth's: the ending (step N7c4b
 PHYS_RB14       EQU     $00             the fourteenth's: the start (step N7d1: TITLE.BIN, read at the boot into the
 *                                       level's pool, free until the first level: src/rules/startc.c r_title)
 PHYS_RB15       EQU     $01             the fifteenth's: character creation (step N7d2: TITLE.BIN's second page)
+PHYS_RB16       EQU     $02             the sixteenth's: character creation's second (step N7d2b: TITLE.BIN's third page)
 RB_BASE         EQU     $6000
 * the kernel's entries, the common bank's head (tools/nrules.py ENTRIES writes it in this order: LBRA each)
 R_SRAND         EQU     $8000           r_srand(hi, lo): the random state (src/rules/dice.c)

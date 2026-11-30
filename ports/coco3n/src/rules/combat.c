@@ -233,14 +233,23 @@ void r_use_item(u8 who, u8 slot, s16 field)
 static const char s_gained_pre[] = "\x06\x01";        /* the text's colour 1, then 0Fh again after */
 static const char s_gained[] = " has gained a level of experience.\x06\x0f\r";
 
-/* RollHitPoints (0A72:01AE) for one level of one class slot: its die, the constitution's bonus (at most 2 unless the
-   first class's die is d10), shared among a multi-class member's classes */
-static s16 roll_hp(u8 cls, u8 con, u8 a, u8 b, u8 c)
+/* RollHitPoints (0A72:01AE, kind 0: the dice), MaxHitPoints (0A72:02B3, 1: each die's most), MinHitPoints (0A72:03A4,
+   2: each die's least, at least 1) for a, b and c levels of the class's three slots: the constitution's bonus (at
+   most 2 unless the first class's die is d10), shared among a multi-class member's classes. (Step N7d2b: character
+   creation's too, from bank 15) */
+s16 r_hp(u8 kind, u8 cls, u8 con, u8 a, u8 b, u8 c)
 {
     s16 total;
     s8 bonus;
 
-    total = r_roll((s8)a, g_hit_die[0][cls], 0) + r_roll((s8)b, g_hit_die[1][cls], 0) + r_roll((s8)c, g_hit_die[2][cls], 0);
+    if (kind == 0) {
+        total = r_roll((s8)a, g_hit_die[0][cls], 0) + r_roll((s8)b, g_hit_die[1][cls], 0)
+                + r_roll((s8)c, g_hit_die[2][cls], 0);
+    } else if (kind == 1) {
+        total = (s16)a * g_hit_die[0][cls] + (s16)b * g_hit_die[1][cls] + (s16)c * g_hit_die[2][cls];
+    } else {
+        total = (s16)a + b + c;
+    }
     bonus = g_con_hp[(u8)(con - 1)];
     if (bonus > 2 && g_hit_die[0][cls] < 10) {
         bonus = 2;
@@ -257,6 +266,9 @@ static s16 roll_hp(u8 cls, u8 con, u8 a, u8 b, u8 c)
     } else if (g_hit_die[1][cls] != 0) {
         total /= 2;
     }
+    if (kind == 2 && total < 1) {
+        total = 1;
+    }
     return total;
 }
 
@@ -266,7 +278,7 @@ static void level_up(u8 who, u8 cls, u8 slot)
     s16 more;
 
     G->chars[who].levels[slot]++;
-    more = roll_hp(cls, (u8)G->chars[who].constitution, slot == 0, slot == 1, slot == 2);
+    more = r_hp(0, cls, (u8)G->chars[who].constitution, slot == 0, slot == 1, slot == 2);
     G->chars[who].hp += (s8)more;
     G->chars[who].maxHp += (s8)more;
     r_redraw(who);

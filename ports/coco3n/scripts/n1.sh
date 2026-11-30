@@ -63,7 +63,7 @@ build() {
   "$PY" tools/nrules.py map $O
   "$PY" tools/bank.py $O/GAME.BIN $O/START.IMG $("$PY" tools/nrules.py banks $O)
   cat $O/PANELS.IMG $O/ENDING.IMG > $O/PANELS.BIN   # (step N7c4b) bank 12, then bank 13 (menu.asm movl 26)
-  cat $O/TITLE.IMG $O/CHARGEN.IMG > $O/TITLE.BIN    # (step N7d2) bank 14, then bank 15 (startc.c r_title)
+  cat $O/TITLE.IMG $O/CHARGEN.IMG $O/CHARGEN2.IMG > $O/TITLE.BIN    # (step N7d2) banks 14, 15, 16 (startc.c r_title)
   "$PY" tools/card.py image $O/CARD.IMG --file GAME.BIN=$O/GAME.BIN --file START.IMG=$O/START.IMG --file LEVELS.PAK=$O/LEVELS.PAK --file SAVE.DAT=$O/SAVE.DAT --file RULES3B.BIN=$O/RULES3B.IMG --file RULES3C.BIN=$O/RULES3C.IMG --file RULES3D.BIN=$O/RULES3D.IMG --file LEVMON.BIN=$O/LEVMON.BIN --file LEVELS.TMP=$O/LEVELS.TMP --file RULES3E.BIN=$O/RULES3E.IMG --file SAVELV.DAT=$O/LEVELS.TMP --file TESTS.BIN=$O/TESTS.IMG --file PANELS.BIN=$O/PANELS.BIN --file PANELS.DAT=$O/PANELS.DAT --file NPCS.BIN=$O/NPCS.BIN --file PARTY.BIN=$O/PARTY.BIN --file TITLE.BIN=$O/TITLE.BIN --file TITLE.DAT=$O/TITLE.DAT --file CHARGEN.DAT=$O/CHARGEN.DAT --chs $O/chs.txt
   # (step N7d1) the same card with no saved game: SAVE.DAT's room, not there (the title's message, lua/n1.lua N1_TITLE0)
   "$PY" tools/card.py image $O/CARD0.IMG --file GAME.BIN=$O/GAME.BIN --file START.IMG=$O/START.IMG --file LEVELS.PAK=$O/LEVELS.PAK --file SAVE.DAT=:10 --file RULES3B.BIN=$O/RULES3B.IMG --file RULES3C.BIN=$O/RULES3C.IMG --file RULES3D.BIN=$O/RULES3D.IMG --file LEVMON.BIN=$O/LEVMON.BIN --file LEVELS.TMP=$O/LEVELS.TMP --file RULES3E.BIN=$O/RULES3E.IMG --file SAVELV.DAT=$O/LEVELS.TMP --file TESTS.BIN=$O/TESTS.IMG --file PANELS.BIN=$O/PANELS.BIN --file PANELS.DAT=$O/PANELS.DAT --file NPCS.BIN=$O/NPCS.BIN --file PARTY.BIN=$O/PARTY.BIN --file TITLE.BIN=$O/TITLE.BIN --file TITLE.DAT=$O/TITLE.DAT --file CHARGEN.DAT=$O/CHARGEN.DAT --chs $O/chs0.txt > /dev/null
@@ -126,7 +126,7 @@ case $what in
     # (step N7d1) the title on a card with no saved game (lua/n1.lua N1_TITLE0): the message, then EXIT TO DOS
     docker_run sh -c "chdman createhd -f -c none -i $O/CARD0.IMG -o $O/CARD0.chd -chs \$(cat $O/chs0.txt) -ss 512 > /dev/null"
     rm -rf $O/title0 && mkdir -p $O/title0
-    docker_run env N1_OUT=/work/$O/title0 N1_TITLE0=1 \
+    docker_run env N1_OUT=/work/$O/title0 N1_TITLE0=1 N1_SEEDAT=0x$(awk '/Symbol: _r_seed / {print $NF}' $O/rules.map) \
       mame coco3 -rompath /work/roms -ramsize 512K -ext multi -ext:multi:slot1 ide -ext:multi:slot4 fdc \
         -flop1 /work/$O/BOOT.DSK -hard3 /work/$O/CARD0.chd -video none -sound none -nothrottle -skip_gameinfo -window \
         -nvram_directory /tmp/mame -cfg_directory /tmp/mame -homepath /tmp/mame -diff_directory /tmp/mamediff \

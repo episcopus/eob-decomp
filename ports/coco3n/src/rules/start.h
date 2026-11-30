@@ -44,6 +44,12 @@
 #define TS_RACES 8                              /* gRaceNames' twelve (ds:11AD) */
 #define TS_CLASSES 20                           /* gClassNames' fifteen (ds:11DD) */
 #define TS_ALIGNS 35                            /* gAlignmentNames' nine (ds:1240) */
+#define TS_ABBREVS 44                           /* gAbilityAbbrevs' 8 to 13: STR to CHA (ds:115D) */
+#define TS_ACHPLVL 50                           /* gStrAcHpLvlLabels (ds:6197) */
+#define TS_NAME 51                              /* gStrNamePrompt (ds:626C) */
+#define TS_BLANK 52                             /* gStrBlankName (ds:618C) */
+#define TS_COMPLETE 53                          /* gStrPartyComplete (ds:613D) */
+#define TS_ENTERING 54                          /* gStrEnteringGame (ds:6207) */
 
 /* a panel of gPanels (ds:017F): x, y (from its window, in columns and lines), width, rows, the selected row, colour
    A, colour B */
@@ -52,24 +58,58 @@ struct tpanel {
 };
 
 struct tvars {
+    u16 ticks;                                  /* the PC's clock (gTicks): 18.2 a second of the frames */
+    u16 acc;                                    /* (the frames' share of a tick, in 300ths) */
+    u8 freeze;                                  /* the harness's ($2004): the clock stopped, but for `budget` ($2005) */
+    u8 budget;                                  /* ticks; the clock at $2000 (lua/n1.lua N1_TITLE0) */
     u8 pal[16];                                 /* the start's sixteen colours (TITLE.DAT's, CHARGEN.DAT's) */
     u8 cmap[256];                               /* each VGA colour's slot (the nearest) */
     u8 old[8];                                  /* the keys down at the last scan, by column */
     struct tpanel pnl[8];                       /* gPanels */
     u8 col, row;                                /* the text window's cursor (gTextCol, gTextRow) */
     u8 dpage;                                   /* the page drawn on: 0 or 2 (gDrawPage) */
+    u8 font;                                    /* t_text's: 0 the 8 by 8 font, 1 the 6 by 6 (gCurFont) */
+    u8 back;                                    /* and the colour of a glyph's unset pixels, 0 none */
     u16 unhandled;                              /* the key UpdateOptionList did not take (gUnhandledOptionKey) */
-    u16 ticks;                                  /* the PC's clock (gTicks): 18.2 a second of the frames */
-    u16 acc;                                    /* (the frames' share of a tick, in 300ths) */
-    u8 freeze;                                  /* the harness's: the clock stopped, but for `budget` ticks */
-    u8 budget;
-    u16 shdir[40];                              /* CHARGEN.DAT's shapes: each one's offset from S_SHAPES's start */
+    u16 shdir[72];                              /* CHARGEN.DAT's shapes: each one's offset from S_SHAPES's start */
     char line[48], word[48];                    /* DrawText's */
     u8 cbuf[160];                               /* a line of a copy */
     u8 sec[512];                                /* a sector */
-    u8 c[64];                                   /* character creation's (chargen.c) */
+    u8 c[128];                                  /* character creation's (chargen.c) */
 };
 #define TV ((struct tvars *)0x2000)
+
+/* character creation's variables (TV->c) */
+struct cvars {
+    s8 member;                                  /* gChargenMember */
+    s8 frame_index;                             /* DrawRowList's gSelectFrameIndex, gSelectFrameStep, gSelectFrameTick */
+    u8 frame_step;
+    u16 frame_tick;
+    s8 anim_member;                             /* AnimateMemberBox's gBoxAnimMember, gBoxAnimFrame, */
+    s8 anim_frame;                              /* gBoxAnimDrawnFrame, gBoxAnimNextTick */
+    s8 anim_drawn;
+    u16 anim_next;
+    u16 ticks0;                                 /* the clock as the panel opened (for the harness) */
+    u8 race[4], cls[4], align[4];
+    s8 faces[4];                                /* gMemberPortraits (ds:5EAC) */
+    u8 female;                                  /* gNewMemberFemale */
+    s16 stmin[7], stmax[7];                     /* gStatMin, gStatMax (ds:DD04, DC98), whose seventh words are the
+                                                   hit points' limits (gHpMinOrHitFlag ds:DD10, gHpMaxOrAttackTarget
+                                                   ds:DCA4) */
+};
+#define CV ((struct cvars *)TV->c)
+#define FACE0 27                                /* CHARGEN.DAT's shapes: the box's ten cells, the 17 icons, the faces */
+
+/* chargen.c (bank 15) */
+void c_icon(u8 index, u8 row);
+void c_icon2(u8 index);
+void c_flash(u8 index);
+void c_row_list(s8 index);
+void c_animate(void);
+u16 c_key(u8 base, u8 n);
+
+/* chargen2.c (bank 16) */
+void c_rest(void);
 
 /* title.c (bank 14) */
 u8 *t_line(u8 y);
@@ -85,6 +125,7 @@ void t_text(const char *s, s16 x, u8 y, u8 c);
 void t_shadow(const char *s, s16 x, u8 y, u8 c);
 void t_textk(u8 k, s16 x, u8 y, u8 c);
 void t_shadowk(u8 k, s16 x, u8 y, u8 c);
+u8 t_lenk(u8 k);
 void t_copy(u8 sp, u8 scol, u8 sy, u8 dp, u8 dcol, u8 dy, u8 cols, u8 rows);
 void t_shape(u8 k, s16 x, u8 y);
 u8 t_count_mask(u8 n, u16 mask);

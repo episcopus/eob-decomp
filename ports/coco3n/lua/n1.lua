@@ -11,7 +11,9 @@ local keys = os.getenv("N1_KEYS") or
   "UP UP F2 UP UP UP F1 F1 UP UP DOWN LEFT RIGHT F2 F2 UP UP UP F1 UP UP UP UP F2 UP UP" ..
   string.rep(" N UP F2", 11) .. " N P P UP N N UP"
 local fields = {UP = {3, 0x08}, DOWN = {3, 0x10}, LEFT = {3, 0x20}, RIGHT = {3, 0x40}, F1 = {6, 0x20}, F2 = {6, 0x40},
-  N = {1, 0x40}, P = {2, 0x01}, SPACE = {3, 0x80}, ENTER = {6, 0x01}, BREAK = {6, 0x04}}
+  N = {1, 0x40}, P = {2, 0x01}, SPACE = {3, 0x80}, ENTER = {6, 0x01}, BREAK = {6, 0x04}, R = {2, 0x04},
+  M = {1, 0x20}, F = {0, 0x40}, K = {1, 0x08}, A = {0, 0x02}, B = {0, 0x04}, C = {0, 0x08}, D = {0, 0x10},
+  E = {0, 0x20}}
 local function field(row, mask)
   for name, f in pairs(m.ioport.ports[":row" .. row].fields) do
     if f.mask == mask and name ~= "Keyboard" then return f end
@@ -200,20 +202,21 @@ if os.getenv("N1_TITLE0") then
   f:close()
   log:close()
   -- (step N7d2) then the program again, START A NEW PARTY: character creation with the start's clock stopped (title.c
-  -- t_frame: TV's freeze at $2159, the ticks given as a budget at $215A, the clock at $2155), each key, budget and
-  -- shot in actions.txt for tools/nchargen.py check
+  -- t_frame), each key, budget and
+  -- shot in actions.txt for tools/nchargen.py check (start.h struct tvars: the clock at $2000, freeze $2004, budget
+  -- $2005)
   if ok then
     emu.wait(1)
     m.natkeyboard:post('LOADM"BOOT":EXEC\r')
     if twait(0x5431) then
-      sp:write_u8(0x2159, 1)
+      sp:write_u8(0x2004, 1)
       local acts = assert(io.open(out .. "/actions.txt", "w"))
       local function act(line) acts:write(line .. "\n"); acts:flush() end
       local function budget(n)
         act("B " .. n)
-        sp:write_u8(0x215A, n)
+        sp:write_u8(0x2005, n)
         local w0 = m.time:as_double()
-        while sp:read_u8(0x215A) ~= 0 and m.time:as_double() - w0 < 10 do emu.wait(0.02) end
+        while sp:read_u8(0x2005) ~= 0 and m.time:as_double() - w0 < 10 do emu.wait(0.02) end
         emu.wait(0.15)
       end
       local function key(k) act("K " .. k); tpress(k) end
@@ -223,7 +226,10 @@ if os.getenv("N1_TITLE0") then
       end
       tpress("DOWN"); twait(0x5431)
       tpress("ENTER"); twait(0x5431)
-      act(string.format("T %d", (sp:read_u8(0x2155) << 8) | sp:read_u8(0x2156)))
+      act(string.format("T %d", (sp:read_u8(0x2000) << 8) | sp:read_u8(0x2001)))
+      local seedat = tonumber(os.getenv("N1_SEEDAT") or "0xC600")
+      act(string.format("R %02x%02x%02x%02x", sp:read_u8(seedat), sp:read_u8(seedat + 1), sp:read_u8(seedat + 2),
+        sp:read_u8(seedat + 3)))
       budget(5); shot("C01-NEW.png")
       key("ENTER"); twait(0x5431); budget(7); shot("C02-RACE.png")
       key("DOWN"); twait(0x5431); budget(4); shot("C03-DOWN.png")
@@ -233,8 +239,24 @@ if os.getenv("N1_TITLE0") then
       key("BREAK"); twait(0x5431); budget(6); shot("C06-BACK.png")
       key("ENTER"); twait(0x5431)
       key("DOWN"); twait(0x5431)
-      key("ENTER"); twait(0x5431); budget(3); shot("C07-PANEL.png")
-      key("RIGHT"); twait(0x5431); budget(6); shot("C08-RIGHT.png")
+      key("ENTER"); twait(0x5431); budget(3); shot("C07-FACES.png")      -- (step N7d2b) PickPortrait
+      key("RIGHT"); twait(0x5431); budget(4); shot("C08-RIGHT.png")
+      key("RIGHT"); twait(0x5431); key("RIGHT"); twait(0x5431); budget(2); shot("C09-SLIDE.png")
+      key("ENTER"); twait(0x5431); budget(3); shot("C10-REVIEW.png")    -- ReviewRolledStats
+      key("R"); twait(0x5431); budget(2); shot("C11-REROLL.png")
+      key("M"); twait(0x5431); budget(2); shot("C12-MODIFY.png")        -- EditStatField
+      key("LEFT"); twait(0x5431); key("RIGHT"); twait(0x5431); key("RIGHT"); twait(0x5431); shot("C13-STR.png")
+      key("DOWN"); twait(0x5431); key("DOWN"); twait(0x5431); key("DOWN"); twait(0x5431)
+      key("DOWN"); twait(0x5431); key("LEFT"); twait(0x5431); shot("C14-CON.png")
+      key("BREAK"); twait(0x5431); budget(2); shot("C15-KEPT.png")
+      key("F"); twait(0x5431); key("LEFT"); twait(0x5431); key("ENTER"); twait(0x5431); shot("C16-FACE.png")
+      key("K"); twait(0x5431); budget(3); shot("C17-NAME.png")          -- the name
+      key("A"); twait(0x5431); key("B"); twait(0x5431); key("C"); twait(0x5431); key("LEFT"); twait(0x5431)
+      key("D"); twait(0x5431); shot("C18-TYPED.png")
+      key("ENTER"); twait(0x5431); budget(3); shot("C19-MADE.png")
+      key("RIGHT"); twait(0x5431); key("ENTER"); twait(0x5431); key("DOWN"); twait(0x5431); key("ENTER"); twait(0x5431)
+      key("ENTER"); twait(0x5431); key("ENTER"); twait(0x5431); key("ENTER"); twait(0x5431); key("K"); twait(0x5431)
+      key("E"); twait(0x5431); key("ENTER"); twait(0x5431); budget(4); shot("C20-SECOND.png")
       acts:close()
     else
       print("n1: the title did not come again")

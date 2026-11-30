@@ -5,9 +5,8 @@
    (ovl0:23EC) with PickRace (ovl0:1F66), PickClass (ovl0:207A), PickAlignment (ovl0:2238). The keys only, as with no
    mouse: the node lists (BuildRowNodeList, ovl0:042F) are their keys (a key that is a node's gives 8000h plus its
    number, as DispatchNodeEvent does: their template draws nothing). Drawn through bank 14 (title.c), whose strings
-   these name by number (start.h TS_). Not yet (N7d2b): RollCharacterStats, ReviewRolledStats, PickPortrait, the
-   name; after the alignment the panel's loop takes the next box. For the harness: "T1" at $FE while a key is awaited
-   (title.c t_update, and here) */
+   these name by number (start.h TS_). The member's stats, portrait and name are bank 16's (chargen2.c). For the
+   harness: "T1" at $FE while a key is awaited (title.c t_update, and here) */
 #include "rules.h"
 #include "start.h"
 
@@ -24,21 +23,6 @@ u8 c_party(void);
 #define R2_LEFT 19                              /* gRegions[2]: x 152, y 64 */
 #define R2_TOP 64
 
-/* character creation's variables (TV->c) */
-struct cvars {
-    s8 member;                                  /* gChargenMember */
-    s8 frame_index;                             /* DrawRowList's gSelectFrameIndex, gSelectFrameStep, gSelectFrameTick */
-    u8 frame_step;
-    u16 frame_tick;
-    s8 anim_member;                             /* AnimateMemberBox's gBoxAnimMember, gBoxAnimFrame, */
-    s8 anim_frame;                              /* gBoxAnimDrawnFrame, gBoxAnimNextTick */
-    s8 anim_drawn;
-    u16 anim_next;
-    u16 ticks0;                                 /* the clock as the panel opened (for the harness) */
-    u8 race[4], cls[4], align[4];
-};
-#define CV ((struct cvars *)TV->c)
-
 /* the box's x and y (gChargenBoxX, gChargenBoxY: ds:5E54, 5E5C), PickRace's rectangle's (gMemberBoxX, gMemberBoxY) */
 static const u8 cbox_x[4] = {16, 80, 16, 80};
 static const u8 cbox_y[4] = {63, 63, 127, 127};
@@ -46,7 +30,7 @@ static const u8 cbox_y[4] = {63, 63, 127, 127};
 /* DrawPanelIcon (ovl0:0128), mode 0: the rectangle row's background on page 2 at (14h columns, 0), the icon over it,
    then to page 0 at its place. g_icons: each icon's m04, m05, m06, m07, m08 and the rectangles' left, top, width,
    height (gPanelIconDefs 2084:0000, gPanelIconRects 2080:0000) */
-static void c_icon(u8 index, u8 row)
+void c_icon(u8 index, u8 row)
 {
     const u8 *d = g_icons + index * 5;
     const u8 *r = g_icons + 17 * 5 + (d[2] + row) * 4;
@@ -58,7 +42,31 @@ static void c_icon(u8 index, u8 row)
     t_copy(2, 0x14, 0, 0, d[3], d[4], r[2], r[3]);
 }
 
-/* ShowSelectBoxPrompt (ovl0:1071), then DrawPartyStatus (ovl0:0504) */
+/* DrawPanelIcon (ovl0:0128), mode 2: on page 2 only, at the icon's own place there (its m07 + 2 columns, m08 - 40h) */
+void c_icon2(u8 index)
+{
+    const u8 *d = g_icons + index * 5;
+    const u8 *r = g_icons + 17 * 5 + d[2] * 4;
+    u8 x, y;
+
+    x = (u8)(d[3] + 2);
+    y = (u8)(d[4] - 0x40);
+    t_copy(2, r[0], r[1], 2, x, y, r[2], r[3]);
+    TV->dpage = 2;
+    t_shape((u8)(10 + index), ((s16)x << 3) + d[0], (u8)(y + d[1]));
+    TV->dpage = 0;
+}
+
+/* FlashPanelIcon (ovl0:037A): the icon's selected row, 5 frames, its own */
+void c_flash(u8 index)
+{
+    c_icon(index, 1);
+    t_frames(5);
+    c_icon(index, 0);
+}
+
+/* ShowSelectBoxPrompt (ovl0:1071), then DrawPartyStatus (ovl0:0504): with four members named, gStrPartyComplete on
+   page 2 and its box to page 0, the PLAY icon; else icon 0Eh */
 static void c_prompt(void)
 {
     u8 i, n;
@@ -74,12 +82,20 @@ static void c_prompt(void)
             n++;
         }
     }
-    c_icon(n == 4 ? 0x0F : 0x0E, 0);            /* (the party complete's text: N7d3) */
+    if (n == 4) {
+        TV->dpage = 2;
+        t_shadowk(TS_COMPLETE, 0xA8, 0x3D, 0xF);
+        TV->dpage = 0;
+        t_copy(2, 0x15, 0x3D, 0, 0x13, 0x7D, 0x11, 0x28);
+        c_icon(0x0F, 0);
+    } else {
+        c_icon(0x0E, 0);
+    }
 }
 
 /* DrawRowList (0D1C:0454): the frame around rectangle `index` (-1 none) in the next colour each tick after the
    first, the one it leaves drawn over in 0Ch */
-static void c_row_list(s8 index)
+void c_row_list(s8 index)
 {
     const u16 *r;
 
@@ -103,7 +119,7 @@ static void c_row_list(s8 index)
 }
 
 /* AnimateMemberBox (ovl0:1224) */
-static void c_animate(void)
+void c_animate(void)
 {
     u8 m;
 
@@ -132,7 +148,7 @@ static void c_animate(void)
 
 /* WaitKeyOrPause (ovl0:00F7) on the node list from row definition `base`, `n` rows: a key (DispatchKeyWait: SHIFT
    dropped from a letter's), a node's key giving 8000h plus its number (index + 1); 0 none. A frame first */
-static u16 c_key(u8 base, u8 n)
+u16 c_key(u8 base, u8 n)
 {
     u16 key;
     u8 code, i;
@@ -249,9 +265,7 @@ static u8 c_align(u8 cls)
         }
         c_animate();
         if (TV->unhandled == KEY_BREAK || TV->unhandled == KEY_B) {
-            c_icon(5, 1);                       /* FlashPanelIcon(5) */
-            t_frames(5);
-            c_icon(5, 0);
+            c_flash(5);
             sel = 0x6E;
             break;
         }
@@ -261,7 +275,7 @@ static u8 c_align(u8 cls)
 }
 
 /* CreateCharacter (ovl0:23EC): the race, the class, the alignment, a step back from either of the last two when it
-   answers 6Eh. Then (N7d2b) the stats, the portrait and the name */
+   answers 6Eh; then the stats, the portrait and the name (chargen2.c c_rest, bank 16) */
 static void c_create(void)
 {
     u8 m = (u8)CV->member;
@@ -288,6 +302,11 @@ static void c_create(void)
             step -= 2;
         }
     } while (step != 3);
+    G->chars[m].race = (s8)CV->race[m];
+    G->chars[m].classIndex = (s8)CV->cls[m];
+    G->chars[m].alignment = (s8)CV->align[m];
+    CV->female = (u8)(CV->race[m] & 1);         /* (PickRace's gNewMemberFemale) */
+    c_rest();
 }
 
 /* CHARGEN.DAT: its colours, page 0, page 2 and the shapes; the screen shown is page 0 */
@@ -304,7 +323,7 @@ static u8 c_load(void)
         TV->pal[k] = TV->sec[k];
     }
     r_copy(TV->cmap, TV->sec + 16, 256);
-    for (k = 0; k < 27; k++) {
+    for (k = 0; k < 71; k++) {                  /* (the box's cells, the icons, the faces: tools/nchargen.py) */
         TV->shdir[k] = ((u16)TV->sec[280 + 2 * k] << 8) | TV->sec[281 + 2 * k];
     }
     t_palette(0);
@@ -330,9 +349,10 @@ u8 c_party(void)
     r_zero((u8 *)TV->c, sizeof(TV->c));
     CV->frame_index = -1;
     CV->anim_member = 6;
-    for (i = 0; i < 6; i++) {
-        G->chars[i].name[0] = 0;                /* (the PC's gChars are empty here: the boot's save is not the party) */
+    for (i = 0; i < 4; i++) {
+        CV->faces[i] = -1;                      /* gMemberPortraits (ds:5EAC) */
     }
+    r_zero((u8 *)G->chars, sizeof(G->chars));  /* (the PC's gChars are empty here: the boot's save is not the party) */
     if (!c_load()) {
         return 0;
     }
@@ -364,7 +384,9 @@ u8 c_party(void)
         }
         if (key == KEY_CONFIRM3 || key == KEY_CONFIRM || key == KEY_CONFIRM2) {
             c_row_list(-1);
-            c_create();
+            if (G->chars[CV->member].name[0] == 0) {
+                c_create();                     /* (a made member's ViewCharacter: N7d3) */
+            }
             c_prompt();
         }
     }

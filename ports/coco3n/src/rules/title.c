@@ -14,6 +14,7 @@
 extern const u8 g_tstr[];
 extern const u16 g_tstr_at[];
 extern const u8 g_font8[];
+extern const u8 g_font6[];
 extern const u8 g_tkeys[];
 extern const u8 g_tpanels[];
 
@@ -126,6 +127,9 @@ u16 t_key(void)
     for (c = 0; c < 8; c++) {
         TV->old[c] = cols[c];
     }
+    if (k >= 2 && k <= 7 && (cols[3] & 0x40)) {
+        k += 0x70 - 2;                          /* ALT with 1 to 6: F1 to F6, as pkey makes them */
+    }
     if (k != 0 && (cols[7] & 0x40)) {
         k |= 0x100;
     }
@@ -192,54 +196,72 @@ void t_rect(s16 x1, u8 y1, s16 x2, u8 y2, u8 c)
     t_fill(x2, y1, x2, y2, c);
 }
 
-/* gDrawText (MCGA.OVL 2543) in the 8 by 8 font, colour c over what is there: CR back to x and a line down, the string's
-   end or a 0 ends it (no string here reaches x 320). A glyph's line at a time: each line mapped once for the string */
+/* gDrawText (MCGA.OVL 2543) in the font TV->font names (the 8 by 8 one, or the 6 by 6: DrawCharName's), colour c over
+   what is there, a glyph's unset pixels in TV->back unless it is 0; CR back to x and a line down, the string's end or a
+   0 ends it (no string here reaches x 320). A glyph's line at a time: each line mapped once for the string */
 void t_text(const char *s, s16 x, u8 y, u8 c)
 {
     const char *t;
+    const u8 *font;
     u8 *p, *q;
-    u8 slot, pat, r, k, v, n;
-    u16 w;
+    u8 slot, pat, bpat, r, k, v, u, n, gw, sh;
+    u16 w, m;
     s16 cx;
 
+    font = TV->font ? g_font6 : g_font8;
+    gw = TV->font ? 6 : 8;
     slot = TV->cmap[c];
     pat = (u8)(((u16)slot << 4) | slot);
+    slot = TV->cmap[TV->back];
+    bpat = (u8)(((u16)slot << 4) | slot);
     while (*s != 0) {
         for (n = 0; s[n] != 0 && s[n] != 0x0D; n++) {
         }
-        for (r = 0; r < 8; r++) {
+        for (r = 0; r < gw; r++) {
             p = t_line((u8)(y + r));
             cx = x;
             for (t = s; t < s + n; t++) {
-                w = (u16)g_font8[(u16)((u8)*t & 0x7F) * 8 + r] << ((cx & 1) ? 7 : 8);
+                sh = (cx & 1) ? 7 : 8;
+                w = (u16)font[(u16)((u8)*t & 0x7F) * gw + r] << sh;
+                m = (u16)(u8)(0xFF << (8 - gw)) << sh;
                 q = p + (cx >> 1);
                 for (k = 0; k < 5; k++) {
                     v = (u8)((w >> 14) & 3);
-                    if (v != 0) {
+                    u = (u8)((m >> 14) & 3 & ~v);
+                    if (c != 0 && v != 0) {
                         *q = (u8)((*q & t_keep[v]) | (pat & (u8)~t_keep[v]));
                     }
+                    if (TV->back != 0 && u != 0) {
+                        *q = (u8)((*q & t_keep[u]) | (bpat & (u8)~t_keep[u]));
+                    }
                     w <<= 2;
+                    m <<= 2;
                     q++;
                 }
-                cx += 8;
+                cx += gw;
             }
         }
         s += n;
         if (*s == 0x0D) {
             s++;
-            y += 8;
+            y += gw;
         }
     }
     t_state();
 }
 
-/* DrawShadowText (082C:0898) */
+/* DrawShadowText (082C:0898): the first shadow's unset pixels in `back` (its colour2) unless 0 */
 void t_shadow(const char *s, s16 x, u8 y, u8 c)
 {
+    u8 back;
+
+    back = TV->back;
     t_text(s, x - 1, y, SHADOW);
+    TV->back = 0;
     t_text(s, x, (u8)(y + 1), SHADOW);
     t_text(s, x - 1, (u8)(y + 1), SHADOW);
     t_text(s, x, y, c);
+    TV->back = back;
 }
 
 /* the same with g_tstr's string k */
@@ -251,6 +273,17 @@ void t_textk(u8 k, s16 x, u8 y, u8 c)
 void t_shadowk(u8 k, s16 x, u8 y, u8 c)
 {
     t_shadow(tstr(k), x, y, c);
+}
+
+/* strlen of g_tstr's string k */
+u8 t_lenk(u8 k)
+{
+    const char *s = tstr(k);
+    u8 n;
+
+    for (n = 0; s[n] != 0; n++) {
+    }
+    return n;
 }
 
 /* CopyRegion (19F3:000E): `cols` columns of 8 pixels (4 bytes) and `rows` lines from page sp (0 or 2) at (scol, sy) to

@@ -156,20 +156,29 @@ class Chargen:
             a, b = (sy + r) * 320 + scol * 8, (dy + r) * 320 + dcol * 8
             d[b:b + cols * 8] = s[a:a + cols * 8]
 
-    def gtext(self, pn, s, x, y, c):
-        """t_text's: glyph pixels in colour c's slot; CR back to x and a line down"""
-        g, slot, left = self.gpage(pn), base()[1][c], x
+    def gtext(self, pn, s, x, y, c, back=0, f=None):
+        """t_text's: glyph pixels in colour c's slot (none for 0), the unset ones in back's (unless 0); CR back to x
+        and a line down"""
+        f = f or self.font8
+        g, slot, bslot, left = self.gpage(pn), base()[1][c], base()[1][back], x
         for ch in s:
             if ch == 0:
                 break
             if ch == 0x0D:
-                x, y = left, y + 8
+                x, y = left, y + f.h
                 continue
-            for r, row in enumerate(self.font8.rows(ch & 0x7F)):
-                for i in range(8):
+            for r, row in enumerate(f.rows(ch & 0x7F)):
+                for i in range(f.w):
                     if row[0] & (0x80 >> i):
-                        g[(y + r) * 320 + x + i] = slot
-            x += 8
+                        if c:
+                            g[(y + r) * 320 + x + i] = slot
+                    elif back:
+                        g[(y + r) * 320 + x + i] = bslot
+            x += f.w
+
+    def face(self, pn, k, x, y):
+        nui.shape(self.page(pn), self.faces[k], x, y)
+        self.gshape(pn, FACE0 + k, x, y)
 
     def grect(self, pn, x1, y1, x2, y2, c):
         g, slot = self.gpage(pn), base()[1][c]
@@ -180,21 +189,31 @@ class Chargen:
 
     def gshape(self, pn, k, x, y):
         sh, g = self.gshapes[k], self.gpage(pn)
-        w = (self.box_cells + self.icons)[k].w
+        w = (self.box_cells + self.icons + self.faces)[k].w
         for i, v in enumerate(sh):
             if v is not None:
                 g[(y + i // w) * 320 + x + i % w] = v
 
-    def shadow(self, pn, s, x, y, c):
-        nui.draw_shadow_text(self.page(pn), s, x, y, c, 0, self.font8)
-        self.gtext(pn, s, x - 1, y, 0xC)
+    def shadow(self, pn, s, x, y, c, c2=0):
+        nui.draw_shadow_text(self.page(pn), s, x, y, c, c2, self.font8)
+        self.gtext(pn, s, x - 1, y, 0xC, c2)
         self.gtext(pn, s, x, y + 1, 0xC)
         self.gtext(pn, s, x - 1, y + 1, 0xC)
         self.gtext(pn, s, x, y, c)
 
-    def text(self, pn, s, x, y, c):
-        nui.text(self.page(pn), self.font8, s, x, y, c, 0)
-        self.gtext(pn, s, x, y, c)
+    def text(self, pn, s, x, y, c, back=0, f=None):
+        nui.text(self.page(pn), f or self.font8, s, x, y, c, back)
+        self.gtext(pn, s, x, y, c, back, f)
+
+    def icon2(self, index: int):
+        """DrawPanelIcon (ovl0:0128), mode 2: on page 2 at the icon's own place (m07 + 2 columns, m08 - 40h)"""
+        d = ICON_DEFS[index]
+        left, top, w, h = ICON_RECTS[d.m06]
+        x, y = d.m07 + 2, d.m08 - 0x40
+        self.copy(2, left, top, 2, x, y, w, h)
+        if self.icons[index] is not None:
+            nui.shape(self.p2, self.icons[index], (x << 3) + d.m04, y + d.m05)
+            self.gshape(2, 10 + index, (x << 3) + d.m04, y + d.m05)
 
     def icon(self, index: int, row: int = 0):
         """DrawPanelIcon (ovl0:0128), mode 0: the rectangle row's background on page 2 at (14h columns, 0), the icon's
@@ -261,7 +280,8 @@ class Chargen:
 # ---- the CoCo's side
 
 UI_DRAWN = (6, 9, 12, 15) + FRAME_COLOURS     # what the program draws in: the lists, the captions, the shadow, frames
-N_SHAPES = 27
+N_SHAPES = 71                   # the box's ten cells, the 17 icons, the 44 faces (src/rules/start.h FACE0)
+FACE0 = 27
 _BASE = None
 
 
@@ -324,6 +344,7 @@ def shape_places(c) -> list:
     out = [(sh, 0x120, 0x80) for sh in c.box_cells]
     for d, sh in zip(ICON_DEFS, c.icons):
         out.append((sh, (0x14 << 3) + d.m04, d.m05))
+    out += [(sh, 0, 0) for sh in c.faces]       # (drawn at even x and y only: B0h + 20h i, 42h; E0h, 2; the boxes)
     return out
 
 
@@ -409,6 +430,32 @@ def nb_cols():
     return _COLS
 
 
+def portrait_screen(anim: int, step: int) -> Chargen:
+    """the new-character golden's last screen: PickPortrait for box 0 (a human male fighter, lawful good) at its first
+    key, its rolled values those the golden shows (the PC's dice state is not the model's), the box's animation at
+    `anim`, the frame on the second face at colour step `step`"""
+    class Golden(Program):
+        def roll(self, who):
+            r = self.m[who]
+            r.levels, r.st, r.pct, r.ab, r.ac, r.hp, r.maxhp = [3, 0, 0], 16, 0, [17, 11, 10, 14, 11], 10, 12, 12
+    prog = Golden(0)
+    gen = prog.party()
+    keys = [0x2B] * 4
+    out = next(gen)
+    while True:
+        if out == "read":
+            if not keys:
+                break
+            out = gen.send(keys.pop(0))
+        else:
+            out = gen.send(None)
+    c = prog.c
+    c.box_frame = -1
+    c.animate(anim)
+    c.rect(0, *FRAME_RECTS[11], FRAME_COLOURS[step])
+    return c
+
+
 def cmd_golden() -> int:
     bad = 0
     best = min(((len(compare(new_party(s).p0, GOLDEN / "new-party" / "final.png")), s) for s in range(16)))
@@ -422,22 +469,35 @@ def cmd_golden() -> int:
             which, best[0], best[1], "" if not d else " x %d to %d, y %d to %d" % (
                 min(p[0] for p in d), max(p[0] for p in d), min(p[1] for p in d), max(p[1] for p in d))))
         bad += best[0] != 0
+    png = GOLDEN / "new-character" / "abilities.png"
+    best = min((len(compare(portrait_screen(f, s).p0, png)), f, s) for f in range(10) for s in range(16))
+    d = compare(portrait_screen(best[1], best[2]).p0, png)
+    print("nchargen: new-character abilities: %d pixels differ (the box's frame %d, the face's frame at step %d)%s" % (
+        best + ("" if not d else " x %d to %d, y %d to %d" % (min(q[0] for q in d), max(q[0] for q in d),
+                                                              min(q[1] for q in d), max(q[1] for q in d)),)))
+    bad += best[0] != 0
     return 1 if bad else 0
 
 
 # ---- the CoCo's program, step by step (src/rules/chargen.c), for its screens in MAME (lua/n1.lua N1_TITLE0)
 
 KEYS = {"ENTER": 0x2B, "SPACE": 0x3D, "UP": 0x60, "DOWN": 0x62, "LEFT": 0x5C, "RIGHT": 0x66, "BREAK": 0x6E,
-        "F1": 0x70, "F2": 0x71, "F3": 0x72, "F4": 0x73, "P": 0x1A}
+        "F1": 0x70, "F2": 0x71, "F3": 0x72, "F4": 0x73, "P": 0x1A, "R": 0x14, "M": 0x34, "F": 0x22, "K": 0x26,
+        "A": 0x1F, "B": 0x32, "C": 0x30, "D": 0x21, "E": 0x13, "SHIFTLEFT": 0x15C}
 
 
-class Program:
+class Program(object):
     """chargen.c's loops as generators: each t_frame yields "frame" (the harness's ticks counted there), each key a
     wait reads yields "read" and is sent the key (0 none). Drawing goes to a Chargen's pages"""
 
-    def __init__(self, ticks: int):
+    def __init__(self, ticks: int, seed: int = 0):
         tables()
         self.c = Chargen()
+        self.dice = Dice(seed)
+        self.m = [Member() for _ in range(6)]
+        self.faces = [-1] * 4
+        self.female = 0
+        self.stmin, self.stmax = [0] * 7, [0] * 7
         self.ticks = ticks
         self.member = 0
         self.frame_step, self.frame_tick = 0, 0
@@ -462,7 +522,12 @@ class Program:
         c.copy(2, 0, 0, 2, 0x14, 0, 0x14, 0x80)
         c.shadow(2, cstr(S_PROMPT), 0xA8, 0x10, 0xF)
         c.copy(2, 0x14, 0, 0, 0x12, 0x40, 0x14, 0x80)
-        c.icon(0x0E)
+        if all(self.m[i].name for i in range(4)):
+            c.shadow(2, cstr(0x613D), 0xA8, 0x3D, 0xF)
+            c.copy(2, 0x15, 0x3D, 0, 0x13, 0x7D, 0x11, 0x28)
+            c.icon(0x0F)
+        else:
+            c.icon(0x0E)
 
     def row_list(self, index):
         c = self.c
@@ -496,11 +561,19 @@ class Program:
         c.copy(2, 0x24, 0x80, 0, CBOX_X[m] >> 3, CBOX_Y[m] + 1, 4, 0x20)
         self.anim_drawn = self.anim_frame
 
-    def node_key(self, n):
+    def node_key(self, _, base, n):
+        """chargen.c c_key: a frame, a key; SHIFT dropped from a letter's; a node's key (or with SHIFT) 8000h plus its
+        number"""
         yield from self.frame()
         k = yield from self.key()
-        if k and k in [ROW_DEFS[i][4] for i in range(n)]:
-            return 0x8000 | ([ROW_DEFS[i][4] for i in range(n)].index(k) + 1)
+        if not k:
+            return 0
+        if k & 0x100 and (0x11 <= (k & 0xFF) <= 0x1A or 0x1F <= (k & 0xFF) <= 0x27 or 0x2E <= (k & 0xFF) <= 0x34):
+            k &= 0xFF
+        keys = [ROW_DEFS[base + i][4] for i in range(n)]
+        for i, nk in enumerate(keys):
+            if k == nk or k == nk + 0x100:
+                return 0x8000 | (i + 1)
         return k
 
     def update(self, pn, names, mask):
@@ -597,12 +670,16 @@ class Program:
             step += 1
             if v:
                 step -= 2
+        r = self.m[m]
+        r.race, r.cls, r.align = self.race[m], self.cls[m], self.align[m]
+        self.female = self.race[m] & 1
+        yield from self.rest()
 
     def party(self):
         self.prompt()
         while True:
             self.row_list(self.member + 6)
-            key = yield from self.node_key(5)
+            key = yield from self.node_key(0, 0, 5)
             if key:
                 if key in (0x5C, 0x66):
                     self.member ^= 1
@@ -617,14 +694,447 @@ class Program:
                 key = 0x2B
             if key in (0x61, 0x2B, 0x3D):
                 self.row_list(-1)
-                yield from self.create()
+                if not self.m[self.member].name:
+                    yield from self.create()
                 self.prompt()
+
+
+# ---- the second half (src/rules/chargen2.c)
+
+_DG = None
+
+
+def dgw(off, n):
+    return list(struct.unpack_from("<%dh" % n, nslots.dg(), off))
+
+
+def dgb(off, n):
+    return [b - 256 if b > 127 else b for b in nslots.dg()[off:off + n]]
+
+
+class Dice:
+    """the rules' dice (src/rules/dice.c): Borland's rand, RollDice"""
+
+    def __init__(self, seed: int):
+        self.seed = seed
+
+    def rand(self) -> int:
+        self.seed = (self.seed * 0x015A4E35 + 1) & 0xFFFFFFFF
+        return (self.seed >> 16) & 0x7FFF
+
+    def roll(self, count, sides, bonus):
+        s = 0
+        if sides > 0 and count > 0:
+            for _ in range(count):
+                q = self.rand() * sides // 32767 + 1
+                if q > sides:
+                    q -= sides
+                s += q
+        return s + bonus
+
+
+class Member:
+    def __init__(self):
+        self.name = b""
+        self.race = self.cls = self.align = self.face = 0
+        self.st, self.pct, self.ab = 0, 0, [0] * 5            # strength, its percentile, INT WIS DEX CON CHA
+        self.hp = self.maxhp = self.ac = 0
+        self.levels = [0, 0, 0]
+
+
+def hp_rule(kind, cls, con, a, b, c, dice=None):
+    """combat.c r_hp: RollHitPoints (0), MaxHitPoints (1), MinHitPoints (2)"""
+    die = [dgb(0x174B, 16), dgb(0x175A, 16), dgb(0x1769, 16)]
+    if kind == 0:
+        total = dice.roll(a, die[0][cls], 0) + dice.roll(b, die[1][cls], 0) + dice.roll(c, die[2][cls], 0)
+    elif kind == 1:
+        total = a * die[0][cls] + b * die[1][cls] + c * die[2][cls]
+    else:
+        total = a + b + c
+    bonus = dgb(0x1778, 25)[(con - 1) & 0xFF] if 0 <= con - 1 < 25 else 0
+    if bonus > 2 and die[0][cls] < 10:
+        bonus = 2
+    total += bonus * a
+    if b and die[1][cls]:
+        total += bonus * b
+    if c and die[2][cls]:
+        total += bonus * c
+    if die[2][cls]:
+        total = int(total / 3)
+    elif die[1][cls]:
+        total = int(total / 2)
+    if kind == 2 and total < 1:
+        total = 1
+    return total
+
+
+def s8(v):
+    v &= 0xFF
+    return v - 256 if v > 127 else v
+
+
+def strength_text(score, pct) -> bytes:
+    if pct > 0:
+        return b"%d/%02d" % (score, 0 if pct == 100 else pct)
+    return b"%d" % score
+
+
+class Program2:
+    """chargen2.c's half, mixed into Program"""
+
+    def page(self, who, mode):
+        """DrawCharPanel (ovl0:065B)"""
+        c, r = self.c, self.m[who]
+        c.copy(2, 0, 0, 2, 0x14, 0, 0x14, 0x80)
+        if mode != 4:
+            c.face(2, r.face, 0xE0, 2)
+        for s, y in ((r.name, 0x23), (nui.RACE_NAMES[r.race], 0x2D), (nui.CLASS_NAMES[r.cls], 0x36)):
+            c.shadow(2, s, 0xA0 + (0x14 - len(s)) * 4, y, 0xF)
+        for i in range(8, 0x0E):
+            c.shadow(2, nui.STAT_NAMES_ALL[i], 0xA3, i * 8, 0xF)
+        c.shadow(2, cstr(0x6197), 0xF8, 0x40, 0xF)
+        c.shadow(2, strength_text(r.st, r.pct) + b"".join(b"\r%d" % v for v in r.ab), 0xC0, 0x40, 0xF)
+        c.shadow(2, b"%d\r%d" % (r.ac, r.maxhp), 0x118, 0x40, 0xF)
+        lv = b"%d" % r.levels[0]
+        if r.levels[1] > 0 or r.levels[2] > 0:
+            lv += b"/%d" % r.levels[1]
+        if r.levels[2] > 0:
+            lv += b"/%d" % r.levels[2]
+        c.shadow(2, lv, 0x118, 0x50, 0xF)
+        for i in {1: (4, 7, 8, 6), 2: (0x10, 9), 3: (0x0A, 0x0B, 9)}.get(mode, ()):
+            c.icon2(i)
+        c.copy(2, 0x14, 0, 0, 0x12, 0x40, 0x14, 0x80)
+
+    def flash(self, i):
+        self.c.icon(i, 1)
+        yield from self.frames(5)
+        self.c.icon(i, 0)
+
+    def score(self):
+        rolls = [self.dice.roll(1, 6, 0) for _ in range(4)]
+        return s8(sum(rolls) - min(rolls + [10]))
+
+    def roll(self, who):
+        r = self.m[who]
+        lv = nslots.dg()[0x5EF9 + r.cls * 4:0x5EF9 + r.cls * 4 + 4]
+        r.levels = list(lv[:3])
+        rm = self.m[self.member]
+        race, cls = rm.race >> 1, rm.cls
+        cmin, rmin, rmax = dgw(0x5FC5 + 12 * cls, 6), dgw(0x5F35 + 12 * race, 6), dgw(0x5F7D + 12 * race, 6)
+        self.stmin = [max(a, b) for a, b in zip(cmin, rmin)] + [0]
+        self.stmax = list(rmax) + [0]
+        if dgb(0x116E, 15)[cls]:
+            self.stmax[0] = 0x12
+        bonus = dgw(0x5EB1 + 12 * (r.race >> 1), 6)
+        sc = []
+        for i in range(6):
+            v = self.score() + bonus[i]
+            v = max(v, self.stmin[i])
+            if i == 0 and v == 0x12:
+                v |= self.dice.roll(1, 100, 0) << 8
+            v = min(v, self.stmax[i])
+            sc.append(v)
+        r.st, r.pct = s8(sc[0]), s8(sc[0] >> 8)
+        r.ab = [s8(v) for v in sc[1:]]
+        r.ac = s8(dgw(0x349E, 32)[sc[3] & 31] + 10)
+        r.hp = r.maxhp = s8(hp_rule(0, r.cls, r.ab[3], *r.levels, dice=self.dice))
+
+    def free(self, start, female, delta):
+        slot = 0x2B if start < 0 else start
+        slot %= 0x2C
+        while True:
+            found = any(self.m[i].name and self.faces[i] == slot for i in range(4))
+            if female and slot < 0x1A:
+                found = True
+            if not female and slot > 0x1C:
+                found = True
+            if not found:
+                return slot
+            slot += delta
+            if slot < 0:
+                slot = 0x2B
+            slot %= 0x2C
+
+    def portrait(self):
+        m = self.member
+        slot = 0x1A if self.female else 0
+        self.page(m, 4)
+        self.c.icon(0x0C)
+        self.c.icon(0x0D)
+        self.row_list(-1)
+        slot = self.free(slot, self.female, 1)
+        cur, pos = -1, 1
+        while cur == -1:
+            prev = slot
+            taken = []
+            for i in range(4):
+                taken.append(slot)
+                self.c.face(0, slot, i * 0x20 + 0xB0, 0x42)
+                slot = self.free(slot + 1, self.female, 1)
+            slot = prev
+            key = 0
+            while key == 0:
+                self.animate()
+                key = yield from self.node_key(0, 0x15, 6)
+                self.row_list(pos + 0x0A)
+                if key in (0x8003, 0x8004, 0x8005, 0x8006):
+                    pos, key = key - 0x8003, 3
+                elif key in (0x2B, 0x61):
+                    key = 3
+                elif key in (0x5C, 0x8001):
+                    yield from self.flash(0x0C)
+                    key = 1
+                elif key in (0x66, 0x8002):
+                    yield from self.flash(0x0D)
+                    key = 2
+                else:
+                    key = key & 0xFF if key & 0x8000 else 0
+            self.row_list(-1)
+            if key == 1:
+                if pos == 0:
+                    slot = self.free(slot - 1, self.female, -1)
+                else:
+                    pos -= 1
+            elif key == 2:
+                if pos == 3:
+                    slot = self.free(slot + 1, self.female, 1)
+                else:
+                    pos += 1
+            elif key == 3:
+                cur = pos
+        self.row_list(-1)
+        self.animate()
+        self.faces[m] = self.m[m].face = taken[cur]
+        self.page(m, 1)
+
+    def edit(self, index):
+        """EditStatField (ovl0:135D)"""
+        c, r = self.c, self.m[self.member]
+        d = ROW_DEFS[0x1F + index]
+        nx, ny, nh = d[0] << 3, d[1], d[3]
+        get = lambda: r.st if index == 0 else r.hp if index == 6 else r.ab[index - 1]   # noqa: E731
+
+        def put(v):
+            if index == 0:
+                r.st = v
+            elif index == 6:
+                r.hp = v
+            else:
+                r.ab[index - 1] = v
+
+        def show():
+            s = strength_text(r.st, r.pct) if index == 0 else b"%d" % get()
+            c.copy(2, ((nx + 0x20) >> 3) - 0x12, ny - 0x40, 0, (nx + 0x20) >> 3, ny, 5, nh)
+            c.shadow(0, s, nx + 0x20, ny, 6)
+        self.page(self.member, 3)
+        show()
+        flag, count, move = False, (r.pct if index == 0 else 0), index
+        if index == 6:
+            self.stmax[6] = hp_rule(1, r.cls, r.ab[3], *r.levels)
+            self.stmin[6] = hp_rule(2, r.cls, r.ab[3], *r.levels)
+        while not flag:
+            amount = get()
+            self.animate()
+            key = yield from self.node_key(0, 0x1F, 10)
+            if key == 0x60:
+                move, flag = int(__import__("math").fmod(move - 1, 7)), True
+            elif key == 0x62:
+                move, flag = (move + 1) % 7, True
+            elif key in (0x0D, 0x66, 0x6A, 0x8008):
+                yield from self.flash(0x0A)
+                amount += 1
+            elif key in (0x0C, 0x5C, 0x69, 0x8009):
+                yield from self.flash(0x0B)
+                amount -= 1
+            elif key in (0x61, 0x6E, 0x800A):
+                yield from self.flash(9)
+                flag, key = True, -1
+            elif key & 0x8000:
+                k = (key & 0xFF) - 1
+                if k != index:
+                    move, flag = k, True
+            if amount != get():
+                if index == 0:
+                    while amount > 0x12:
+                        amount -= 1
+                        count += 1
+                    while count > 0 and amount < 0x12:
+                        amount += 1
+                        count -= 1
+                    amount = max(amount, self.stmin[0])
+                    amount = min(amount, self.stmax[0] & 0xFF)
+                    put(s8(amount))
+                    if amount < 0x12 or self.stmax[0] < 0x13:
+                        count = 0
+                    count = min(count, 0x64)
+                    r.pct = s8(count)
+                else:
+                    amount = max(amount, self.stmin[index])
+                    amount = min(amount, self.stmax[index])
+                    put(s8(amount))
+                if index == 6:
+                    r.maxhp = s8(amount)
+                show()
+                if index == 4:
+                    old = r.hp
+                    self.stmax[6] = hp_rule(1, r.cls, r.ab[3], *r.levels)
+                    self.stmin[6] = hp_rule(2, r.cls, r.ab[3], *r.levels)
+                    r.hp = r.maxhp = max(r.hp, self.stmin[6])
+                    r.hp = r.maxhp = min(r.hp, self.stmax[6])
+                    if r.hp != old:
+                        c.copy(2, 0x0F, 0x48, 0, 0x21, 0x88, 5, 8)
+                        c.shadow(0, b"%d" % r.hp, 0x108, 0x88, 0xF)
+                if index == 3:
+                    old = r.ac
+                    r.ac = s8(dgw(0x349E, 32)[amount & 31] + 10)
+                    if r.ac != old:
+                        c.copy(2, 0x0F, 0x40, 0, 0x21, 0x80, 5, 8)
+                        c.shadow(0, b"%d" % r.ac, 0x108, 0x80, 0xF)
+                flag = False
+            elif flag and key == -1:
+                move = -2
+        return move
+
+    def modify(self):
+        i = 0
+        self.page(self.member, 3)
+        while 0 <= i <= 6:
+            i = yield from self.edit(i)
+            self.page(self.member, 3)
+            if i == -2:
+                break
+            if i < 0:
+                i = 6
+            i %= 7
+        self.page(self.member, 1)
+
+    def review(self):
+        yield from self.portrait()
+        self.page(self.member, 1)
+        while True:
+            self.animate()
+            key = yield from self.node_key(0, 0x1B, 4)
+            if key == 0x8001:
+                yield from self.flash(4)
+                self.animate()
+                self.roll(self.member)
+                self.page(self.member, 1)
+            elif key == 0x8002:
+                yield from self.flash(7)
+                yield from self.modify()
+                self.page(self.member, 1)
+            elif key == 0x8003:
+                yield from self.flash(8)
+                yield from self.portrait()
+                self.page(self.member, 1)
+            elif key in (0x61, 0x8004):
+                yield from self.flash(6)
+                self.row_list(self.member + 6)
+                self.row_list(-1)
+                return
+
+    def edit_text(self, text: bytearray, x, y, maxlen, colour, attr, cattr):
+        """EditTextField (082C:000B) on the CoCo's keys (chargen2.c c_edit_text)"""
+        c = self.c
+        ln = min(len(text), maxlen)
+        del text[maxlen:]
+        cur = ln - 1 if ln >= maxlen else ln
+
+        def draw():
+            c.shadow(0, bytes(text), x * 8, y, colour, attr)
+            c.shadow(0, bytes([text[cur] if cur < len(text) else 0x20]), (x + cur) * 8, y, colour, cattr)
+        c.copy(0, x - 1, y, 2, 0, 0xBF, maxlen + 2, 9)
+        draw()
+        on, last = True, self.ticks
+        while True:
+            key = 0
+            while key == 0:
+                key = yield from self.node_key(0, 0, 0)
+                if key == 0 and last + 2 <= self.ticks:
+                    last = self.ticks
+                    if on:
+                        c.shadow(0, bytes([text[cur] if cur < len(text) else 0x20]), (x + cur) * 8, y, colour, cattr)
+                        on = False
+                    else:
+                        on = True
+            a = 0xB5 if key == 0x15C else ASCII.get(key & 0x7F, 0)
+            if 0x20 <= a < 0x7E:
+                if not (cur == 0 and a == 0x20):
+                    ch = a - 0x20 if 0x61 <= a <= 0x7A else a
+                    if cur < len(text):
+                        text.insert(cur, ch)
+                        del text[maxlen:]
+                        cur += 1
+                    else:
+                        if cur == maxlen:
+                            cur -= 1
+                            del text[cur:]
+                        text[cur:] = bytes([ch])
+                        cur += 1
+                    cur = min(cur, maxlen - 1)
+            elif a == 0x08:
+                if cur < len(text):
+                    if cur > 0:
+                        del text[cur - 1]
+                        cur -= 1
+                elif text:
+                    del text[-1]
+                    cur -= 1
+            elif a == 0xB5:
+                cur = max(cur - 1, 0)
+            elif a == 0xB3:
+                if cur < len(text) and cur < maxlen - 1:
+                    cur += 1
+            c.copy(2, 0, 0xBF, 0, x - 1, y, maxlen + 2, 9)
+            draw()
+            if a in (0x0D, 0x1B):
+                return -1 if a == 0x1B else len(text)
+
+    def rest(self):
+        m = self.member
+        self.roll(m)
+        yield from self.review()
+        r = self.m[m]
+        r.name = b""
+        while not r.name:
+            self.row_list(-1)
+            self.c.face(0, r.face, CBOX_X[m], CBOX_Y[m] + 1)
+            self.page(m, 0)
+            self.c.shadow(0, cstr(0x626C), 0x95, 0x64, 9)
+            text = bytearray(r.name)
+            ln = yield from self.edit_text(text, 0x18, 0x64, 0x0A, 0x0F, 0, 8)
+            r.name = bytes(text)
+            self.c.text(0, cstr(0x618C), (2, 66, 2, 66)[m], (107, 107, 171, 171)[m], 0x0C, 0x0C, nui.font6())
+            self.c.text(0, r.name, (2, 66, 2, 66)[m] + ((0x3C - 6 * ln) >> 1), (107, 107, 171, 171)[m], 2,
+                        0, nui.font6())
+
+
+for _k, _v in list(Program2.__dict__.items()):
+    if callable(_v):
+        setattr(Program, _k, _v)
+
+ASCII = {}
+
+
+def _ascii():
+    chars = "@ABCDEFGHIJKLMNOPQRSTUVWXYZ\0\0\0\0 0123456789:;,-./"
+    for i, ch in enumerate(chars):
+        k = nui.KEY_MAP[i] & 0x7F
+        if k and ch not in "\0@":
+            ASCII[k] = ord(ch)
+    ASCII.update({0x2B: 0x0D, 0x6E: 0x1B, 0x5C: 0x08, 0x66: 0xB3})
+
+
+_ascii()
+nui.STAT_NAMES_ALL = nui._names(0x115D, 14)
 
 
 def run(actions: list) -> dict:
     """the program driven by the harness's actions ("T ticks" first, "B n" ticks given while it waits, "K name" a key,
     "S name" a shot): each shot's page 0 (slots)"""
-    prog = Program(int(actions[0][1]))
+    seed = int(actions[1][1], 16) if len(actions) > 1 and actions[1][0] == "R" else 0
+    prog = Program(int(actions[0][1]), seed)
+    actions = actions[:1] + [a for a in actions[1:] if a[0] != "R"]
     gen = prog.party()
     shots, budget, settle = {}, 0, False
     queue = list(actions[1:])

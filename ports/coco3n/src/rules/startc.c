@@ -6,7 +6,7 @@
 #include "rules.h"
 
 #define F_TITLE 16                              /* the card's files (scripts/n1.sh: tools/card.py's order) */
-#define N_TBANKS 2                              /* TITLE.BIN's banks: 14, 15 */
+#define N_TBANKS 3                              /* TITLE.BIN's banks: 14, 15, 16 */
 #define TBANK 0x00                              /* PHYS_RB14 (src/rules/rules.inc) */
 
 u8 t_title(void);

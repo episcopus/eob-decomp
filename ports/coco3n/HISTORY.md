@@ -1031,3 +1031,26 @@ back from the alignment: all eight screens match the model, which runs the CoCo'
 keys and clock ticks. The main session is unchanged, 510 screens matching.
 
 Next is N7d2b: the rolled abilities, the portraits, Modify and the name.
+
+## N7d2b: a member made (2026-11-30)
+
+After the alignment, character creation now goes on as on the PC: the abilities are rolled, then come the faces to
+choose from, then the review screen with Reroll, Modify, Faces and Keep, and then the name. The rolls use the game's own
+dice and its rules for the limits by race and class, while the hit points use the same routine as gaining a level,
+which I made serve both. Modify edits each ability with the arrows, the hit points and armour class following the
+constitution and dexterity as on the PC. The name is typed on the CoCo's keyboard, where the left arrow erases as
+backspace does, Shift with the arrows moves the cursor, and Enter finishes.
+
+The 44 faces are from the game's CHARGENA picture. The member keeps only which face it is, as the game draws its faces
+from the card. This half is a third bank of the start, next to the title's and the pickers'.
+
+On the way I found that the clock the harness stops had moved when I added variables to the start, so the clock now
+sits at the head of them.
+
+Proof: level D unchanged at 551,316 checkpoints. The model draws the original game's last golden screen (the faces with
+the rolled values) pixel for pixel, using the values read off that screen since the PC's dice state is not known. In
+the emulator the session goes on through the faces, a reroll, Modify, the faces again, typing a name with one letter
+erased, and a second member: twenty screens, all the same as the model's, which rolls with the CoCo's own dice state
+read at the start.
+
+Next is N7d3: viewing and deleting a member, Play, and the new game itself.

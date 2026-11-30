@@ -309,6 +309,7 @@ extern const s8 g_s_view_to_cell[16];
 extern const s8 g_slot_row[18];
 /* and their helpers in other banks */
 s16 r_ac_base(s8 dex);
+s16 r_hp(u8 kind, u8 cls, u8 con, u8 a, u8 b, u8 c);         /* (combat.c, bank 6: step N7d2b) */
 s8 r_save_target(u8 index, s8 limit, s8 offset);
 u8 r_holds_symbol(u8 who);
 void r_use_item_row(u8 who, u8 slot);
