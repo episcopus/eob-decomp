@@ -483,7 +483,8 @@ def cmd_golden() -> int:
 
 KEYS = {"ENTER": 0x2B, "SPACE": 0x3D, "UP": 0x60, "DOWN": 0x62, "LEFT": 0x5C, "RIGHT": 0x66, "BREAK": 0x6E,
         "F1": 0x70, "F2": 0x71, "F3": 0x72, "F4": 0x73, "P": 0x1A, "R": 0x14, "M": 0x34, "F": 0x22, "K": 0x26,
-        "A": 0x1F, "B": 0x32, "C": 0x30, "D": 0x21, "E": 0x13, "SHIFTLEFT": 0x15C}
+        "A": 0x1F, "B": 0x32, "C": 0x30, "D": 0x21, "E": 0x13, "SHIFTLEFT": 0x15C, "G": 0x22 + 1,
+        "H": 0x24, "O": 0x19}
 
 
 class Program(object):
@@ -675,9 +676,59 @@ class Program(object):
         self.female = self.race[m] & 1
         yield from self.rest()
 
+    def entering(self):
+        c = self.c
+        c.copy(2, 0, 0, 2, 0x14, 0, 0x14, 0x80)
+        c.shadow(2, cstr(0x6207), 0xA8, 0x20, 0xF)
+        c.copy(2, 0x14, 0, 0, 0x12, 0x40, 0x14, 0x80)
+
+    def view(self):
+        """ViewCharacter (ovl0:0EE5), chargen.c c_view"""
+        self.row_list(-1)
+        result = flag = 0
+        self.page(self.member, 2)
+        while self.m[self.member].name and not flag:
+            self.row_list(self.member + 6)
+            key = yield from self.node_key(0, 0, 7)
+            pos = self.member
+            if key in (0x8001, 0x8002, 0x8003, 0x8004):
+                pos = (key & 0xFF) - 1
+            elif key == 0x8005:
+                result = flag = 1
+            elif key in (0x2B, 0x3D, 0x61, 0x6E, 0x8006):
+                yield from self.flash(9)
+                result, flag = 0, 1
+            elif key == 0x8007:
+                yield from self.flash(0x10)
+                self.m[self.member].name = b""
+                self.name_draw(self.member, 1, 0x0C)
+                self.row_list(-1)
+                self.c.icon(self.member)
+            elif key in (0x5C, 0x66):
+                pos ^= 1
+            elif key in (0x60, 0x62):
+                pos ^= 2
+            if flag:
+                self.row_list(-1)
+            if not self.m[pos].name:
+                flag = 1
+            if pos != self.member:
+                self.member = pos
+                self.row_list(-1)
+                if not flag:
+                    self.page(self.member, 2)
+        return result
+
+    def name_draw(self, m, ln, colour):
+        f6 = nui.font6()
+        x, y = (2, 66, 2, 66)[m], (107, 107, 171, 171)[m]
+        self.c.text(0, cstr(0x618C), x, y, 0x0C, 0x0C, f6)
+        self.c.text(0, self.m[m].name, x + ((0x3C - 6 * ln) >> 1), y, colour, 0, f6)
+
     def party(self):
         self.prompt()
-        while True:
+        flag = False
+        while not flag:
             self.row_list(self.member + 6)
             key = yield from self.node_key(0, 0, 5)
             if key:
@@ -689,14 +740,27 @@ class Program(object):
             if key & 0x8000:
                 key = (key & 0xF) - 1
                 if key == 4:
-                    continue
-                self.member = key
-                key = 0x2B
+                    flag = True
+                else:
+                    self.member = key
+                    key = 0x2B
             if key in (0x61, 0x2B, 0x3D):
                 self.row_list(-1)
-                if not self.m[self.member].name:
+                if self.m[self.member].name:
+                    save = self.member
+                    if (yield from self.view()):
+                        flag = True
+                    if not self.m[self.member].name and save != self.member:
+                        yield from self.create()
+                else:
                     yield from self.create()
                 self.prompt()
+            if flag and not all(self.m[i].name for i in range(4)):
+                flag = False
+        yield from self.flash(0x0F)
+        self.entering()
+        self.done = True
+        yield "done"
 
 
 # ---- the second half (src/rules/chargen2.c)
@@ -740,6 +804,7 @@ class Member:
         self.st, self.pct, self.ab = 0, 0, [0] * 5            # strength, its percentile, INT WIS DEX CON CHA
         self.hp = self.maxhp = self.ac = 0
         self.levels = [0, 0, 0]
+        self.exp = [0, 0, 0]
 
 
 def hp_rule(kind, cls, con, a, b, c, dice=None):
@@ -818,6 +883,7 @@ class Program2:
         r = self.m[who]
         lv = nslots.dg()[0x5EF9 + r.cls * 4:0x5EF9 + r.cls * 4 + 4]
         r.levels = list(lv[:3])
+        r.exp = [5000 // lv[3]] * 3
         rm = self.m[self.member]
         race, cls = rm.race >> 1, rm.cls
         cmin, rmin, rmax = dgw(0x5FC5 + 12 * cls, 6), dgw(0x5F35 + 12 * race, 6), dgw(0x5F7D + 12 * race, 6)
@@ -1104,9 +1170,7 @@ class Program2:
             text = bytearray(r.name)
             ln = yield from self.edit_text(text, 0x18, 0x64, 0x0A, 0x0F, 0, 8)
             r.name = bytes(text)
-            self.c.text(0, cstr(0x618C), (2, 66, 2, 66)[m], (107, 107, 171, 171)[m], 0x0C, 0x0C, nui.font6())
-            self.c.text(0, r.name, (2, 66, 2, 66)[m] + ((0x3C - 6 * ln) >> 1), (107, 107, 171, 171)[m], 2,
-                        0, nui.font6())
+            self.name_draw(m, ln, 2)
 
 
 for _k, _v in list(Program2.__dict__.items()):
@@ -1140,6 +1204,9 @@ def run(actions: list) -> dict:
     queue = list(actions[1:])
     out = next(gen)
     while True:
+        if out == "done":
+            shots["program"] = prog
+            return shots
         if out == "frame":
             if budget:
                 budget -= 1
@@ -1151,10 +1218,12 @@ def run(actions: list) -> dict:
         if settle:
             settle = False
         elif budget == 0:
-            while queue and queue[0][0] in ("S", "B") and budget == 0:
+            while queue and queue[0][0] in ("S", "B", "G") and budget == 0:
                 a = queue.pop(0)
                 if a[0] == "S":
                     shots[a[1]] = bytes(prog.c.g0)
+                elif a[0] == "G":
+                    continue
                 else:
                     budget = int(a[1])
             if budget == 0:
@@ -1164,6 +1233,114 @@ def run(actions: list) -> dict:
         out = gen.send(k)
 
 
+def new_game(prog) -> bytes:
+    """(step N7d3) the state the CoCo plays the new party from, in the PC's order (tools/nsave.py's blocks): a new game's
+    (nsave.py new) with character creation's four members, then GiveStartingEquipment, GiveStartingSpellBooks and
+    SetBaseStats (src/rules/chargen.c) as the model has them"""
+    import nsave
+    s = nsave.new_state()
+    for i, r in enumerate(prog.m[:4]):
+        o = 243 * i
+        s[o + 2:o + 13] = r.name.ljust(11, b"\0")
+        ab = [r.st, r.st, r.pct, r.pct] + [v for a in r.ab for v in (a, a)]
+        s[o + 0x0D:o + 0x1B] = bytes(v & 0xFF for v in ab)
+        s[o + 0x1B], s[o + 0x1C], s[o + 0x1D] = r.hp & 0xFF, r.maxhp & 0xFF, r.ac & 0xFF
+        s[o + 0x1F], s[o + 0x20], s[o + 0x21], s[o + 0x22] = r.race, r.cls, r.align, r.face
+        s[o + 0x24:o + 0x27] = bytes(r.levels)
+        struct.pack_into("<3I", s, o + 0x27, *r.exp)
+    items = 243 * 6 + 0x40
+
+    def copy_item(n):
+        """CopyItemToFreeSlot (0BD2:089E, src/rules/inv.c r_copy_item)"""
+        if struct.unpack_from("<h", s, items + 14 * n + 6)[0] == -1:
+            return 0
+        for k in range(1, 500):
+            if struct.unpack_from("<h", s, items + 14 * k + 6)[0] == -1:
+                s[items + 14 * k:items + 14 * k + 14] = s[items + 14 * n:items + 14 * n + 14]
+                return k
+        return 0
+
+    def slots(i):
+        return list(struct.unpack_from("<27h", s, 243 * i + 0x77))
+
+    def put(i, sl, v):
+        struct.pack_into("<h", s, 243 * i + 0x77 + 2 * sl, v)
+    dg = nslots.dg()
+    start_items = struct.unpack_from("<24h", dg, 0x60D1)
+    class_start = dgb(0x6101, 60)
+    put(0, 2, copy_item(0x23))
+    for i in range(4):
+        o = 243 * i
+        s[o + 1], s[o + 0x23], s[o] = 1, 0x64, i
+        put(i, 3, copy_item(0x0A))
+        for j in range(4):
+            idx = class_start[s[o + 0x20] * 4 + j]
+            item, slot = start_items[(idx + 1) * 2], start_items[(idx + 1) * 2 + 1]
+            if item == -1:
+                continue
+            it = slots(i)
+            if slot < 0:
+                slot = 0
+                if it[slot]:
+                    slot = 1
+                if it[slot]:
+                    slot = 2
+            if slot != 2 and it[slot]:
+                continue
+            if item == 5 and (s[o + 0x1F] >> 1) == 3:
+                item = 0x24
+            item = copy_item(item)
+            if slot != 2:
+                put(i, slot, item)
+            else:
+                slot = 2
+                while slots(i)[slot]:
+                    slot += 1
+                put(i, slot, item)
+        g = nui.Game(nb.Level(1), save_bytes(s))
+        nui.armour_class(g, i)
+        s[o + 0x1D] = g.members[i].ac & 0xFF
+    bits = dgb(0x1231, 15)
+    for i in range(4):
+        o = 243 * i
+        if bits[s[o + 0x20]] & 2:
+            struct.pack_into("<i", s, o + 0x73, 0x26C)
+        for k in range(7):
+            s[o + 0x0E + 2 * k] = s[o + 0x0D + 2 * k]
+        s[o + 0x1C] = s[o + 0x1B]
+    return bytes(s)
+
+
+def save_bytes(s: bytes) -> bytes:
+    """the state as EOBDATA.SAV (no level saved: LEVELS.TMP's image zero)"""
+    return bytes(s[:0x214A]) + bytes(0x5FA0) + bytes(s[0x214A:])
+
+
+def game_screen(s: bytes, cell: int, d: int, ptr) -> bytes:
+    """the new game's first screen as tools/n1check.py models a play screen: level 1's view from the party's cell and
+    facing (its floor the new game's items), the party's blocks, the message window empty, the pointer"""
+    import n1check
+    import npal
+    play = nb.playfield_page()
+    b = nb.Baked(1, play)
+    sv = save_bytes(s)
+    b.floor = nslots.Floor(b.lv, sv)
+    b.flights = ()
+    game = nui.Game(b.lv, sv)
+    nui.decay_food(game)
+    page, kind = nui.party_page(b.lv, sv, facing=d, game=game)
+    g = bytearray(npal.convert_ui(page, kind, b.lv.cols, b.top, b.bottom, b.view))
+    msg = nui.Page(play, nui.KIND_PICTURE)
+    mg = npal.convert_ui(msg.pix, msg.kind, b.lv.cols, b.top, b.bottom, b.view, lines=n1check.MSG_LINES)
+    for y in n1check.MSG_LINES:
+        g[y * 160:y * 160 + n1check.MSG_BYTES] = mg[y * 160:y * 160 + n1check.MSG_BYTES]
+    v = b.native_gime(cell, d)
+    for y in range(120):
+        g[y * 160:y * 160 + 88] = v[y * 88:(y + 1) * 88]
+    n1check.pointer_over(g, b, *ptr)
+    return bytes(g), b
+
+
 def cmd_check(d: str) -> int:
     """the CoCo's shots of character creation (lua/n1.lua N1_TITLE0: DIR/actions.txt) against the program's model"""
     from PIL import Image
@@ -1171,6 +1348,7 @@ def cmd_check(d: str) -> int:
     d = Path(d)
     acts = [ln.split() for ln in (d / "actions.txt").read_text().splitlines() if ln.strip()]
     shots = run(acts)
+    prog = shots.pop("program", None)
     pal = base()[0]
     bad = 0
     for name, g in shots.items():
@@ -1181,6 +1359,37 @@ def cmd_check(d: str) -> int:
             len(diff), min(p[0] for p in diff), max(p[0] for p in diff), min(p[1] for p in diff),
             max(p[1] for p in diff))))
     print("nchargen: %d screens of character creation, %d differ from the model" % (len(shots), bad))
+    if (d / "state.hex").exists():                  # (step N7d3) PLAY: the new game's state, then its first screen
+        import nsave
+        if prog is None:
+            print("nchargen: the model's character creation did not reach PLAY")
+            return 1
+        want = new_game(prog)
+        got = bytes(nsave.swap(bytearray(bytes.fromhex((d / "state.hex").read_text().strip()))))
+        diff = [k for k in range(len(want)) if want[k] != got[k]]
+        print("nchargen: the new game's state (%d bytes): %s" % (len(want), "the model's" if not diff else
+              "%d bytes differ, the first at %04x (%02x, the model's %02x)" % (len(diff), diff[0], got[diff[0]],
+                                                                             want[diff[0]])))
+        bad += bool(diff)
+        gl = next((a for a in acts if a[0] == "G"), None)
+        if gl is None:
+            print("nchargen: no shot of the new game")
+            return 1
+        name, cell, dd, lvl = gl[1], int(gl[2]), int(gl[3]), int(gl[4])
+        px_at = tuple(int(v) for v in gl[5][2:].split(","))
+        if (cell, dd, lvl) != (0x1EA, 0, 1):
+            print("nchargen: the new game is on level %d at %d facing %d, not ResetMapScreen's" % (lvl, cell, dd))
+            bad += 1
+        g, b = game_screen(got, cell, dd, px_at)
+        import npal
+        px = Image.open(d / name).convert("RGB").load()
+        diff = [(x, y) for y in range(200) for x in range(320)
+                if px[2 * x, 22 + y] != GAMUT[npal.band(y, b.top, b.bottom)[(g[y * 160 + x // 2] >> 4) if x % 2 == 0
+                                                                            else (g[y * 160 + x // 2] & 15)]]]
+        bad += bool(diff)
+        print("nchargen: %-16s the new game's first screen: %s" % (name, "the same" if not diff else
+              "%d pixels differ (x %d to %d, y %d to %d)" % (len(diff), min(q[0] for q in diff), max(q[0] for q in diff),
+                                                             min(q[1] for q in diff), max(q[1] for q in diff))))
     return 1 if bad or not shots else 0
 
 

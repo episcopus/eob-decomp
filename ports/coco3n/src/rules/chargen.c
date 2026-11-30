@@ -16,8 +16,100 @@ extern const u16 g_align_masks[];
 extern const u8 g_icons[];
 extern const u16 g_frame_rects[];
 extern const u8 g_frame_colours[];
+extern const s16 g_start_items[];
+extern const s8 g_class_start[];
+extern const s8 g_start_bits[];
 
 u8 c_party(void);
+
+/* GiveStartingEquipment (ovl0:26C6): the first member a copy of item 23h in slot 2; each of the four alive, its food
+   100, its index, a ration (item 0Ah) in slot 3, then its class's four entries of gStartItems (an item of -1 none; a
+   slot below 0 the first free hand or slot 2; an occupied hand skipped; item 5 a halfling's 24h; slot 2 the first
+   free from 2 on), its armour class again. QUIRK ds:6101: a class's entry -1 reads the four bytes before gStartItems
+   (an item 1FFh for slot 0, always taken by then) */
+void r_give_start(void)
+{
+    struct CharRec *rec;
+    s16 item, slot;
+    s8 idx;
+    u8 i, j;
+
+    item = r_copy_item(0x23);
+    G->chars[0].items[2] = item;
+    for (i = 0; i < 4; i++) {
+        rec = &G->chars[i];
+        rec->status = 1;
+        rec->food = 0x64;
+        rec->index = (s8)i;
+        item = r_copy_item(0x0A);
+        rec->items[3] = item;
+        for (j = 0; j < 4; j++) {
+            idx = g_class_start[(u8)rec->classIndex * 4 + j];
+            item = g_start_items[(s16)(idx + 1) * 2];
+            slot = g_start_items[(s16)(idx + 1) * 2 + 1];
+            if (item == -1) {
+                continue;
+            }
+            if (slot < 0) {
+                slot = 0;
+                if (rec->items[slot] != 0) {
+                    slot = 1;
+                }
+                if (rec->items[slot] != 0) {
+                    slot = 2;
+                }
+            }
+            if (slot != 2 && rec->items[slot] != 0) {
+                continue;
+            }
+            if (item == 5 && (rec->race >> 1) == 3) {
+                item = 0x24;
+            }
+            item = r_copy_item(item);
+            if (slot != 2) {
+                rec->items[slot] = item;
+            } else {
+                slot = 2;
+                while (rec->items[slot] != 0) {
+                    slot++;
+                }
+                rec->items[slot] = item;
+            }
+        }
+        r_armour_class(i);
+    }
+}
+
+/* GiveStartingSpellBooks (ovl0:280D): a mage's (gClassBaseBits bit 1) book of the first spells, 26Ch */
+void r_give_books(void)
+{
+    u8 i;
+
+    for (i = 0; i < 4; i++) {
+        if (g_start_bits[(u8)G->chars[i].classIndex] & 2) {
+            G->chars[i].spellBook = 0x26C;
+        }
+    }
+}
+
+/* SetBaseStats (ovl0:284A): the abilities and hit points as rolled are the base ones */
+void r_base_stats(void)
+{
+    struct CharRec *rec;
+    u8 i;
+
+    for (i = 0; i < 4; i++) {
+        rec = &G->chars[i];
+        rec->baseStrength = rec->strength;
+        rec->baseStrengthPct = rec->strengthPct;
+        rec->m12 = rec->intelligence;
+        rec->m14 = rec->wisdom;
+        rec->m16 = rec->dexterity;
+        rec->m18 = rec->constitution;
+        rec->m1A = rec->charisma;
+        rec->maxHp = rec->hp;
+    }
+}
 
 #ifndef RULES_HOST
 #define R2_LEFT 19                              /* gRegions[2]: x 152, y 64 */
@@ -309,6 +401,97 @@ static void c_create(void)
     c_rest();
 }
 
+/* ViewCharacter (ovl0:0EE5): a made member's page (mode 2); F1 to F4 another member, the arrows the next one, P
+   (PLAY: 1), the confirm keys, BREAK or O (OK) back, D (DELETE) the member's name cleared; an empty member chosen
+   ends it (CreateCharacter follows) */
+static u8 c_view(void)
+{
+    u16 key;
+    u8 result, flag;
+    s8 pos;
+
+    t_flush();
+    c_row_list(-1);
+    result = 0;
+    flag = 0;
+    c_panel_page((u8)CV->member, 2);
+    while (G->chars[(u8)CV->member].name[0] != 0 && !flag) {
+        c_row_list((s8)(CV->member + 6));
+        key = c_key(0, 7);
+        pos = CV->member;
+        switch (key) {
+        case 0x8001:
+        case 0x8002:
+        case 0x8003:
+        case 0x8004:
+            pos = (s8)((key & 0xFF) - 1);
+            break;
+        case 0x8005:
+            result = 1;
+            flag = 1;
+            break;
+        case KEY_CONFIRM:
+        case KEY_CONFIRM2:
+        case KEY_CONFIRM3:
+        case KEY_BREAK:
+        case 0x8006:
+            c_flash(9);
+            result = 0;
+            flag = 1;
+            break;
+        case 0x8007:
+            c_flash(0x10);
+            G->chars[(u8)CV->member].name[0] = 0;
+            c_name((u8)CV->member, 1, 0x0C);
+            c_row_list(-1);                     /* DrawPanelRow(member + 32h): the box's own picture */
+            c_icon((u8)CV->member, 0);
+            break;
+        case KEY_LEFT:
+        case KEY_RIGHT:
+            pos ^= 1;
+            break;
+        case KEY_UP:
+        case KEY_DOWN:
+            pos ^= 2;
+            break;
+        }
+        if (flag) {
+            c_row_list(-1);
+        }
+        if (G->chars[(u8)pos].name[0] == 0) {
+            flag = 1;
+        }
+        if (pos != CV->member) {
+            CV->member = pos;
+            c_row_list(-1);
+            if (!flag) {
+                c_panel_page((u8)CV->member, 2);
+            }
+        }
+    }
+    return result;
+}
+
+/* ShowEnteringGame (ovl0:10F6) */
+static void c_entering(void)
+{
+    t_copy(2, 0, 0, 2, 0x14, 0, 0x14, 0x80);
+    TV->dpage = 2;
+    t_shadowk(TS_ENTERING, 0xA8, 0x20, 0xF);
+    TV->dpage = 0;
+    t_copy(2, 0x14, 0, 0, 0x12, 0x40, 0x14, 0x80);
+}
+
+/* the new game's state (NEW.DAT, the card's twentieth file: tools/nsave.py new) over the boot's saved game: its 19
+   sectors from ST_BASE ($A000), the state's two blocks through slot 5 */
+static u8 c_new_state(void)
+{
+    u32 at;
+
+    at = t_file(F_NEW);
+    return (u8)(at != 0 && t_read(at, S_STATE, 19));
+}
+
 /* CHARGEN.DAT: its colours, page 0, page 2 and the shapes; the screen shown is page 0 */
 static u8 c_load(void)
 {
@@ -337,14 +520,15 @@ static u8 c_load(void)
 }
 #endif
 
-/* RunCharacterPanel (ovl0:28F9): until PLAY (N7d3) the boxes: the arrows move between them (gChargenMember's bits),
-   ENTER or a box's key (F1 to F4) opens CreateCharacter for an empty one (ViewCharacter for a made one: N7d3). 1 when
-   the party is made (N7d3); 0 when the card has no CHARGEN.DAT */
+/* RunCharacterPanel (ovl0:28F9): the boxes: the arrows move between them (gChargenMember's bits), ENTER or a box's
+   key (F1 to F4) opens CreateCharacter for an empty one, ViewCharacter for a made one; P (PLAY) with the four made.
+   Then the PLAY icon flashed, "Entering game.", the members' starting equipment, spell books and base abilities: 1,
+   the new game. 0 when the card has no CHARGEN.DAT or NEW.DAT */
 u8 c_party(void)
 {
 #ifndef RULES_HOST
     u16 key;
-    u8 i;
+    u8 i, flag, save;
 
     r_zero((u8 *)TV->c, sizeof(TV->c));
     CV->frame_index = -1;
@@ -352,13 +536,13 @@ u8 c_party(void)
     for (i = 0; i < 4; i++) {
         CV->faces[i] = -1;                      /* gMemberPortraits (ds:5EAC) */
     }
-    r_zero((u8 *)G->chars, sizeof(G->chars));  /* (the PC's gChars are empty here: the boot's save is not the party) */
-    if (!c_load()) {
+    if (!c_new_state() || !c_load()) {
         return 0;
     }
     CV->ticks0 = TV->ticks;
     c_prompt();
-    for (;;) {
+    flag = 0;
+    do {
         c_row_list((s8)(CV->member + 6));
         key = c_key(0, 5);
         if (key != 0) {
@@ -377,19 +561,48 @@ u8 c_party(void)
         if (key & 0x8000) {
             key = (u16)((key & 0xF) - 1);
             if (key == 4) {
-                continue;                       /* PLAY: N7d3 */
+                flag = 1;
+            } else {
+                CV->member = (s8)key;
+                key = KEY_CONFIRM;
             }
-            CV->member = (s8)key;
-            key = KEY_CONFIRM;
         }
         if (key == KEY_CONFIRM3 || key == KEY_CONFIRM || key == KEY_CONFIRM2) {
             c_row_list(-1);
-            if (G->chars[CV->member].name[0] == 0) {
-                c_create();                     /* (a made member's ViewCharacter: N7d3) */
+            if (G->chars[(u8)CV->member].name[0]) {
+                save = (u8)CV->member;
+                if (c_view()) {
+                    flag = 1;
+                }
+                if (G->chars[(u8)CV->member].name[0] == 0 && save != (u8)CV->member) {
+                    c_create();
+                }
+            } else {
+                c_create();
             }
             c_prompt();
         }
+        if (flag) {
+            for (i = 0; i < 4; i++) {
+                if (G->chars[i].name[0] == 0) {
+                    flag = 0;
+                }
+            }
+        }
+    } while (flag == 0);
+    c_flash(0x0F);
+    c_entering();
+    r_give_start();
+    r_give_books();
+    r_base_stats();
+    if (TV->freeze) {                           /* (the harness's: the new game's state read while it waits, "T3") */
+        H_TMAGIC = 0x5433;
+        while (TV->freeze) {
+            t_frame();
+        }
     }
+    H_TMAGIC = 0;
+    return 1;
 #else
     return 0;
 #endif

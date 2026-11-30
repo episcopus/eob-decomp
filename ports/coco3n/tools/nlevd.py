@@ -98,6 +98,11 @@ PROBES = (
     # the levels' state (step N6c)
     ("LoadLevelState", "EOV3", "void LoadLevelState(s16 action)"),
     ("SaveLevelState", "EOV3", "void SaveLevelState(s16 level)"),
+    # character creation's rules (step N7d3)
+    ("RollCharacterStats", "EOV0", "void RollCharacterStats(s16 who)"),
+    ("GiveStartingEquipment", "EOV0", "void GiveStartingEquipment(void)"),
+    ("GiveStartingSpellBooks", "EOV0", "void GiveStartingSpellBooks(void)"),
+    ("SetBaseStats", "EOV0", "void SetBaseStats(void)"),
     ("LoadLevel", "EOV3", "void LoadLevel(s16 level)"),
     # the walls' handlers (step N6d)
     ("DispatchWallHandler", "E122E", "s16 DispatchWallHandler(s16 id, s16 slot)"),
@@ -820,7 +825,32 @@ def cmd_check() -> int:
     print("nlevd: %d checkpoints, %d differ from the host build%s"
           % (sum(v[0] + v[1] for v in total.values()), nbad,
              "; never reached: " + ", ".join(untested) if untested else ""))
-    return 1 if nbad or untested else 0
+    return 1 if nbad or untested or not new_game_check() else 0
+
+
+def new_game_check() -> bool:
+    """(step N7d3) the CoCo's new game (tools/nsave.py new, the card's NEW.DAT) against the PC's state as
+    GiveStartingEquipment begins (its first X q record): the same but for the members (character creation's) and
+    the header's first three words (ResetMapScreen's, later on the PC)"""
+    import nsave
+    line = None
+    for f in sorted(RUNS.glob("*/*.levd")):
+        with open(f) as fh:
+            line = next((ln for ln in fh if ln.startswith("X q ")), None)
+        if line:
+            break
+    if line is None:
+        print("nlevd: no session reaches GiveStartingEquipment (tests/playtest/new-game.play)")
+        return False
+    pc = bytes.fromhex(line.split()[9])
+    new = nsave.new_state()
+    diff = [k for k in range(nsave.CHAR * nsave.NCHAR, nsave.SIZE) if pc[k] != new[k]
+            and not nsave.CHAR * nsave.NCHAR <= k < nsave.CHAR * nsave.NCHAR + 6]
+    head = bytes(new[nsave.CHAR * nsave.NCHAR:nsave.CHAR * nsave.NCHAR + 6])
+    print("nlevd: a new game's state (nsave.py new): %s; its header's level, cell and facing %s (ResetMapScreen's)"
+          % ("the PC's but for the members" if not diff else "%d bytes differ from the PC's, the first at %04x"
+             % (len(diff), diff[0]), head.hex()))
+    return not diff and head == bytes.fromhex("0100ea010000")
 
 
 def main(argv) -> int:

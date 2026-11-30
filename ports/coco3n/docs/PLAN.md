@@ -1598,7 +1598,8 @@ level's pool of pages is free: the start's code and screen live there and are go
 | N7d1 | the title: the card's directory on two sectors (32 files); the start's banks (TITLE.BIN, bank 14 on) read at the boot into the level's pool by the common bank's `r_title`, which the kernel calls after the saved game is read; the INTRO screen (TITLE.DAT: baked whole, INTRO.CPS with LoadIntroScreen's fill and panels, in sixteen colours of its own) shown from pages of its own; the menu as DrawOptionList and UpdateOptionList draw and run it (the keys; the selected row in colour B, as with no mouse), BlinkText on the pick; Load Game in Progress: the saved game the boot read, or "Unable to load your saved game!" when the card has none (SAVE.DAT not there); Exit to DOS: Disk BASIC (done 2026-11-30) |
 | N7d2a | character creation's screen and pickers: CHARGEN's screen and pages, the four boxes with their frame and the box's animation, the race, class and alignment pickers (RunCharacterPanel, CreateCharacter, PickRace, PickClass, PickAlignment), in a bank of their own (15) (done 2026-11-30) |
 | N7d2b | the rest of a member: the rolled abilities (RollCharacterStats with its limits), ReviewRolledStats, PickPortrait (CHARGENA's faces), ModifyCharacterStats, the name (EditTextField), DrawCharPanel (done 2026-11-30) |
-| N7d3 | the new game: ViewCharacter (delete, modify), PLAY: the starting equipment, spell books and base stats, the new game's state (the items as ITEM.DAT has them, level 1's start), then the game; the pointer on the start's screens |
+| N7d3 | the new game: ViewCharacter (delete), PLAY: the starting equipment, spell books and base stats, the new game's state (the items as ITEM.DAT has them, level 1's start), then the game (done 2026-11-30) |
+| N7d4 | the pointer on the start's screens (the title's list, the boxes, the pickers, the faces, the buttons: the PC's mouse paths) |
 
 
 **N7d1, the title, done (2026-11-30).** As planned. The kernel's boot calls `r_title` (the common bank,
@@ -1659,6 +1660,22 @@ strength and the constitution, the hit points following), the faces again, the n
 second member: twenty screens of character creation the same as `nchargen.py check`'s, which rolls with the CoCo's dice
 state (`r_seed` read at the panel).
 
+**N7d3, the new game, done (2026-11-30).** ViewCharacter (F1 to F4, the arrows, P, the confirm keys, BREAK or O
+back, D deleting) and PLAY (P with four members made: the PLAY icon flashed, ShowEnteringGame) in `chargen.c`, bank
+15; then GiveStartingEquipment, GiveStartingSpellBooks and SetBaseStats (`r_give_start`, `r_give_books`,
+`r_base_stats`, host-built rules), and `r_title` answers 1: the kernel goes on to level 1 with the state as it is.
+The state is NEW.DAT (the card's twentieth file, `tools/nsave.py new`), read over the boot's saved game as character
+creation opens: no members, ResetMapScreen's level 1, cell 1EAh, facing north, ITEM.DAT's items, the options on,
+ITEMTYPE.DAT's six spell items' types (gItemTypes' 33h to 38h run into ds:AD20). RollCharacterStats became a host-built
+rule too (`r_roll_stats`, its limits passed in). Proof: level D probes the four (X records r, q, b, z) on the goldens
+and the playtests, and a new playtest (`tests/playtest/new-game.play`: a human fighter, a mage, a cleric and a dwarf
+fighter/cleric, PLAY, a step) reaches PLAY: 553,668 checkpoints, none different; and NEW.DAT equals the PC's state as
+GiveStartingEquipment begins but for the members and ResetMapScreen's three words (`nlevd.py check`, every run). In
+MAME the no-save session makes four members, views two, deletes one and makes it again, PLAY: 25 screens of character
+creation the model's; the state the program holds then (8,621 bytes, read while the harness keeps it waiting) the
+model's (`nchargen.py new_game`: its members, the starting equipment and the rest in Python); the new game's first
+screen the same as n1check's model from that state (level 1, cell 1EAh, facing north, the party's blocks, the floor).
+
 ## 5. How each piece is proven
 
 The project's rule holds here: evidence or it did not happen, and tools write the verdicts.
@@ -1682,7 +1699,7 @@ The project's rule holds here: evidence or it did not happen, and tools write th
 | N4 | the interface: portraits, panels, text and fonts, the pointer (save-under on two screens), the mouse and joystick, the inventory and character screens | the playtests' menus and screens on the CoCo against the host's. Done so far: N4a, the party blocks; N4b, the message window; N4c, the pointer and the mouse; N4d, the inventory; N4e, the character information; N4f, the camp menu's frames and buttons (section 4.4) |
 | N5 | the rules: characters, items, combat, spells, monsters' turns, in native C, with the host build beside the decomp's port | level D passes on the goldens and playtests. First N5.0, the compiler bake-off (section 4.5): CMOC chosen, with its GPLv3 runtime. N5a: the banks (common and switched, farcall), the game state's pages, the kernel's services from C, the page budget; the dice and the first party rules; level D's tool (`tools/nlevd.py`), every checkpoint the same. N5a is done. N5b (section 4.5's table): N5b1 done, the saved game as the state and the kernel's tables from it; N5b2 done, the carried item; N5b3 done, the hands; N5b4 and N5b5 done, the inventory's places and the eat box; N5b6 done, the floor. N5c done: the clock and the timed effects. N5d done: the monsters' turns. N5e's rules done: the party's blows, things in flight (not yet drawn while they fly). N5f's rules done: the spells; the spell panel done. N5g done: the camp's memorizing, praying and resting. N5h done: things in flight, bursts, the cone, the flashes and the flames drawn. Lists 2a and 3a done: the spell panel with the inventory or the information up. N5b7a and N5b7b done: the keys through the nodes, the camp's keys. Deferred: the mouse off (N5b7c), until M3's overlay |
 | N6 | the level scripts (Westwood's bytecode, 26 opcodes), timers, level state | the scripts' effects equal the decomp's on every level. Done (2026-11-28): N6a to N6d (section 4.6) |
-| N7 | camp, rest, saves (native; a host tool imports a PC `EOBDATA.SAV`), character generation | a save from the PC loads and plays the same. Section 4.7's steps: N7a done, the camp's Game Options (Save Game, Load Game, Drop Character, Quit Game); N7b done, Scribe Scrolls; N7c0 done, the harness's checks to a card overlay; N7c1 done, the event panels' rules; N7c2 done, the NPC pictures; N7c3 done, the faces from the card; N7c4a done, the portals' animation; N7c4b done, the ending; N7d1 done, the title; N7d2a done, character creation's pickers; N7d2b done, a member made |
+| N7 | camp, rest, saves (native; a host tool imports a PC `EOBDATA.SAV`), character generation | a save from the PC loads and plays the same. Section 4.7's steps: N7a done, the camp's Game Options (Save Game, Load Game, Drop Character, Quit Game); N7b done, Scribe Scrolls; N7c0 done, the harness's checks to a card overlay; N7c1 done, the event panels' rules; N7c2 done, the NPC pictures; N7c3 done, the faces from the card; N7c4a done, the portals' animation; N7c4b done, the ending; N7d1 done, the title; N7d2a done, character creation's pickers; N7d2b done, a member made; N7d3 done, the new game |
 | N8 | sound (the speaker effects on the DAC, `../coco3/docs/SOUND-STUDY.md`), the intro and the ending (cold, packed) | listened to by the host |
 | N9 | real hardware: HDB-DOS on the SuperIDE, XRoar's and the CoCo's GIME revisions | played on the host's CoCo 3 |
 

@@ -1137,7 +1137,9 @@ def gchargen() -> str:
     """(step N7d2) gchargen.c (bank 15): the row definitions' keys (206B:0000, 41 of them, the fifth byte); gRaceClassMasks
     and gClassAlignmentMasks (ds:6081, 6099: the low words); the icons (2084:0000: each one's m04 to m08) and their
     rectangles (2080:0000: 40 of left, top, width, height); gSelectFrameRects (ds:5482, words) and the VGA modes'
-    gSelectFrameColours (ds:1CE7)"""
+    gSelectFrameColours (ds:1CE7); (step N7d3) gStartItems (ds:60D5, item and slot words) from the four bytes before
+    it (QUIRK ds:6101: a class's entry -1 reads them, the last of gClassAlignmentMasks), gClassStartItems (ds:6101),
+    gClassBaseBits (ds:1231)"""
     sys.path.insert(0, str(ROOT / "tools"))
     import nchargen
     import nslots
@@ -1158,7 +1160,10 @@ def gchargen() -> str:
             + "const u16 g_align_masks[15] = {%s};\n" % lst(align)
             + "const u8 g_icons[%d] = {%s};\n" % (len(icons), lst(icons))
             + "const u16 g_frame_rects[56] = {%s};\n" % lst(rects)
-            + "const u8 g_frame_colours[32] = {%s};\n" % lst(colours))
+            + "const u8 g_frame_colours[32] = {%s};\n" % lst(colours)
+            + "const s16 g_start_items[24] = {%s};\n" % lst(struct.unpack_from("<24h", dg, 0x60D1))
+            + "const s8 g_class_start[60] = {%s};\n" % lst(nslots.sbytes(0x6101, 60))
+            + "const s8 g_start_bits[15] = {%s};\n" % lst(nslots.sbytes(0x1231, 15)))
 
 
 def gchargen2() -> str:

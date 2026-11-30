@@ -1054,3 +1054,26 @@ erased, and a second member: twenty screens, all the same as the model's, which 
 read at the start.
 
 Next is N7d3: viewing and deleting a member, Play, and the new game itself.
+
+## N7d3: the new game (2026-11-30)
+
+A new party can now be made and played on the CoCo from start to finish: four members, then Play, and the game starts
+at the beginning of level 1, facing north, just as on the PC. Before pressing Play you can look at a member's page,
+move to the others, or delete one, which takes you straight to making a new member in that box, as on the PC. Play
+gives each member the starting equipment for their class (weapons and armour, a ration each, a spell book for a mage),
+sets the base abilities and starts the game.
+
+The new game's state is a file on the card, made from the game's own data files: the items as they are in ITEM.DAT,
+the spell items' types from ITEMTYPE.DAT, no members, and the start of level 1.
+
+For the proof against the original I added the character creation rules to level D's probes, and a new playtest on the
+PC that makes a party of four (a fighter, a mage, a cleric and a dwarf fighter-cleric) and presses Play. All the calls
+match the native rules, 553,668 checkpoints with none different, and the new game's state equals the PC's at the moment
+the equipment is handed out, apart from the members themselves.
+
+In the emulator the session makes four members, views two of them, deletes one and makes it again, and then plays. The
+25 screens of character creation, the whole state when Play is pressed, and the first screen of the game all match the
+model.
+
+This completes N7d, the title and character creation. What remains around it: the pointer on these screens (only the
+keyboard so far, as on the PC with no mouse), the PC save round trip (N7e), and the sounds (N8).

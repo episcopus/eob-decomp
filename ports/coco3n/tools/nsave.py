@@ -19,6 +19,17 @@ rules take them at the map screen's entry (src/rules/monst.c r_mlevel), as the P
                                      saved level's walls (4,096 bytes, unpacked from the PC's LCW) then its 840 bytes
                                      of monsters (big-endian; --host: the PC's order, for the host build)
   nsave.py check PC.SAV              the import and its reverse give the PC's blocks back
+  nsave.py new OUT.DAT [--host]      (step N7d3) a new game's state, as the PC has it when RunCharacterPanel (ovl0:28F9)
+                                     begins: no members (character creation makes them), the header zero but for
+                                     ResetMapScreen's (0ACD:1033) level 1, cell 1EAh, facing north; the items as
+                                     LoadItems (ovl2:005E) reads ITEM.DAT (a count, then the records; every other
+                                     record's key -1); the options gTunesOn and gSoundOn as EOB.EXE's data has them
+                                     (ds:80E8, 80E6) and gBarGraphsOn 1 (StartupAlloc, 07A9:000A); the spell items'
+                                     types (ds:AD20: gItemTypes' 33h to 38h, ds:A9F0) as LoadItemTypes (ovl2:0110)
+                                     reads ITEMTYPE.DAT; no level saved, so no monsters after it (--host: the PC's
+                                     order). The PC's state at GiveStartingEquipment is the same but for the header's
+                                     three words, which its ResetMapScreen sets as the game starts (level D checks
+                                     it: tools/nlevd.py check)
 """
 from __future__ import annotations
 
@@ -110,8 +121,50 @@ def levels(pc: bytes, host: bool = False) -> bytes:
     return bytes(out)
 
 
+def new_state() -> bytearray:
+    """(step N7d3) a new game's blocks in the PC's order (as state() gives a save's)"""
+    here = Path(__file__).resolve().parent
+    sys.path.insert(0, str(here))
+    import nbake as nb
+    import nslots
+    import wwfmt
+    s = bytearray(SIZE)
+    hdr = CHAR * NCHAR
+    struct.pack_into("<hhh", s, hdr, 1, 0x1EA, 0)
+    items = hdr + 0x40
+    for i in range(NITEM):
+        struct.pack_into("<h", s, items + ITEM * i + 6, -1)
+    def find(name):
+        for k in range(1, 7):
+            try:
+                return wwfmt.find("EOBDATA%d.PAK:%s" % (k, name), nb.EOB)
+            except (Exception, SystemExit):
+                continue
+        raise SystemExit("nsave: %s is in no PAK" % name)
+    raw = find("ITEM.DAT")
+    n = struct.unpack_from("<H", raw, 0)[0]
+    if n > NITEM:
+        raise SystemExit("nsave: ITEM.DAT has %d items" % n)
+    s[items:items + ITEM * n] = raw[2:2 + ITEM * n]
+    dg = nslots.dg()
+    opts = items + ITEM * NITEM
+    s[opts:opts + 3] = bytes([dg[0x80E8], dg[0x80E6], 1])
+    types = find("ITEMTYPE.DAT")
+    if struct.unpack_from("<H", types, 0)[0] < 0x39:
+        raise SystemExit("nsave: ITEMTYPE.DAT has no spell items' types")
+    s[opts + 3:opts + 3 + 0x60] = types[2 + 16 * 0x33:2 + 16 * 0x39]
+    return s
+
+
 def main(argv) -> int:
     what = argv[1] if len(argv) > 1 else ""
+    if what == "new" and len(argv) in (3, 4):
+        s = new_state()
+        if len(argv) == 4 and argv[3] == "--host":
+            Path(argv[2]).write_bytes(bytes(s))
+        else:
+            Path(argv[2]).write_bytes(bytes(swap(s)) + bytes(MONS_AT - SIZE) + bytes(MON * NMON))
+        return 0
     if what == "levels" and len(argv) in (4, 5):
         Path(argv[3]).write_bytes(levels(Path(argv[2]).read_bytes(), len(argv) == 5 and argv[4] == "--host"))
         return 0

@@ -16,6 +16,7 @@
 #define F_SAVE 3                                /* the card's files (scripts/n1.sh: tools/card.py's order) */
 #define F_TDAT 17
 #define F_CDAT 18
+#define F_NEW 19                                /* NEW.DAT (step N7d3) */
 #define H_TMAGIC (*(u16 *)0x00FE)               /* for the harness: "T1" a key awaited (a menu, a panel), "T2" the
                                                    message's key; 0 busy */
 #define H_TKEYS (*(u8 *)0x00FA)                 /* the keys taken */
@@ -110,6 +111,8 @@ u16 c_key(u8 base, u8 n);
 
 /* chargen2.c (bank 16) */
 void c_rest(void);
+void c_panel_page(u8 who, u8 mode);
+void c_name(u8 who, s8 len, u8 colour);
 
 /* title.c (bank 14) */
 u8 *t_line(u8 y);

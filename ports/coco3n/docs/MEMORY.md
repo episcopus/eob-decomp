@@ -478,3 +478,9 @@ Bank 15 (chargen.c, 3,367 bytes) is TITLE.BIN's second page, read with bank 14 i
 Bank 16 (chargen2.c, 7,191 bytes, 1,001 free) is TITLE.BIN's third page, at $02 during the start. Bank 14 has 1,014
 bytes free (the 6 by 6 font and the strings), bank 15 4,298. CHARGEN.DAT's shapes grew to 71 with the 44 faces (about
 57 KB, blocks $0C to $13 during character creation). Bank 6 has 105 bytes free: r_hp, which replaced roll_hp, is 128 bytes longer.
+
+## 24. N7d3: the new game (2026-11-30)
+
+Bank 15 grew to 5,372 bytes (ViewCharacter, PLAY and the three rules of the new game), 2,820 free. The card has 20
+files; NEW.DAT (19 sectors) is read into the state's pages as character creation opens, over the boot's saved game,
+which a new game does not use.

@@ -21,6 +21,75 @@ extern const u8 g_kascii[];
 
 void c_rest(void);
 
+/* RollAbilityScore (ovl0:1177): four d6, the lowest dropped */
+static s16 c_score(void)
+{
+    s16 sum, roll, low;
+    u8 i;
+
+    low = 10;
+    sum = 0;
+    for (i = 0; i < 4; i++) {
+        roll = r_roll(1, 6, 0);
+        sum += roll;
+        if (roll < low) {
+            low = roll;
+        }
+    }
+    return (s16)(s8)(sum - low);
+}
+
+/* RollCharacterStats (ovl0:1BF2) for member `who` with BuildAbilityLimits (ovl0:1EA9) for `member` (the PC's
+   gChargenMember: the same) into stmin and stmax (gStatMin, gStatMax: six words each) */
+void r_roll_stats(u8 who, u8 member, s16 *stmin, s16 *stmax)
+{
+    struct CharRec *r = &G->chars[who];
+    s16 scores[6];
+    u8 i, cls, race;
+
+    cls = (u8)r->classIndex;
+    for (i = 0; i < 3; i++) {
+        r->levels[i] = (s8)g_start_lv[cls * 4 + i];
+        r->experience[i] = 5000 / g_start_lv[cls * 4 + 3];
+    }
+    race = (u8)(G->chars[member].race >> 1);
+    cls = (u8)G->chars[member].classIndex;
+    for (i = 0; i < 6; i++) {
+        if (g_class_min[cls * 6 + i] > g_race_min[race * 6 + i]) {
+            stmin[i] = g_class_min[cls * 6 + i];
+        } else {
+            stmin[i] = g_race_min[race * 6 + i];
+        }
+        stmax[i] = g_race_max[race * 6 + i];
+        if (g_cgroup[cls]) {
+            stmax[0] = 0x12;
+        }
+    }
+    race = (u8)(r->race >> 1);
+    for (i = 0; i < 6; i++) {
+        scores[i] = c_score() + g_race_bonus[race * 6 + i];
+        if (scores[i] < stmin[i]) {
+            scores[i] = stmin[i];
+        }
+        if (i == 0 && scores[0] == 0x12) {
+            scores[0] |= (s16)((u16)r_roll(1, 100, 0) << 8);
+        }
+        if (scores[i] > stmax[i]) {
+            scores[i] = stmax[i];
+        }
+    }
+    r->strength = r->baseStrength = (s8)(scores[0] & 0xFF);
+    r->strengthPct = r->baseStrengthPct = (s8)(((u16)scores[0] & 0xFF00) >> 8);
+    r->intelligence = r->m12 = (s8)scores[1];
+    r->wisdom = r->m14 = (s8)scores[2];
+    r->dexterity = r->m16 = (s8)scores[3];
+    r->constitution = r->m18 = (s8)scores[4];
+    r->charisma = r->m1A = (s8)scores[5];
+    r->armorClass = (s8)(r_ac_base((s8)scores[3]) + 10);
+    r->hp = r->maxHp = (s8)r_hp(0, (u8)r->classIndex, (u8)r->constitution, (u8)r->levels[0], (u8)r->levels[1],
+                                (u8)r->levels[2]);
+}
+
 #ifndef RULES_HOST
 #define KEY_ASC_BS 0x08                         /* EditTextField's (src/E082C.C) */
 #define KEY_ASC_CR 0x0D
@@ -96,7 +165,7 @@ static void c_strength(char *d, s8 score, s8 pct)
 /* DrawCharPanel (ovl0:065B): the panel's background to page 2's right half, the member's face (but in mode 4), the
    name, race and class centred, the abilities' labels and values, the armour class and hit points, the levels; the
    mode's icons there (mode 2 of DrawPanelIcon); then to page 0 */
-static void c_page(u8 who, u8 mode)
+void c_panel_page(u8 who, u8 mode)
 {
     struct CharRec *r = &G->chars[who];
     char *b = TV->line;
@@ -164,74 +233,6 @@ static void c_page(u8 who, u8 mode)
     TV->dpage = 0;
 }
 
-/* RollAbilityScore (ovl0:1177): four d6, the lowest dropped */
-static s16 c_score(void)
-{
-    s16 sum, roll, low;
-    u8 i;
-
-    low = 10;
-    sum = 0;
-    for (i = 0; i < 4; i++) {
-        roll = r_roll(1, 6, 0);
-        sum += roll;
-        if (roll < low) {
-            low = roll;
-        }
-    }
-    return (s16)(s8)(sum - low);
-}
-
-/* RollCharacterStats (ovl0:1BF2) with BuildAbilityLimits (ovl0:1EA9) */
-static void c_roll(u8 who)
-{
-    struct CharRec *r = &G->chars[who];
-    s16 scores[6];
-    u8 i, cls, race;
-
-    cls = (u8)r->classIndex;
-    for (i = 0; i < 3; i++) {
-        r->levels[i] = (s8)g_start_lv[cls * 4 + i];
-        r->experience[i] = 5000 / g_start_lv[cls * 4 + 3];
-    }
-    race = (u8)(G->chars[(u8)CV->member].race >> 1);
-    cls = (u8)G->chars[(u8)CV->member].classIndex;
-    for (i = 0; i < 6; i++) {
-        if (g_class_min[cls * 6 + i] > g_race_min[race * 6 + i]) {
-            CV->stmin[i] = g_class_min[cls * 6 + i];
-        } else {
-            CV->stmin[i] = g_race_min[race * 6 + i];
-        }
-        CV->stmax[i] = g_race_max[race * 6 + i];
-        if (g_cgroup[cls]) {
-            CV->stmax[0] = 0x12;
-        }
-    }
-    race = (u8)(r->race >> 1);
-    for (i = 0; i < 6; i++) {
-        scores[i] = c_score() + g_race_bonus[race * 6 + i];
-        if (scores[i] < CV->stmin[i]) {
-            scores[i] = CV->stmin[i];
-        }
-        if (i == 0 && scores[0] == 0x12) {
-            scores[0] |= (s16)((u16)r_roll(1, 100, 0) << 8);
-        }
-        if (scores[i] > CV->stmax[i]) {
-            scores[i] = CV->stmax[i];
-        }
-    }
-    r->strength = r->baseStrength = (s8)(scores[0] & 0xFF);
-    r->strengthPct = r->baseStrengthPct = (s8)(((u16)scores[0] & 0xFF00) >> 8);
-    r->intelligence = r->m12 = (s8)scores[1];
-    r->wisdom = r->m14 = (s8)scores[2];
-    r->dexterity = r->m16 = (s8)scores[3];
-    r->constitution = r->m18 = (s8)scores[4];
-    r->charisma = r->m1A = (s8)scores[5];
-    r->armorClass = (s8)(r_ac_base((s8)scores[3]) + 10);
-    r->hp = r->maxHp = (s8)r_hp(0, (u8)r->classIndex, (u8)r->constitution, (u8)r->levels[0], (u8)r->levels[1],
-                                (u8)r->levels[2]);
-}
-
 /* FindFreePortrait (ovl0:0D5B): from `start`, by `delta`, the first face no named member of the four holds, a
    female's from 1Ah on, a male's up to 1Ch */
 static s8 c_free(s16 start, u8 female, s8 delta)
@@ -280,7 +281,7 @@ static void c_portrait(void)
 
     t_flush();
     slot = (s8)(CV->female ? 0x1A : 0);
-    c_page(m, 4);
+    c_panel_page(m, 4);
     c_icon(0x0C, 0);
     c_icon(0x0D, 0);
     c_row_list(-1);
@@ -347,7 +348,7 @@ static void c_portrait(void)
     c_animate();
     CV->faces[m] = taken[(u8)cur];
     G->chars[m].portraitIndex = taken[(u8)cur];
-    c_page(m, 1);
+    c_panel_page(m, 1);
 }
 
 /* EditStatField (ovl0:135D): field `index` (0 the strength and its percentile, 1 to 5 the other abilities, 6 the hit
@@ -370,7 +371,7 @@ static s16 c_edit(u8 index)
     nx = (s16)d[0] << 3;
     ny = d[1];
     nh = d[3];
-    c_page((u8)CV->member, 3);
+    c_panel_page((u8)CV->member, 3);
     t_flush();
     b[0] = 0;
     if (index == 0) {
@@ -512,10 +513,10 @@ static void c_modify(void)
 
     i = 0;
     t_flush();
-    c_page((u8)CV->member, 3);
+    c_panel_page((u8)CV->member, 3);
     while (i >= 0 && i <= 6) {
         i = c_edit((u8)i);
-        c_page((u8)CV->member, 3);
+        c_panel_page((u8)CV->member, 3);
         if (i == -2) {
             break;
         }
@@ -524,7 +525,7 @@ static void c_modify(void)
         }
         i %= 7;
     }
-    c_page((u8)CV->member, 1);
+    c_panel_page((u8)CV->member, 1);
 }
 
 /* ReviewRolledStats (ovl0:0DDC): PickPortrait, then R (Reroll), M (Modify), F (Faces), K or 61h (Keep) */
@@ -533,7 +534,7 @@ static void c_review(void)
     u16 key;
 
     c_portrait();
-    c_page((u8)CV->member, 1);
+    c_panel_page((u8)CV->member, 1);
     t_flush();
     for (;;) {
         c_animate();
@@ -541,16 +542,16 @@ static void c_review(void)
         if (key == 0x8001) {
             c_flash(4);
             c_animate();
-            c_roll((u8)CV->member);
-            c_page((u8)CV->member, 1);
+            r_roll_stats((u8)CV->member, (u8)CV->member, CV->stmin, CV->stmax);
+            c_panel_page((u8)CV->member, 1);
         } else if (key == 0x8002) {
             c_flash(7);
             c_modify();
-            c_page((u8)CV->member, 1);
+            c_panel_page((u8)CV->member, 1);
         } else if (key == 0x8003) {
             c_flash(8);
             c_portrait();
-            c_page((u8)CV->member, 1);
+            c_panel_page((u8)CV->member, 1);
         } else if (key == KEY_CONFIRM3 || key == 0x8004) {
             c_flash(6);
             c_row_list((s8)(CV->member + 6));
@@ -685,6 +686,27 @@ static s8 c_edit_text(char *text, u8 x, u8 y, u8 maxlen, u8 colour, u8 attr, u8 
     return key == KEY_ASC_ESC ? -1 : (s8)len;
 }
 
+/* DrawCharName (ovl0:05BA): the name's place blanked in 0Ch (gStrBlankName, 0Ch on 0Ch), the name centred over it in
+   `colour` (`len` its length), in the 6 by 6 font */
+void c_name(u8 who, s8 len, u8 colour)
+{
+    char *name = TV->word;
+    u8 i;
+
+    for (i = 0; i < 11; i++) {
+        name[i] = G->chars[who].name[i];
+        if (name[i] == 0) {
+            break;
+        }
+    }
+    TV->font = 1;
+    TV->back = 0x0C;
+    t_textk(TS_BLANK, name_x[who], name_y[who], 0x0C);
+    TV->back = 0;
+    t_text(name, name_x[who] + ((0x3C - 6 * (s16)len) >> 1), name_y[who], colour);
+    TV->font = 0;
+}
+
 /* the rest of CreateCharacter (ovl0:23EC) after the alignment: the stats rolled, ReviewRolledStats, then until the
    name is not empty: DrawPanelRow (the face in the box), DrawCharPanel, "Name:", EditTextField, DrawCharName */
 void c_rest(void)
@@ -694,13 +716,13 @@ void c_rest(void)
     s8 len;
     u8 i;
 
-    c_roll(m);
+    r_roll_stats(m, m, CV->stmin, CV->stmax);
     c_review();
     G->chars[m].name[0] = 0;
     do {
         c_row_list(-1);
         t_shape((u8)(FACE0 + G->chars[m].portraitIndex), box_x[m], (u8)(box_y[m] + 1));
-        c_page(m, 0);
+        c_panel_page(m, 0);
         t_shadowk(TS_NAME, 0x95, 0x64, 9);
         name[0] = 0;
         for (i = 0; i < 11 && G->chars[m].name[i] != 0; i++) {
@@ -714,12 +736,7 @@ void c_rest(void)
                 break;
             }
         }
-        TV->font = 1;                           /* DrawCharName (ovl0:05BA): the 6 by 6 font */
-        TV->back = 0x0C;
-        t_textk(TS_BLANK, name_x[m], name_y[m], 0x0C);
-        TV->back = 0;
-        t_text(name, name_x[m] + ((0x3C - 6 * (s16)len) >> 1), name_y[m], 2);
-        TV->font = 0;
+        c_name(m, len, 2);
     } while (G->chars[m].name[0] == 0);
 }
 #else

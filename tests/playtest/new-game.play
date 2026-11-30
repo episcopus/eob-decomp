@@ -1,0 +1,103 @@
+# A new party of four through the keyboard, then PLAY: the game from level 1's start. Character creation's end
+# (GiveStartingEquipment, GiveStartingSpellBooks, SetBaseStats) for level D (ports/coco3n, step N7d3): a human
+# fighter, a human mage (the spell book), a human cleric, a dwarf fighter/cleric (item 5 made 24h, a multi-class).
+wait 40000
+key DOWN
+wait 300
+key ENTER
+wait 4000
+shot boxes changed
+# the first box: human male, fighter, lawful good, the first face, kept, named A
+key ENTER
+wait 800
+key ENTER
+wait 800
+key ENTER
+wait 800
+key ENTER
+wait 1500
+key ENTER
+wait 800
+key K
+wait 800
+key A
+key ENTER
+wait 800
+shot first changed
+# the second: a mage
+key RIGHT
+wait 300
+key ENTER
+wait 800
+key ENTER
+wait 800
+key DOWN
+key DOWN
+key DOWN
+key ENTER
+wait 800
+key ENTER
+wait 1500
+key ENTER
+wait 800
+key K
+wait 800
+key B
+key ENTER
+wait 800
+# the fourth box: a cleric
+key DOWN
+wait 300
+key ENTER
+wait 800
+key ENTER
+wait 800
+key DOWN
+key DOWN
+key DOWN
+key DOWN
+key ENTER
+wait 800
+key ENTER
+wait 1500
+key ENTER
+wait 800
+key K
+wait 800
+key C
+key ENTER
+wait 800
+# the third: a dwarf fighter/cleric
+key LEFT
+wait 300
+key ENTER
+wait 800
+key DOWN
+key DOWN
+key DOWN
+key DOWN
+key DOWN
+key DOWN
+key ENTER
+wait 800
+key DOWN
+key DOWN
+key DOWN
+key ENTER
+wait 800
+key ENTER
+wait 1500
+key ENTER
+wait 800
+key K
+wait 800
+key D
+key ENTER
+wait 800
+shot party changed
+key P
+wait 6000
+shot game changed
+key UP
+wait 1500
+shot step changed

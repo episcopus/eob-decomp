@@ -1548,6 +1548,16 @@ static void lv_line(const char *file, long line, char *s)
         } else if (f == 'F') {
             k_sel = (u8)who;
             r_eat();
+        } else if (f == 'r') {                  /* (step N7d3) character creation's rules */
+            s16 lo[7], hi[7];
+
+            r_roll_stats((u8)who, (u8)who, lo, hi);
+        } else if (f == 'q') {
+            r_give_start();
+        } else if (f == 'b') {
+            r_give_books();
+        } else if (f == 'z') {
+            r_base_stats();
         } else if (f == 'U') {
             {
                 s16 it = G->chars[who].items[arg];

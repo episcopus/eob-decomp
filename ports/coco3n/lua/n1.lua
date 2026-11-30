@@ -13,7 +13,7 @@ local keys = os.getenv("N1_KEYS") or
 local fields = {UP = {3, 0x08}, DOWN = {3, 0x10}, LEFT = {3, 0x20}, RIGHT = {3, 0x40}, F1 = {6, 0x20}, F2 = {6, 0x40},
   N = {1, 0x40}, P = {2, 0x01}, SPACE = {3, 0x80}, ENTER = {6, 0x01}, BREAK = {6, 0x04}, R = {2, 0x04},
   M = {1, 0x20}, F = {0, 0x40}, K = {1, 0x08}, A = {0, 0x02}, B = {0, 0x04}, C = {0, 0x08}, D = {0, 0x10},
-  E = {0, 0x20}}
+  E = {0, 0x20}, G = {0, 0x80}, H = {1, 0x01}, O = {1, 0x80}, F1 = {6, 0x20}, F2 = {6, 0x40}}
 local function field(row, mask)
   for name, f in pairs(m.ioport.ports[":row" .. row].fields) do
     if f.mask == mask and name ~= "Keyboard" then return f end
@@ -257,6 +257,42 @@ if os.getenv("N1_TITLE0") then
       key("RIGHT"); twait(0x5431); key("ENTER"); twait(0x5431); key("DOWN"); twait(0x5431); key("ENTER"); twait(0x5431)
       key("ENTER"); twait(0x5431); key("ENTER"); twait(0x5431); key("ENTER"); twait(0x5431); key("K"); twait(0x5431)
       key("E"); twait(0x5431); key("ENTER"); twait(0x5431); budget(4); shot("C20-SECOND.png")
+      -- (step N7d3) the third and fourth members, ViewCharacter, DELETE and the second again, PLAY
+      local function member(letter)
+        for _, k in ipairs({"ENTER", "ENTER", "ENTER", "ENTER", "ENTER", "K", letter, "ENTER"}) do
+          key(k); twait(0x5431)
+        end
+      end
+      key("DOWN"); twait(0x5431); member("F")
+      key("LEFT"); twait(0x5431); member("G")
+      budget(2); shot("C21-FOUR.png")
+      key("F1"); twait(0x5431); budget(2); shot("C22-VIEW.png")
+      key("RIGHT"); twait(0x5431); budget(2); shot("C23-VIEW1.png")
+      key("D"); twait(0x5431); budget(2); shot("C24-DELETED.png")
+      member("H")
+      budget(2); shot("C25-AGAIN.png")
+      key("P"); twait(0x5433)
+      shot("C26-PLAY.png")
+      local st = {}
+      for a = 0xA000, 0xA000 + 0x21AC do st[#st + 1] = string.format("%02x", sp:read_u8(a)) end
+      local sf = assert(io.open(out .. "/state.hex", "w"))
+      sf:write(table.concat(st) .. "\n")
+      sf:close()
+      sp:write_u8(0x2004, 0)
+      local w0 = m.time:as_double()
+      while not (sp:read_u8(0xFE) == 0x4E and sp:read_u8(0xFF) == 0x31) and m.time:as_double() - w0 < 60 do emu.wait(0.05) end
+      sp:write_u8(0x1EFA, sp:read_u8(0x1EFA) | 1)       -- the game's clock stopped, as the main session's
+      do
+        local q0, last, quiet = m.time:as_double(), -1, 0
+        while quiet < 0.33 and m.time:as_double() - q0 < 5 do
+          local v = (sp:read_u8(0xF0) << 8) | sp:read_u8(0xF1)
+          if v ~= last then last, quiet = v, 0 else quiet = quiet + 0.03 end
+          emu.wait(0.03)
+        end
+      end
+      m.screens[":screen"]:snapshot(out .. "/N01-GAME.png")
+      act(string.format("G N01-GAME.png %d %d %d A=%d,%d", (sp:read_u8(0xF2) << 8) | sp:read_u8(0xF3), sp:read_u8(0xF4),
+        sp:read_u8(0x91), (sp:read_u8(0x1B00) << 8) | sp:read_u8(0x1B01), sp:read_u8(0x1B02)))
       acts:close()
     else
       print("n1: the title did not come again")

@@ -25,7 +25,10 @@
                                                  SwapSelectedItem
                                                  (0BD2:0C8E), A ComputeArmourClass (0DE8:0D5E), E ApplyItemEffect
                                                  (0BD2:0D2D), U UseItemSlot (0BD2:1001), I UseSelectedItem
-                                                 (0BD2:0BA0, who gInventoryMember) or F EatFood (0ACD:07E0); arg
+                                                 (0BD2:0BA0, who gInventoryMember), F EatFood (0ACD:07E0), (step
+                                                 N7d3) r RollCharacterStats (ovl0:1BF2), q GiveStartingEquipment
+                                                 (ovl0:26C6), b GiveStartingSpellBooks (ovl0:280D) or z SetBaseStats
+                                                 (ovl0:284A); arg
                                                  the row or slot (0
                                                  for A); gPanelMode (ds:FB44), gTextRegion, gMouseDisabled; rand's
                                                  state before and after; the whole game state before and after; what
@@ -96,6 +99,10 @@ void REAL_SetMouseItem(s16 item);
 void REAL_DrawText(farptr text);
 void REAL_SwapSelectedItem(s16 who, s16 row);
 void REAL_ComputeArmourClass(s16 who);
+void REAL_RollCharacterStats(s16 who);
+void REAL_GiveStartingEquipment(void);
+void REAL_GiveStartingSpellBooks(void);
+void REAL_SetBaseStats(void);
 void REAL_ApplyItemEffect(s16 who, s16 slot);
 void REAL_UseItemSlot(s16 who, s16 slot);
 void REAL_UseSelectedItem(s16 slot);
@@ -566,6 +573,12 @@ void UseItemSlot(s16 who, s16 slot) { X_PROBE('U', REAL_UseItemSlot(who, slot), 
 /* (step N5b4) UseSelectedItem's member is gInventoryMember (ds:A99A), recorded as `who`; EatFood's its argument */
 void UseSelectedItem(s16 slot) { X_PROBE('I', REAL_UseSelectedItem(slot), (s8)peek(TC_MKFP(tc_ds, 0xA99A)), slot); }
 void EatFood(s16 index) { X_PROBE('F', REAL_EatFood(index), index, 0); }
+/* (step N7d3) character creation's rules: r RollCharacterStats(who) (ovl0:1BF2), q GiveStartingEquipment (ovl0:26C6),
+   b GiveStartingSpellBooks (ovl0:280D), z SetBaseStats (ovl0:284A) */
+void RollCharacterStats(s16 who) { X_PROBE('r', REAL_RollCharacterStats(who), who, 0); }
+void GiveStartingEquipment(void) { X_PROBE('q', REAL_GiveStartingEquipment(), 0, 0); }
+void GiveStartingSpellBooks(void) { X_PROBE('b', REAL_GiveStartingSpellBooks(), 0, 0); }
+void SetBaseStats(void) { X_PROBE('z', REAL_SetBaseStats(), 0, 0); }
 
 /* ---- the floor (step N5b6) */
 #define HEAD(c) peek16((u16)(0xB899u + (u16)(c) * 9u))

@@ -310,6 +310,11 @@ extern const s8 g_slot_row[18];
 /* and their helpers in other banks */
 s16 r_ac_base(s8 dex);
 s16 r_hp(u8 kind, u8 cls, u8 con, u8 a, u8 b, u8 c);         /* (combat.c, bank 6: step N7d2b) */
+/* (step N7d3) character creation's rules, level D's too: chargen.c (bank 15), chargen2.c (bank 16) */
+void r_give_start(void);
+void r_give_books(void);
+void r_base_stats(void);
+void r_roll_stats(u8 who, u8 member, s16 *stmin, s16 *stmax);
 s8 r_save_target(u8 index, s8 limit, s8 offset);
 u8 r_holds_symbol(u8 who);
 void r_use_item_row(u8 who, u8 slot);
