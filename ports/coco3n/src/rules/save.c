@@ -47,6 +47,29 @@ static u32 lba(u8 file)
 }
 #endif
 
+/* (step N7d1) SAVE.DAT there: its directory entry's flag (tools/card.py: byte 22, bit 0), set by a save (`set`); a card
+   with no saved game has the file's room but not the flag, and the loads refuse it as the PC's LoadGame does a missing
+   EOBDATA.SAV. 1 there (the host build's card always has it) */
+static u8 save_there(u8 set)
+{
+#ifdef RULES_HOST
+    (void)set;
+    return 1;
+#else
+    u8 *f;
+
+    if (k_rsec(BUF, 1) != 0) {
+        return 0;
+    }
+    f = BUF + F_SAVE * 32 + 22;
+    if (set && !(*f & 1)) {
+        *f |= 1;
+        return (u8)(k_wsec(BUF, 1) == 0);
+    }
+    return (u8)(*f & 1);
+#endif
+}
+
 /* n sectors of the state, written (or read) from sector 0 of SAVE.DAT; 1 done */
 static u8 state_io(u8 write)
 {
@@ -151,6 +174,9 @@ u8 r_save_game(void)
     if (ok) {
         ok = copy_levels(1);
     }
+    if (ok) {
+        ok = save_there(1);
+    }
     return ok;
 }
 
@@ -171,7 +197,7 @@ u8 r_load_game(u8 title)
     u8 keep[24];
     u8 i, k;
 
-    if (lba(F_SAVE) == 0) {
+    if (lba(F_SAVE) == 0 || !save_there(0)) {
         return 0;
     }
     r_reset_level();

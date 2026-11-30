@@ -201,6 +201,8 @@ start   orcc    #$50
         inca
         sta     $FFA6
         lbsr    lsave                   the saved game into the state (step N5b)
+        ldx     #R_TITLE                (step N7d1) the title's menu, before the first level: the start's banks read
+        lbsr    rcall                   into the level's pool (src/rules/startc.c r_title, title.c)
         ldd     #$3D3E                  (the slots as Disk BASIC left them)
         sta     $FFA5
         stb     $FFA6

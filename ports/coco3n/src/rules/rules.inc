@@ -29,6 +29,8 @@ PHYS_RB12       EQU     $3E             the twelfth's: the event panels (step N7
 *                                       opens; src/rules/panels.c)
 PHYS_RB13       EQU     $3E             the thirteenth's: the ending (step N7c4b: read from the card into $3E, from
 *                                       PANELS.BIN's sixteenth sector on; src/rules/ending.c)
+PHYS_RB14       EQU     $00             the fourteenth's: the start (step N7d1: TITLE.BIN, read at the boot into the
+*                                       level's pool, free until the first level: src/rules/startc.c r_title)
 RB_BASE         EQU     $6000
 * the kernel's entries, the common bank's head (tools/nrules.py ENTRIES writes it in this order: LBRA each)
 R_SRAND         EQU     $8000           r_srand(hi, lo): the random state (src/rules/dice.c)
@@ -48,6 +50,7 @@ R_LEVEL         EQU     $8027           r_level(n): a level entered: its cells' 
 R_BOOT          EQU     $802A           r_boot(): the last of the kernel's boot (src/rules/rcom.asm, step N5e)
 R_CAMP          EQU     $802D           r_camp(button): the camp menu's buttons that are the rules' (src/rules/camp.c, step N5g)
 R_FPOST         EQU     $8030           r_fpost(): the things in flight the view draws (src/rules/fly.c, step N5h)
+R_TITLE         EQU     $8033           r_title(): the start's menu, before the first level (src/rules/startc.c, step N7d1)
 * (step N5h) low RAM the kernel's slot pass reads: the post of the things in flight (src/rules/fly.c), then the low
 * code (src/rules/rcom.asm lowc, copied there by r_boot): LOWC+0 build's tail (the post again when the party turned
 * or moved since, then the slot pass), LOWC+3 the slot pass's after the monsters (DrawSlotProjectiles' sprites)

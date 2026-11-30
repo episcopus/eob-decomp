@@ -457,3 +457,11 @@ with bank 12 is compiled into each (`ptext.h`), its variables once (bss). The li
 (1,298 bytes free there now), which gave bank 12 145 bytes free. The ending's pictures are 107 KB of NPCS.BIN. Low RAM
 $02A4 (the panels' names) is `r_restore_row`'s line buffer while the ending runs.
 
+
+## 21. N7d1: the title (2026-11-30)
+
+The start runs before the first level, so it borrows the level's pool: bank 14 (the title, 4,349 bytes) is read from
+TITLE.BIN into physical block $00 by the common bank's `r_title`; the title's screen is blocks $04 to $07 (the GIME
+shows it from there); its variables are at $2000, the level's tables' page. All of it is gone when level 1 loads, so it
+costs nothing in play. The common bank gave 271 bytes to `r_title` (1,027 free). The card's directory has two sectors
+now (32 files; 18 used): TITLE.BIN (17th) and TITLE.DAT (18th: the title's 16 colours and its screen, 32 KB).

@@ -973,3 +973,33 @@ slide matches the model built from the baked pictures in all 11,088 pixels they 
 with the password cdce (what the party's five names give), and Disk BASIC comes back. All 504 screens match.
 
 Next is N7d, the title's menu and character creation.
+
+## N7d1: the title (2026-11-30)
+
+The CoCo now comes up the same way as the PC, with the Eye of the Beholder picture and the Load Game in Progress, Start
+a New Party, Exit to DOS menu below it.
+
+The title comes up before the first level is loaded, so the pages a level would use are free: the title's code (a new
+bank 14) and its own screen go there, and the level simply overwrites them when it loads. The picture is baked whole
+on the PC side, as the PC's LoadIntroScreen leaves it, in sixteen colours of its own (nothing else is on the screen),
+and the menu text is drawn on the CoCo in the game's 8 by 8 font, with the same drop shadow and the selected row in
+red. I read the keyboard directly, since the kernel's loop is not running yet: up and down move the selection, Enter
+picks it, and the picked row blinks three times as on the PC.
+
+Load Game in Progress plays the saved game the boot already read. If the card has no saved game, it shows the PC's
+message, Unable to load your saved game!, and waits for a key. For that a card can now hold a file's room without the
+file being there, and saving the game marks it there. Exit to DOS restarts into Disk BASIC, as Quit Game does. Start a
+New Party does nothing yet: that is character creation, the next step. The card's directory was full at sixteen files,
+so it now spans two sectors, for 32.
+
+One thing I noticed along the way: the title's variables are in a page holding whatever the last program left there,
+so the selected row started at a random place until I cleared them.
+
+The menu comes up about 8 seconds after LOADM, and the first view about 4 seconds after Enter.
+
+Proof: the model of the title screen matches the PC's golden screens pixel for pixel. Level D unchanged at 551,316
+checkpoints, none different. In the emulator the main session moves through the menu before loading: all six title
+screens match the model, then the rest of the session as before, 510 screens matching. A second session, on a card with
+no saved game, shows the message, which matches the model, then exits to Disk BASIC.
+
+Next is N7d2, character creation's screen and choices.

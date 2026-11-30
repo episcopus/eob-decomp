@@ -10,8 +10,10 @@ the stride of 32 sectors, from byte 16 each bank's sectors) with the version 2. 
 directory: 16 entries of 32 bytes, each a name (12 bytes, upper case, NUL-padded), the file's first
 sector from the image's (u32), its length in bytes (u32), its room in sectors (u16), flags (bit 0:
 the file is there); the card's own numbers are big-endian, the 6809's order; the files' bytes are the
-PC's. Bank n is at sector 32n as in version 1; the files follow the last bank (or sector 2), each
-with room for KB kilobytes or its own length. --spare gives N entries with no name and KB of room each,
+PC's. Since the native port's step N7d1, sector 2 holds entries 16 to 31 the same way (an entry n is
+in sector 1 + n / 16). Bank n is at sector 32n as in version 1; the files follow the last bank (or
+sector 3), each with room for KB kilobytes or its own length. A file given as NAME=:KB (no path) has
+its room and its name but is not there (flags 0): the CoCo's saved game before the first save. --spare gives N entries with no name and KB of room each,
 for the files the game creates (src/engine/files.c takes one). The image is padded to cylinders of
 63 sectors; --chs writes the geometry chdman is given.
 
@@ -27,7 +29,8 @@ from pathlib import Path
 
 SECTOR = 512
 STRIDE = 32
-NDIR = 16
+NDIR = 32                   # (step N7d1) two sectors of 16
+NDSEC = 2
 DIRENT = 32
 
 
@@ -36,7 +39,7 @@ def entries(img: bytes) -> list[dict]:
         raise SystemExit("card.py: not an image of version 2")
     out = []
     for i in range(NDIR):
-        e = img[SECTOR + i * DIRENT:SECTOR + (i + 1) * DIRENT]
+        e = img[SECTOR + i * DIRENT:SECTOR + (i + 1) * DIRENT]   # (the two sectors follow each other)
         name = e[0:12].rstrip(b"\0").decode("ascii")
         start, length, cap = struct.unpack(">IIH", e[12:22])
         out.append({"name": name, "start": start, "len": length, "cap": cap, "there": bool(e[22] & 1)})
@@ -47,8 +50,8 @@ def cmd_image(a) -> int:
     hdr = bytearray(SECTOR)
     hdr[0:4] = b"EOBK"
     hdr[4], hdr[6] = 2, STRIDE
-    body = bytearray(2 * SECTOR)
-    first = 2
+    body = bytearray((1 + NDSEC) * SECTOR)
+    first = 1 + NDSEC
     if a.from_:
         old = Path(a.from_).read_bytes()
         if old[0:4] != b"EOBK" or old[4] not in (1, 2):
@@ -62,28 +65,30 @@ def cmd_image(a) -> int:
     for spec in a.file:
         name, _, rest = spec.partition("=")
         path, _, kb = rest.partition(":")
-        data = Path(path).read_bytes()
+        data = Path(path).read_bytes() if path else None
         files.append((name.upper(), data, int(kb) if kb else 0))
     if a.spare:
         n, _, kb = a.spare.partition(":")
         files += [("", b"", int(kb))] * int(n)
     if len(files) > NDIR:
         raise SystemExit("card.py: %d files, the directory holds %d" % (len(files), NDIR))
-    d = bytearray(SECTOR)
+    d = bytearray(NDSEC * SECTOR)
     at = first
     for i, (name, data, kb) in enumerate(files):
         if len(name) > 12:
             raise SystemExit("card.py: the name %s is longer than 12" % name)
+        there = 1 if name and data is not None else 0
+        data = data or b""
         cap = max((len(data) + SECTOR - 1) // SECTOR, kb * 1024 // SECTOR)
         if cap > 0xFFFF:
             raise SystemExit("card.py: %s needs %d sectors" % (name, cap))
         d[i * DIRENT:i * DIRENT + 12] = name.encode("ascii").ljust(12, b"\0")
-        struct.pack_into(">IIHB", d, i * DIRENT + 12, at, len(data), cap, 1 if name else 0)
+        struct.pack_into(">IIHB", d, i * DIRENT + 12, at, len(data), cap, there)
         body = body.ljust((at + cap) * SECTOR, b"\0")
         body[at * SECTOR:at * SECTOR + len(data)] = data
         at += cap
     body[0:SECTOR] = hdr
-    body[SECTOR:2 * SECTOR] = d
+    body[SECTOR:(1 + NDSEC) * SECTOR] = d
     cyl = (len(body) // SECTOR + 62) // 63
     body += bytes(cyl * 63 * SECTOR - len(body))
     Path(a.out).write_bytes(body)

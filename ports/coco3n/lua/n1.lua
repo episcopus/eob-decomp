@@ -11,7 +11,7 @@ local keys = os.getenv("N1_KEYS") or
   "UP UP F2 UP UP UP F1 F1 UP UP DOWN LEFT RIGHT F2 F2 UP UP UP F1 UP UP UP UP F2 UP UP" ..
   string.rep(" N UP F2", 11) .. " N P P UP N N UP"
 local fields = {UP = {3, 0x08}, DOWN = {3, 0x10}, LEFT = {3, 0x20}, RIGHT = {3, 0x40}, F1 = {6, 0x20}, F2 = {6, 0x40},
-  N = {1, 0x40}, P = {2, 0x01}, SPACE = {3, 0x80}}
+  N = {1, 0x40}, P = {2, 0x01}, SPACE = {3, 0x80}, ENTER = {6, 0x01}}
 local function field(row, mask)
   for name, f in pairs(m.ioport.ports[":row" .. row].fields) do
     if f.mask == mask and name ~= "Keyboard" then return f end
@@ -138,6 +138,84 @@ end
 emu.wait(4)
 m.natkeyboard:post('LOADM"BOOT":EXEC\r')
 local t0 = m.time:as_double()
+-- (step N7d1) the title (src/rules/title.c, before the first level): "T1" at $FE while its menu waits for a key, "T2"
+-- while its message does; $FA counts the keys it took. N1_TITLE "KEY ...": the keys pressed there, a shot of the screen
+-- before the first and after each (TNN-KEY.png, logged with TS= the menu's selected row as the keys leave it, or U for
+-- the message); then ENTER, LOAD GAME IN PROGRESS (every session's). N1_TITLE0 (a card with no saved game): ENTER, the
+-- message (a shot), SPACE, the menu again (a shot), DOWN DOWN ENTER, EXIT TO DOS: Disk BASIC's OK (title0.txt)
+local function tmagic() return (sp:read_u8(0xFE) << 8) | sp:read_u8(0xFF) end
+local function twait(want)
+  local w0 = m.time:as_double()
+  while tmagic() ~= want and m.time:as_double() - w0 < 30 do emu.wait(0.02) end
+  return tmagic() == want
+end
+local function tpress(k)
+  local n0 = sp:read_u8(0xFA)
+  local f = field(fields[k][1], fields[k][2])
+  f:set_value(1)
+  local w0 = m.time:as_double()
+  while sp:read_u8(0xFA) == n0 and m.time:as_double() - w0 < 2 do emu.wait(0.02) end
+  -- held until the title scans again (it scans between its redraws, and takes a key as it goes down), then released
+  w0 = m.time:as_double()
+  while tmagic() == 0 and m.time:as_double() - w0 < 5 do emu.wait(0.02) end
+  f:clear_value()
+  emu.wait(0.1)
+end
+local function tshot(tn, k, sel)
+  local name = string.format("T%02d-%s.png", tn, k)
+  m.screens[":screen"]:snapshot(out .. "/" .. name)
+  log:write(string.format("%s 0 0 0 TS=%s\n", name, sel))
+  log:flush()
+end
+if not twait(0x5431) then
+  print("n1: the title did not come"); m.screens[":screen"]:snapshot(out .. "/fail.png"); m:exit(); return
+end
+print(string.format("n1: the title's menu %.2f s after the LOADM", m.time:as_double() - t0))
+if os.getenv("N1_TITLE0") then
+  local function basic_ok()
+    for a = 0x0401, 0x05FF do
+      if (sp:read_u8(a - 1) & 0x3F) == 0x0F and (sp:read_u8(a) & 0x3F) == 0x0B then return true end
+    end
+    return false
+  end
+  local ok = false
+  tpress("ENTER")
+  if twait(0x5432) then
+    tshot(1, "UNABLE", "U")
+    tpress("SPACE")
+    if twait(0x5431) then
+      tshot(2, "TITLE", "0")
+      tpress("DOWN"); twait(0x5431)
+      tpress("DOWN"); twait(0x5431)
+      tshot(3, "DOWN", "2")
+      tpress("ENTER")
+      local w0 = m.time:as_double()
+      while not basic_ok() and m.time:as_double() - w0 < 20 do emu.wait(0.5) end
+      ok = basic_ok()
+      m.screens[":screen"]:snapshot(out .. "/T04-BASIC.png")
+    end
+  end
+  local f = assert(io.open(out .. "/title0.txt", "w"))
+  f:write(ok and "TITLE0 ok\n" or "TITLE0 no\n")
+  f:close()
+  log:close()
+  m:exit()
+  return
+end
+do
+  local sel, tn = 0, 0
+  local tkeys = os.getenv("N1_TITLE") or ""
+  if tkeys ~= "" then tshot(0, "TITLE", "0") end
+  for k in string.gmatch(tkeys, "%S+") do
+    tn = tn + 1
+    tpress(k)
+    twait(0x5431)
+    if k == "DOWN" then sel = (sel + 1) % 3 elseif k == "UP" then sel = (sel + 2) % 3 end
+    tshot(tn, k, tostring(sel))
+  end
+  if sel ~= 0 then print("n1: N1_TITLE leaves the menu off LOAD GAME IN PROGRESS") end
+  tpress("ENTER")
+end
 while not (sp:read_u8(0xFE) == 0x4E and sp:read_u8(0xFF) == 0x31) do
   emu.wait(0.05)
   if m.time:as_double() - t0 > 90 then print("n1: the program did not start"); m.screens[":screen"]:snapshot(out .. "/fail.png"); m:exit(); return end

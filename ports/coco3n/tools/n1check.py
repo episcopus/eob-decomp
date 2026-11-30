@@ -120,9 +120,15 @@ def main(argv) -> int:
     tails = []                                # the frames' tails a close of the inventory left (step N4d)
     stairs_k, by_stairs = 0, set()
     boxes, saved_at = 0, None
+    titles = 0
     for row in rows:
         name, cell, d, n = row[:4]
         cell, d, n = int(cell), int(d), int(n)
+        tsel = next((e[3:] for e in row[4:] if e.startswith("TS=")), None)
+        if tsel is not None:                    # (step N7d1) the title, before the first level
+            bad += title_check(shots / name, tsel)
+            titles += 1
+            continue
         if name.endswith("ENDED.png"):          # (step N7c4b) the view after the ending's slide: what the pictures set
             bad += ending_check(shots / name, play)
             continue
@@ -390,9 +396,9 @@ def main(argv) -> int:
         print("n1check: %-14s level %2d cell %4d (x %2d, y %2d) facing %d: %s" % (
             name, n, cell, cell & 31, cell >> 5, d, "the same" if diff == 0 else "%d pixels differ (x %d to %d, y %d to %d)"
             % (diff, box[0], box[2], box[1], box[3])))
-    print("n1check: %d snapshots (%d clicks), %d differ from the baker's screen (%d more a script's drawing, %d the "
-          "camp's boxes, not modelled), %d moves or clicks off the rule" % (len(rows), clicks, bad, scripted, boxes,
-                                                                             moves))
+    print("n1check: %d snapshots (%d of the title, %d clicks), %d differ from the baker's screen (%d more a script's "
+          "drawing, %d the camp's boxes, not modelled), %d moves or clicks off the rule"
+          % (len(rows), titles, clicks, bad, scripted, boxes, moves))
     return 1 if bad or moves else 0
 
 
@@ -480,6 +486,26 @@ def ending_model() -> list:
                     if (m >> h) & 15 == 0:
                         scr[y * 176 + x] = (v >> h) & 15
     return scr
+
+
+def title_check(png: Path, sel: str) -> int:
+    """(step N7d1) a title shot (lua/n1.lua: TS= the menu's selected row, or U the message of a load with no saved game)
+    against tools/nstart.py's model, every pixel: 1 when any differs"""
+    import nstart
+    g, pal = nstart.menu_gime(0 if sel == "U" else int(sel), unable=sel == "U")
+    px = Image.open(png).convert("RGB").load()
+    diff = 0
+    box = [320, 200, -1, -1]
+    for y in range(200):
+        for x in range(320):
+            v = g[y * 160 + x // 2]
+            if px[2 * x, TOP + y] != GAMUT[pal[(v >> 4) if x % 2 == 0 else (v & 15)]]:
+                diff += 1
+                box = [min(box[0], x), min(box[1], y), max(box[2], x), max(box[3], y)]
+    what = "the message" if sel == "U" else "row %s selected" % sel
+    res = "the same" if diff == 0 else "%d pixels differ (x %d to %d, y %d to %d)" % (diff, box[0], box[2], box[1], box[3])
+    print("n1check: %-14s the title, %s: %s" % (png.name, what, res))
+    return 1 if diff else 0
 
 
 def ending_check(png: Path, play) -> int:
