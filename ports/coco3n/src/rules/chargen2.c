@@ -2,8 +2,8 @@
    (ovl0:23EC) after the alignment, RollCharacterStats (ovl0:1BF2) with RollAbilityScore (ovl0:1177) and
    BuildAbilityLimits (ovl0:1EA9), ReviewRolledStats (ovl0:0DDC), PickPortrait (ovl0:0A5E) with FindFreePortrait
    (ovl0:0D5B), ModifyCharacterStats (ovl0:1ADD) with EditStatField (ovl0:135D), DrawCharPanel (ovl0:065B), the name
-   (EditTextField 082C:000B, DrawCharName ovl0:05BA, DrawPanelRow ovl0:11BA). The keys only, as with no mouse
-   (gMouseDisabled); a node's key gives 8000h plus its number (chargen.c c_key). The member's face is its
+   (EditTextField 082C:000B, DrawCharName ovl0:05BA, DrawPanelRow ovl0:11BA). The keys and (step N7d4) the pointer, as
+   the PC with a mouse; a node's key, or a press in its box, gives 8000h plus its number (chargen.c c_key). The member's face is its
    portraitIndex (the game draws it from the card, src/rules/faces.c): CHARGEN.DAT's shapes from FACE0 here. Strings
    from bank 14 by number (start.h); text from the state is copied to TV before it is drawn (the screen is mapped where
    the state is while bank 14 draws) */
@@ -269,8 +269,9 @@ static s8 c_free(s16 start, u8 female, s8 delta)
     return (s8)slot;
 }
 
-/* PickPortrait (ovl0:0A5E): four free faces at (B0h + 20h i, 42h), LEFT and RIGHT moving the frame and then the faces
-   (gMouseDisabled), ENTER taking the one framed */
+/* PickPortrait (ovl0:0A5E): four free faces at (B0h + 20h i, 42h). (Step N7d4) As the PC with a mouse (the CoCo's
+   game runs with it on, gMouseDisabled 0): no frame; LEFT and RIGHT (or the arrows' nodes) turn the faces by one, a
+   press on a face takes it, ENTER takes the second (pos's first value) */
 static void c_portrait(void)
 {
     u8 m = (u8)CV->member;
@@ -299,7 +300,6 @@ static void c_portrait(void)
         do {
             c_animate();
             key = c_key(0x15, 6);
-            c_row_list((s8)(pos + 0x0A));
             switch (key) {
             case 0x8003:
             case 0x8004:
@@ -327,19 +327,10 @@ static void c_portrait(void)
                 break;
             }
         } while (key == 0);
-        c_row_list(-1);
         if (key == 1) {
-            if (pos == 0) {
-                slot = c_free(slot - 1, CV->female, -1);
-            } else {
-                pos--;
-            }
+            slot = c_free(slot - 1, CV->female, -1);
         } else if (key == 2) {
-            if (pos == 3) {
-                slot = c_free(slot + 1, CV->female, 1);
-            } else {
-                pos++;
-            }
+            slot = c_free(slot + 1, CV->female, 1);
         } else if (key == 3) {
             cur = pos;
         }
@@ -597,6 +588,7 @@ static s8 c_edit_text(char *text, u8 x, u8 y, u8 maxlen, u8 colour, u8 attr, u8 
             if (key == 0 && (u16)(last + 2) <= TV->ticks) {
                 last = TV->ticks;
                 if (on) {
+                    c_pzone((s16)(x + cur) * 8, y, (s16)(x + cur) * 8 + 8, (u8)(y + 8));    /* (step N7d4) */
                     TV->back = cattr;
                     t_shadow(cc, (s16)(x + cur) * 8, y, colour);
                     TV->back = 0;

@@ -476,6 +476,19 @@ def cmd_golden() -> int:
         best + ("" if not d else " x %d to %d, y %d to %d" % (min(q[0] for q in d), max(q[0] for q in d),
                                                               min(q[1] for q in d), max(q[1] for q in d)),)))
     bad += best[0] != 0
+    # (step N7d4) the PC with a mouse (tests/sessions/mouse-party.keys): the title's START A NEW PARTY pressed at
+    # (160, 177), then the first box at (40, 75): the pointer drawn where the presses were (ShowPointer)
+    def with_pointer(pg, x, y):
+        out = nui.Page(bytes(pg.pix), nui.KIND_PICTURE)
+        nui.shape(out, pointer(), x, y)
+        return out
+    for name, make, n, at in (("character-generation", new_party, 16, (160, 177)),
+                              ("first-box", lambda f: picker("race", f), 10, (40, 75))):
+        png = GOLDEN / "mouse-party" / (name + ".png")
+        best = min((len(compare(with_pointer(make(f).p0, *at), png)), f) for f in range(n))
+        print("nchargen: mouse-party %s: %d pixels differ (the pointer at %d, %d; the frame or box at %d)"
+              % (name, best[0], at[0], at[1], best[1]))
+        bad += best[0] != 0
     return 1 if bad else 0
 
 
@@ -485,6 +498,35 @@ KEYS = {"ENTER": 0x2B, "SPACE": 0x3D, "UP": 0x60, "DOWN": 0x62, "LEFT": 0x5C, "R
         "F1": 0x70, "F2": 0x71, "F3": 0x72, "F4": 0x73, "P": 0x1A, "R": 0x14, "M": 0x34, "F": 0x22, "K": 0x26,
         "A": 0x1F, "B": 0x32, "C": 0x30, "D": 0x21, "E": 0x13, "SHIFTLEFT": 0x15C, "G": 0x22 + 1,
         "H": 0x24, "O": 0x19}
+
+
+CLICK, CLICK2 = 0x41, 0x42                       # (step N7d4) the buttons' keys (WaitKeyEvent's)
+_POINTER = None
+
+
+def stick_pointer(jx: int, jy: int):
+    return nui.stick_pointer(jx, jy)
+
+
+def pointer():
+    """(step N7d4) SetPointerShape (ovl2:0000): gItemIcons[0], ITEMICN's first cell (16 by 16, None none)"""
+    global _POINTER
+    if _POINTER is None:
+        _POINTER = nslots.Shape(nui.picture("ITEMICN", nb.Level(1)), 0, 0, 2, 16)
+    return _POINTER
+
+
+def pointer_slots(g, cmap, x: int, y: int) -> bytes:
+    """a page of slots (320 a line) with the pointer drawn at (x, y), each colour its slot, clipped by the screen
+    (src/rules/cptr.c)"""
+    out = bytearray(g)
+    sh = pointer()
+    for r in range(16):
+        for c in range(16):
+            v = sh.px[r * 16 + c]
+            if v is not None and x + c < 320 and y + r < 200:
+                out[(y + r) * 320 + x + c] = cmap[v]
+    return bytes(out)
 
 
 class Program(object):
@@ -506,6 +548,11 @@ class Program(object):
         self.sel = {1: 0, 2: 0, 3: 0}
         self.unhandled = 0
         self.race, self.cls, self.align = [0] * 4, [0] * 4, [0] * 4
+        self.px, self.py = stick_pointer(63, 63)         # (step N7d4) the pointer: the harness parks the stick there
+        self.clk = (0, 0)                                # the last press's place
+
+    def pin(self, x0, y0, x1, y1) -> bool:
+        return x0 <= self.px <= x1 and y0 <= self.py <= y1
 
     def frame(self):
         yield "frame"
@@ -569,6 +616,12 @@ class Program(object):
         k = yield from self.key()
         if not k:
             return 0
+        if k in (CLICK, CLICK2):                         # (step N7d4) a press in a node's box
+            for i in range(n):
+                x, y, w, h, _ = ROW_DEFS[base + i]
+                if x * 8 <= self.clk[0] < x * 8 + w and y <= self.clk[1] < y + h:
+                    return 0x8000 | (i + 1)
+            return 0
         if k & 0x100 and (0x11 <= (k & 0xFF) <= 0x1A or 0x1F <= (k & 0xFF) <= 0x27 or 0x2E <= (k & 0xFF) <= 0x34):
             k &= 0xFF
         keys = [ROW_DEFS[base + i][4] for i in range(n)]
@@ -581,13 +634,21 @@ class Program(object):
         """t_update: the key read, the rows redrawn, a pick blinked"""
         c = self.c
         h = count_mask_bits(15 if pn == 2 else 9, mask) if pn != 1 else 12
-        x0, y0, _, _, a, b = PANELS[pn]
+        x0, y0, w, _, a, b = PANELS[pn]
         x, y = (REGION2[0] + x0) * 8, REGION2[1] + y0
+        x1, y1 = x + w * 8 - 1, y + h * 8 - 1
         row = prev = self.sel[pn] % h
         picked = -1
         self.unhandled = 0
         k = yield from self.key()
-        if k == 0x60:
+        if self.pin(x, y, x1, y1):                       # (step N7d4) gHoverSelectsOption
+            row = (self.py - y) >> 3
+        if k in (CLICK, CLICK2):
+            if x <= self.clk[0] <= x1 and y <= self.clk[1] <= y1:
+                row = picked = (self.clk[1] - y) >> 3
+            else:
+                self.unhandled = k
+        elif k == 0x60:
             row = h - 1 if row == 0 else row - 1
         elif k == 0x62:
             row = 0 if row == h - 1 else row + 1
@@ -633,6 +694,14 @@ class Program(object):
         while True:
             self.animate()
             yield from self.frame()
+            if self.pin(0x108, 0xAB, 0x12F, 0xBB):     # (step N7d4) BACK, the mouse's only: the buttons alone
+                k = yield from self.key()
+                if k in (CLICK, CLICK2):
+                    self.c.icon(5, 1)
+                    yield from self.frames(5)
+                    self.c.icon(5, 0)
+                    return 0x6E
+                continue
             sel = yield from self.update(2, nui.CLASS_NAMES, mask)
             if sel != -1:
                 return sel
@@ -649,7 +718,8 @@ class Program(object):
             if sel != -1:
                 return sel
             self.animate()
-            if self.unhandled in (0x6E, 0x32):
+            if self.unhandled in (0x6E, 0x32) or (self.unhandled in (CLICK, CLICK2)
+                                                   and 0x109 <= self.clk[0] <= 0x12F and 0xAB <= self.clk[1] <= 0xBB):
                 self.c.icon(5, 1)
                 yield from self.frames(5)
                 self.c.icon(5, 0)
@@ -942,7 +1012,6 @@ class Program2:
             while key == 0:
                 self.animate()
                 key = yield from self.node_key(0, 0x15, 6)
-                self.row_list(pos + 0x0A)
                 if key in (0x8003, 0x8004, 0x8005, 0x8006):
                     pos, key = key - 0x8003, 3
                 elif key in (0x2B, 0x61):
@@ -955,17 +1024,10 @@ class Program2:
                     key = 2
                 else:
                     key = key & 0xFF if key & 0x8000 else 0
-            self.row_list(-1)
-            if key == 1:
-                if pos == 0:
-                    slot = self.free(slot - 1, self.female, -1)
-                else:
-                    pos -= 1
+            if key == 1:                                 # (step N7d4) with the mouse on: the faces turn, no frame
+                slot = self.free(slot - 1, self.female, -1)
             elif key == 2:
-                if pos == 3:
-                    slot = self.free(slot + 1, self.female, 1)
-                else:
-                    pos += 1
+                slot = self.free(slot + 1, self.female, 1)
             elif key == 3:
                 cur = pos
         self.row_list(-1)
@@ -1195,10 +1257,11 @@ nui.STAT_NAMES_ALL = nui._names(0x115D, 14)
 
 def run(actions: list) -> dict:
     """the program driven by the harness's actions ("T ticks" first, "B n" ticks given while it waits, "K name" a key,
-    "S name" a shot): each shot's page 0 (slots)"""
-    seed = int(actions[1][1], 16) if len(actions) > 1 and actions[1][0] == "R" else 0
+    "S name" a shot; (step N7d4) "J jx jy" the stick moved, "C b" a press of button b): each shot's page 0 (slots), the
+    pointer over it where the stick puts it (the program waits with it shown)"""
+    seed = next((int(a[1], 16) for a in actions if a[0] == "R"), 0)
     prog = Program(int(actions[0][1]), seed)
-    actions = actions[:1] + [a for a in actions[1:] if a[0] != "R"]
+    actions = actions[:1] + [a for a in actions[1:] if a[0] not in ("R", "D")]
     gen = prog.party()
     shots, budget, settle = {}, 0, False
     queue = list(actions[1:])
@@ -1221,7 +1284,7 @@ def run(actions: list) -> dict:
             while queue and queue[0][0] in ("S", "B", "G") and budget == 0:
                 a = queue.pop(0)
                 if a[0] == "S":
-                    shots[a[1]] = bytes(prog.c.g0)
+                    shots[a[1]] = pointer_slots(prog.c.g0, base()[1], prog.px, prog.py)
                 elif a[0] == "G":
                     continue
                 else:
@@ -1229,7 +1292,14 @@ def run(actions: list) -> dict:
             if budget == 0:
                 if not queue:
                     return shots
-                k = KEYS[queue.pop(0)[1]]
+                a = queue.pop(0)
+                if a[0] == "J":                          # (step N7d4) the stick moved: a look finds the pointer there
+                    prog.px, prog.py = stick_pointer(int(a[1]), int(a[2]))
+                elif a[0] == "C":                        # a press of button 1 (2) where the pointer is
+                    prog.clk = (prog.px, prog.py)
+                    k = CLICK if a[1] == "1" else CLICK2
+                else:
+                    k = KEYS[a[1]]
         out = gen.send(k)
 
 
@@ -1401,9 +1471,45 @@ def cmd_show(out: str, which: str, anim: int) -> int:
     return 0
 
 
+def ptr_spec() -> str:
+    """(step N7d4) lua/n1.lua's N1_PTR, "name=jx,jy ...": the stick's readings that put the pointer nearest the centre
+    of each place the sessions press or hover: the title's rows (trow0 to trow2: window 6, gPanels[6]), the row nodes'
+    boxes (row0 to row40: 206B:0000), the pickers' rows (race0 to race11, cls0 to cls5, aln0 to aln8: window 2,
+    gPanels[1] to [3], 8 lines a row) and the BACK icon (back: PickClass's box, 108h to 12Fh, ABh to BBh)"""
+    import nstart
+    tables()
+
+    def reach(x0, y0, x1, y1):
+        best = None
+        for jx in range(64):
+            for jy in range(64):
+                x, y = stick_pointer(jx, jy)
+                if x0 <= x <= x1 and y0 <= y <= y1:
+                    d = (2 * x - x0 - x1) ** 2 + (2 * y - y0 - y1) ** 2
+                    if best is None or d < best[0]:
+                        best = (d, jx, jy)
+        return best[1:]
+    out = []
+    left, top = nstart.REGION6[0], nstart.REGION6[1]
+    for k in range(3):
+        x0, y0 = (left + nstart.PANEL6[0]) * 8, top + nstart.PANEL6[1] + 8 * k
+        out.append("trow%d=%d,%d" % ((k,) + reach(x0, y0, x0 + nstart.PANEL6[2] * 8 - 1, y0 + 7)))
+    for i, (x, y, w, h, _) in enumerate(ROW_DEFS):
+        out.append("row%d=%d,%d" % ((i,) + reach(x * 8, y, x * 8 + w - 1, y + h - 1)))
+    for name, pn, n in (("race", 1, 12), ("cls", 2, 6), ("aln", 3, 9)):
+        x0, y0, w = (REGION2[0] + PANELS[pn][0]) * 8, REGION2[1] + PANELS[pn][1], PANELS[pn][2]
+        for k in range(n):
+            out.append("%s%d=%d,%d" % ((name, k) + reach(x0, y0 + 8 * k, x0 + w * 8 - 1, y0 + 8 * k + 7)))
+    out.append("back=%d,%d" % reach(0x109, 0xAB, 0x12F, 0xBB))
+    return " ".join(out)
+
+
 def main(argv) -> int:
     if argv[1:] == ["golden"]:
         return cmd_golden()
+    if argv[1:] == ["ptr"]:
+        print(ptr_spec())
+        return 0
     if len(argv) == 3 and argv[1] == "check":
         return cmd_check(argv[2])
     if len(argv) == 3 and argv[1] == "dat":

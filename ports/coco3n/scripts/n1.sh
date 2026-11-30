@@ -143,7 +143,8 @@ case $what in
     flashes=$("$PY" tools/nfx.py xspec)  # and the flashes and the flames
     timed=$("$PY" tools/nrules.py timed)
     saves=$("$PY" tools/n1check.py saves)    # (step N7a) the camp's Game Options' buttons
-    docker_run env N1_OUT=/work/$O/shots N1_TITLE="DOWN DOWN DOWN UP DOWN" N1_TIMED="$timed" ${N1_DEBUG:+N1_DEBUG=1} ${KEYS:+N1_KEYS="$KEYS"} N1_POKES="$pokes" N1_DOORS="$doors" N1_MAZE="$maze" N1_MONS="$mons" N1_MONSAT="$monsat" N1_MAZEAT="$maze" N1_FLAGSAT="$flagsat" N1_PARTY="$party" N1_TEXT="$text" N1_CLICKS="$clicks" N1_SPELLS="$spells" N1_KEYPRESS="$keypress" N1_INV="$inv" N1_RULES="$rules" N1_CARRY="$carry" N1_DROPS="$drops" N1_FLIGHTS="$flights" N1_BURSTS="$bursts" N1_FLASHES="$flashes" N1_STAIRS="$("$PY" tools/n1check.py stairs)" N1_WALLS="$("$PY" tools/n1check.py walls)" N1_SAVES="$saves" N1_SCRIBE="$("$PY" tools/n1check.py scribe)" N1_PANELS="$("$PY" tools/n1check.py panels)" N1_PORTAL="$("$PY" tools/n1check.py portal)" N1_ENDING="$("$PY" tools/n1check.py ending)" \
+    ptr=$("$PY" tools/nchargen.py ptr)       # (step N7d4) the pointer's places on the start's screens
+    docker_run env N1_OUT=/work/$O/shots N1_TITLE="DOWN DOWN DOWN UP DOWN J:trow1 J:trow0 J:park" N1_PTR="$ptr" N1_TIMED="$timed" ${N1_DEBUG:+N1_DEBUG=1} ${KEYS:+N1_KEYS="$KEYS"} N1_POKES="$pokes" N1_DOORS="$doors" N1_MAZE="$maze" N1_MONS="$mons" N1_MONSAT="$monsat" N1_MAZEAT="$maze" N1_FLAGSAT="$flagsat" N1_PARTY="$party" N1_TEXT="$text" N1_CLICKS="$clicks" N1_SPELLS="$spells" N1_KEYPRESS="$keypress" N1_INV="$inv" N1_RULES="$rules" N1_CARRY="$carry" N1_DROPS="$drops" N1_FLIGHTS="$flights" N1_BURSTS="$bursts" N1_FLASHES="$flashes" N1_STAIRS="$("$PY" tools/n1check.py stairs)" N1_WALLS="$("$PY" tools/n1check.py walls)" N1_SAVES="$saves" N1_SCRIBE="$("$PY" tools/n1check.py scribe)" N1_PANELS="$("$PY" tools/n1check.py panels)" N1_PORTAL="$("$PY" tools/n1check.py portal)" N1_ENDING="$("$PY" tools/n1check.py ending)" \
       mame coco3 -rompath /work/roms -ramsize 512K -ext multi -ext:multi:slot1 ide -ext:multi:slot4 fdc \
         -flop1 /work/$O/BOOT.DSK -hard3 /work/$O/CARD.chd -video none -sound none -nothrottle -skip_gameinfo -window \
         -nvram_directory /tmp/mame -cfg_directory /tmp/mame -homepath /tmp/mame -diff_directory /tmp/mamediff \
@@ -172,7 +173,7 @@ case $what in
     # (step N7d1) the title on a card with no saved game (lua/n1.lua N1_TITLE0): the message, then EXIT TO DOS
     docker_run sh -c "chdman createhd -f -c none -i $O/CARD0.IMG -o $O/CARD0.chd -chs \$(cat $O/chs0.txt) -ss 512 > /dev/null"
     rm -rf $O/title0 && mkdir -p $O/title0
-    docker_run env N1_OUT=/work/$O/title0 N1_TITLE0=1 N1_SEEDAT=0x$(awk '/Symbol: _r_seed / {print $NF}' $O/rules.map) \
+    docker_run env N1_OUT=/work/$O/title0 N1_TITLE0=1 N1_PTR="$ptr" N1_SEEDAT=0x$(awk '/Symbol: _r_seed / {print $NF}' $O/rules.map) \
       mame coco3 -rompath /work/roms -ramsize 512K -ext multi -ext:multi:slot1 ide -ext:multi:slot4 fdc \
         -flop1 /work/$O/BOOT.DSK -hard3 /work/$O/CARD0.chd -video none -sound none -nothrottle -skip_gameinfo -window \
         -nvram_directory /tmp/mame -cfg_directory /tmp/mame -homepath /tmp/mame -diff_directory /tmp/mamediff \

@@ -127,7 +127,8 @@ def main(argv) -> int:
         cell, d, n = int(cell), int(d), int(n)
         tsel = next((e[3:] for e in row[4:] if e.startswith("TS=")), None)
         if tsel is not None:                    # (step N7d1) the title, before the first level
-            bad += title_check(shots / name, tsel)
+            tptr = next((tuple(int(v) for v in e[3:].split(",")) for e in row[4:] if e.startswith("PT=")), None)
+            bad += title_check(shots / name, tsel, tptr)
             titles += 1
             continue
         if name.endswith("ENDED.png"):          # (step N7c4b) the view after the ending's slide: what the pictures set
@@ -489,11 +490,11 @@ def ending_model() -> list:
     return scr
 
 
-def title_check(png: Path, sel: str) -> int:
-    """(step N7d1) a title shot (lua/n1.lua: TS= the menu's selected row, or U the message of a load with no saved game)
-    against tools/nstart.py's model, every pixel: 1 when any differs"""
+def title_check(png: Path, sel: str, ptr=None) -> int:
+    """(step N7d1) a title shot (lua/n1.lua: TS= the menu's selected row, or U the message of a load with no saved game;
+    (step N7d4) PT= the pointer's place) against tools/nstart.py's model, every pixel: 1 when any differs"""
     import nstart
-    g, pal = nstart.menu_gime(0 if sel == "U" else int(sel), unable=sel == "U")
+    g, pal = nstart.menu_gime(0 if sel == "U" else int(sel), unable=sel == "U", ptr=ptr)
     px = Image.open(png).convert("RGB").load()
     diff = 0
     box = [320, 200, -1, -1]

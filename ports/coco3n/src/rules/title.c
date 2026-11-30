@@ -4,8 +4,8 @@
    DrawShadowText, DrawOptionList (14EF:0154), UpdateOptionList (14EF:0274), BlinkText (14EF:0078). It runs from
    TITLE.BIN, read into the level's pool by the common bank's r_title (startc.c) before the first level. The title's
    screen and colours are TITLE.DAT's (tools/nstart.py: the INTRO picture as LoadIntroScreen leaves it, window 6
-   cleared); the menu runs with the keys (the matrix read here: the kernel's loop does not run yet), the selected row
-   in colour B as with no mouse (gMouseDisabled). LOAD GAME IN PROGRESS: the saved game the boot read (src/kern/fx.asm
+   cleared); the menu runs with the keys (the matrix read here: the kernel's loop does not run yet) and (step N7d4) the
+   pointer (cptr.c), the selected row in colour B (gHoverSelectsOption). LOAD GAME IN PROGRESS: the saved game the boot read (src/kern/fx.asm
    mlsave), or "Unable to load your saved game!" when the card has none (SAVE.DAT not there, tools/card.py); START A
    NEW PARTY: character creation (chargen.c, bank 15); EXIT TO DOS: Disk BASIC (save.c r_quit) */
 #include "rules.h"
@@ -94,9 +94,9 @@ void t_frames(u8 n)
     }
 }
 
-/* a key newly down, as the PC's key number (gtitle.c g_tkeys: the kernel's map, src/kern/inv.asm pkey), SHIFT adding
-   100h; 0 none. The rows a joystick button holds low in every column are left out, as pkey does */
-u16 t_key(void)
+/* the keyboard: a key newly down, as the PC's key number (gtitle.c g_tkeys: the kernel's map, src/kern/inv.asm pkey),
+   SHIFT adding 100h; 0 none. The rows a joystick button holds low in every column are left out, as pkey does */
+static u16 t_scan(void)
 {
     u8 cols[8];
     u8 c, btn, nw, r;
@@ -136,23 +136,45 @@ u16 t_key(void)
     return k;
 }
 
-/* FlushKeyBuffer: what is down now is not a press */
-void t_flush(void)
+/* a key (t_scan), else (step N7d4) a press of the mouse's buttons, 41h or 42h (cptr.c c_pointer, which shows the
+   pointer where the stick is); 0 none. A key or a press takes the pointer off: what the caller draws next is not under
+   it (LockHidePointer) */
+u16 t_key(void)
 {
-    t_key();
+    u16 k, b;
+
+    b = c_pointer();
+    k = t_scan();
+    if (k == 0) {
+        k = b;
+    }
+    if (k != 0) {
+        c_phide();
+    }
+    return k;
 }
 
-/* a key (WaitGameKey), "T2" for the harness while it waits */
+/* FlushKeyBuffer: what is down now is not a press, a key's or a button's (the pointer not shown: what follows draws) */
+void t_flush(void)
+{
+    t_scan();
+    TV->pbtn = (u8)(~PIA0A & 0x05);             /* (t_scan leaves every column high) */
+}
+
+/* a key or a press (WaitGameKey), "T2" for the harness while it waits (once the pointer is shown) */
 u16 t_wait_key(void)
 {
     u16 k;
 
     t_flush();
-    H_TMAGIC = 0x5432;
-    do {
+    for (;;) {
         t_frame();
         k = t_key();
-    } while (k == 0);
+        if (k != 0) {
+            break;
+        }
+        H_TMAGIC = 0x5432;
+    }
     H_TMAGIC = 0;
     H_TKEYS++;
     return k;
@@ -395,28 +417,34 @@ static void t_blink(u8 k, s16 x, u8 y, u8 a, u8 b)
     }
 }
 
-/* UpdateOptionList (14EF:0274), keys only: the key moves the selected row (wrapping) or picks it; the rows that
-   changed drawn again, a pick blinked. The picked entry, -1 none; the key not taken in TV->unhandled. For the harness:
-   "T1" while it looks for a key, the count of keys taken */
+/* UpdateOptionList (14EF:0274): the key moves the selected row (wrapping) or picks it; (step N7d4) the pointer over
+   the list selects the row under it (gHoverSelectsOption, ds:5D1A, is 1), a press in the list picks the row pressed,
+   a press elsewhere is left (TV->unhandled). The list's box: its columns, its rows of 8 lines (no spacing between them:
+   DrawOptionList's 0). The rows that changed drawn again, a pick blinked. The picked entry, -1 none. For the harness:
+   "T1" once a look found nothing to do (the pointer shown), the count of keys and presses taken */
 s8 t_update(u8 pn, u8 left, u8 top, u8 base, u16 mask)
 {
     struct tpanel *pp = &TV->pnl[pn];
     s8 row, prev, picked, last;
     u16 key;
-    s16 x;
-    u8 y;
+    s16 x, x1;
+    u8 y, y1;
 
     last = (s8)(pp->h - 1);
     row = prev = (s8)(pp->sel % pp->h);
     picked = -1;
     x = (s16)(left + pp->x) * 8;
     y = (u8)(top + pp->y);
+    x1 = (s16)(x + pp->w * 8 - 1);
+    y1 = (u8)(y + pp->h * 8 - 1);
     TV->unhandled = 0;
-    H_TMAGIC = 0x5431;
     key = t_key() & 0x8FF;
     if (key != 0) {
         H_TMAGIC = 0;
         H_TKEYS++;
+    }
+    if (T_PIN(x, y, x1, y1)) {
+        row = (s8)((TV->py - y) >> 3);
     }
     switch (key) {
     case KEY_UP:
@@ -439,6 +467,15 @@ s8 t_update(u8 pn, u8 left, u8 top, u8 base, u16 mask)
     case KEY_LAST2:
         row = last;
         break;
+    case KEY_CLICK:
+    case KEY_CLICK2:
+        if (TV->clkx >= (u16)x && TV->clkx <= (u16)x1 && TV->clky >= y && TV->clky <= y1) {
+            row = (s8)((TV->clky - y) >> 3);
+            picked = row;
+            break;
+        }
+        TV->unhandled = key;
+        break;
     case KEY_CONFIRM:
     case KEY_CONFIRM2:
     case KEY_CONFIRM3:
@@ -449,6 +486,7 @@ s8 t_update(u8 pn, u8 left, u8 top, u8 base, u16 mask)
         break;
     }
     if (row != prev) {
+        c_phide();
         t_textk((u8)(base + t_mask_bit((u8)prev, mask)), x, (u8)(y + 8 * prev), pp->a);
         t_textk((u8)(base + t_mask_bit((u8)row, mask)), x, (u8)(y + 8 * row), pp->b);
     }
@@ -457,6 +495,9 @@ s8 t_update(u8 pn, u8 left, u8 top, u8 base, u16 mask)
         t_blink((u8)(base + picked), x, (u8)(y + 8 * row), pp->a, pp->b);
     }
     pp->sel = (u8)row;
+    if (key == 0 && row == prev) {
+        H_TMAGIC = 0x5431;
+    }
     return picked;
 }
 
@@ -614,6 +655,11 @@ void t_palette(u8 on)
 
     for (i = 0; i < 16; i++) {
         ((u8 *)0xFFB0)[i] = on ? TV->pal[i] : 0;
+    }
+    if (on) {
+        c_pcut();                               /* (step N7d4) the pointer in these colours */
+    } else {
+        TV->pshown = 0;                         /* (a new screen comes: what the pointer covered goes with the old) */
     }
 }
 

@@ -112,7 +112,7 @@ def shadow_text(pg: nui.Page, s: bytes, x: int, y: int, c: int):
 
 def menu_page(sel: int, unable: bool = False) -> nui.Page:
     """the title with LoadGamePanel's list (DrawOptionList, then UpdateOptionList's redraws: row `sel` in colour B, the
-    others in A, as with no mouse), or the message of a load that failed"""
+    others in A: gHoverSelectsOption), or the message of a load that failed"""
     pg0, _, _ = base()
     pg = nui.Page(bytes(pg0.pix), nui.KIND_PICTURE)
     left, top = REGION6[0], REGION6[1]
@@ -129,9 +129,22 @@ def menu_page(sel: int, unable: bool = False) -> nui.Page:
     return pg
 
 
-def menu_gime(sel: int, unable: bool = False) -> tuple[bytes, list[int]]:
+def menu_gime(sel: int, unable: bool = False, ptr=None) -> tuple[bytes, list[int]]:
+    """(step N7d4) with `ptr` (x, y): the pointer over it (src/rules/cptr.c), each colour the slot TITLE.DAT's map gives"""
     _, pal, cl = base()
-    return gime(menu_page(sel, unable), pal, cl), pal
+    g = bytearray(gime(menu_page(sel, unable), pal, cl))
+    if ptr is not None:
+        import nchargen
+        cmap = ui_slots(pal, cl, 256)
+        sh = nchargen.pointer()
+        x, y = ptr
+        for r in range(16):
+            for c in range(16):
+                v = sh.px[r * 16 + c]
+                if v is not None and x + c < 320 and y + r < 200:
+                    a = (y + r) * 160 + (x + c) // 2
+                    g[a] = (g[a] & 0x0F) | (cmap[v] << 4) if (x + c) % 2 == 0 else (g[a] & 0xF0) | cmap[v]
+    return bytes(g), pal
 
 
 def cmd_dat(out: str) -> int:

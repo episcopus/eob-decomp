@@ -1112,3 +1112,32 @@ place. Character creation's new game starts at the beginning of level 1, so the 
 now takes the level, square and facing from the saved game.
 
 Now N7 is complete except for the pointer on the title and character creation screens, which is next (N7d4).
+
+## N7d4: the pointer at the start (2026-11-30)
+
+The title and character creation screens now have the pointer, so the joystick or the Color Mouse works there as it
+does in the game. This completes milestone N7: camp, saves, event panels, title and character creation.
+
+The trick is that these screens run before the game's own loop exists, so the start reads the joystick itself, the
+same way the game's pointer code does, and draws the same arrow, keeping what is underneath.
+
+It follows the PC with a mouse. Moving over a list row selects it and a press picks it. On the character creation
+screens, pressing a box or a button does what its key does. The Back icon in the class list works only with the
+pointer, as it does on the PC.
+
+The one visible change is the face picker. The CoCo's game runs with the mouse on, so the start now does too, and the
+face picker works as the PC's does with a mouse: there is no frame, the left and right arrows turn the faces, and you
+press the face you want. Before, it worked as the PC's does without a mouse.
+
+The model, now drawing the pointer, matches the PC's own recording with a mouse (a new party started with a click, then
+the first box) pixel for pixel. Level D is unchanged at 553,668 checkpoints.
+
+In the emulator the title's rows are hovered before the game is loaded. Character creation then gets 20 new screens
+made with the pointer (only the name is typed): a box, viewing and deleting a member, races, Back, classes, an
+alignment, turning and picking faces, Reroll, Modify, Keep, and Play. All 45 character creation screens match the
+model, as do the new game's state and its first screen.
+
+Also fixed in the test harness: a screenshot could catch the box animation half drawn under the pointer, so each shot
+now waits for a full idle pass first.
+
+Next is N8, sound and the intro.

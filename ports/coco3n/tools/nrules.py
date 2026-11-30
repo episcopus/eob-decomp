@@ -55,7 +55,7 @@ BANKS = (
     ("b12", 0x3E, 0x6000, ("panels", "gpanel"), ()),          # (step N7c1) the event panels: PANELS.BIN, into $3E
     ("b13", 0x3E, 0x6000, ("ending", "gending"), ()),         # (step N7c4b) the ending: after bank 12 in PANELS.BIN
     ("b14", 0x00, 0x6000, ("title", "gtitle"), ()),           # (step N7d1) the start: TITLE.BIN, read at the boot into
-    ("b15", 0x01, 0x6000, ("chargen", "gchargen"), ()),       # the level's pool (startc.c r_title); (step N7d2) its
+    ("b15", 0x01, 0x6000, ("chargen", "gchargen", "cptr"), ()),   # the level's pool (startc.c r_title); (step N7d2) its
     ("b16", 0x02, 0x6000, ("chargen2", "gchargen2"), ()),     # character creation, TITLE.BIN's second and third pages
 )
 # (step N7c0) a bank that shares its page with another's, by the name of its files (O/RULES-NAME.BIN, O/NAME.IMG)
@@ -1139,12 +1139,21 @@ def gchargen() -> str:
     rectangles (2080:0000: 40 of left, top, width, height); gSelectFrameRects (ds:5482, words) and the VGA modes'
     gSelectFrameColours (ds:1CE7); (step N7d3) gStartItems (ds:60D5, item and slot words) from the four bytes before
     it (QUIRK ds:6101: a class's entry -1 reads them, the last of gClassAlignmentMasks), gClassStartItems (ds:6101),
-    gClassBaseBits (ds:1231)"""
+    gClassBaseBits (ds:1231); (step N7d4) the row definitions' boxes (their first four bytes: x in columns, y, width,
+    height) and the pointer's shape (SetPointerShape, ovl2:0000: gItemIcons[0], ITEMICN's first cell, 16 by 16, its
+    VGA colours 0Ch to 0Fh, 0 none) for cptr.c"""
     sys.path.insert(0, str(ROOT / "tools"))
     import nchargen
     import nslots
     dg = nslots.dg()
     rows = [nchargen.far(0x206B, 8 * i + 4, 1)[0] for i in range(41)]
+    crect = b"".join(nchargen.far(0x206B, 8 * i, 4) for i in range(41))  # (step N7d4) the boxes: column, y, w, h
+    import nbake
+    import nui
+    pointer = nslots.Shape(nui.picture("ITEMICN", nbake.Level(1)), 0, 0, 2, 16)     # (step N7d4) gItemIcons[0]
+    ptr = [0 if v is None else v for v in pointer.px]
+    if set(ptr) - {0, 0x0C, 0x0D, 0x0E, 0x0F}:
+        raise SystemExit("nrules: the pointer's colours are not 0Ch to 0Fh")
     race = [struct.unpack_from("<I", dg, 0x6081 + 4 * k)[0] & 0xFFFF for k in range(6)]
     align = [struct.unpack_from("<I", dg, 0x6099 + 4 * k)[0] & 0xFFFF for k in range(15)]
     icons = b"".join(nchargen.far(0x2084, 9 * i + 4, 5) for i in range(17)) + nchargen.far(0x2080, 0, 160)
@@ -1163,7 +1172,9 @@ def gchargen() -> str:
             + "const u8 g_frame_colours[32] = {%s};\n" % lst(colours)
             + "const s16 g_start_items[24] = {%s};\n" % lst(struct.unpack_from("<24h", dg, 0x60D1))
             + "const s8 g_class_start[60] = {%s};\n" % lst(nslots.sbytes(0x6101, 60))
-            + "const s8 g_start_bits[15] = {%s};\n" % lst(nslots.sbytes(0x1231, 15)))
+            + "const s8 g_start_bits[15] = {%s};\n" % lst(nslots.sbytes(0x1231, 15))
+            + "const u8 g_crect[164] = {%s};\n" % lst(crect)
+            + "const u8 g_tptr[256] = {%s};\n" % lst(ptr))
 
 
 def gchargen2() -> str:

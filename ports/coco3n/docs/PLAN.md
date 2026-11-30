@@ -1599,7 +1599,7 @@ level's pool of pages is free: the start's code and screen live there and are go
 | N7d2a | character creation's screen and pickers: CHARGEN's screen and pages, the four boxes with their frame and the box's animation, the race, class and alignment pickers (RunCharacterPanel, CreateCharacter, PickRace, PickClass, PickAlignment), in a bank of their own (15) (done 2026-11-30) |
 | N7d2b | the rest of a member: the rolled abilities (RollCharacterStats with its limits), ReviewRolledStats, PickPortrait (CHARGENA's faces), ModifyCharacterStats, the name (EditTextField), DrawCharPanel (done 2026-11-30) |
 | N7d3 | the new game: ViewCharacter (delete), PLAY: the starting equipment, spell books and base stats, the new game's state (the items as ITEM.DAT has them, level 1's start), then the game (done 2026-11-30) |
-| N7d4 | the pointer on the start's screens (the title's list, the boxes, the pickers, the faces, the buttons: the PC's mouse paths) |
+| N7d4 | the pointer on the start's screens (the title's list, the boxes, the pickers, the faces, the buttons: the PC's mouse paths) (done 2026-11-30) |
 
 
 **N7d1, the title, done (2026-11-30).** As planned. The kernel's boot calls `r_title` (the common bank,
@@ -1676,6 +1676,31 @@ creation the model's; the state the program holds then (8,621 bytes, read while 
 model's (`nchargen.py new_game`: its members, the starting equipment and the rest in Python); the new game's first
 screen the same as n1check's model from that state (level 1, cell 1EAh, facing north, the party's blocks, the floor).
 
+**N7d4, the pointer on the start's screens, done (2026-11-30).** `src/rules/cptr.c` (bank 15): the start reads the
+right joystick port itself, as `ptr.asm`'s stick and adc do (a reading taken when it comes twice; x 5 * jx, y 25 * jy /
+8), and draws gItemIcons[0] (SetPointerShape, ovl2:0000; generated into `gchargen.c` with the row nodes' boxes) on
+page 0 with what it covers kept, its colours 0Ch to 0Fh the slots the start's colour map gives, cut for each parity of
+x when the colours are shown (`title.c t_palette`). It is shown at every look for input (`t_key`, whose keyboard half
+is now `t_scan`; FlushKeyBuffer takes the buttons too and shows nothing, as draws follow it) and taken off after a key
+or a press (LockHidePointer), and where a draw while it waits covers it (HidePointerZone: the box's animation, the
+row frame's colours, the name's cursor). A button newly down is a press, 41h or 42h at the pointer (gClickX,
+gClickY). The PC's mouse paths: UpdateOptionList's hover (gHoverSelectsOption, 1 in EOB.EXE's data) and press in the
+list's box, else the press left for the caller; the node lists' boxes (206B:0000) in `c_key`, a press in one giving
+8000h plus its number (flags 1100h: both buttons); PickClass's BACK the pointer's only (over it, the buttons alone are
+read: the PC's ReadKey); PickAlignment's BACK a press left by the list; and, as the CoCo's game runs with the mouse on
+(gMouseDisabled 0: N5b7c, the mouse off, is still to come), PickPortrait's mouse path: no frame, LEFT and RIGHT turn the
+faces, a press takes one. The harness's pointer: its place at $2006 and $2008 (the head of the start's variables, after
+the clock), each title shot logged with it (PT=); `tools/nchargen.py ptr` gives the stick's readings for every place
+pressed; a shot waits for a whole idle look (the flag cleared and set again twice), as a draw under way at the last tick
+would otherwise be caught. Bank 15 has 627 bytes free, bank 14 728. Proof: the model with the pointer
+(`nchargen.py pointer_slots`, `nstart.py menu_gime ptr`) equals the PC's mouse-party golden (START A NEW PARTY pressed,
+then the first box) pixel for pixel, and the earlier goldens still; in MAME the main session hovers the title's rows
+(each shot the model's, the row selected by the pointer) before LOAD GAME IN PROGRESS, and the no-save session presses
+START A NEW PARTY with the pointer, then after its 25 keyboard screens 20 more with the pointer: a box, ViewCharacter,
+DELETE, the box again, a race hovered and pressed, BACK from the class, the race, a class hovered and pressed, an
+alignment, the faces turned and one pressed, REROLL, MODIFY (the value up, another field, OK), KEEP, the name, PLAY:
+45 screens of character creation the model's, the new game's state and first screen the model's.
+
 **N7e, the exit test, done (2026-11-30).** `tools/nexit.py`, run by `scripts/n1.sh check` after the other sessions
 (and alone by `scripts/n1.sh exit`). The PC is the original EOB.EXE in the oracle (`tools/oracle`, playbook 25),
 driven as a player would: LOAD GAME IN PROGRESS, the keys, then Camp, Game Options, Save Game, Yes; for the 300 ticks
@@ -1724,7 +1749,7 @@ The project's rule holds here: evidence or it did not happen, and tools write th
 | N4 | the interface: portraits, panels, text and fonts, the pointer (save-under on two screens), the mouse and joystick, the inventory and character screens | the playtests' menus and screens on the CoCo against the host's. Done so far: N4a, the party blocks; N4b, the message window; N4c, the pointer and the mouse; N4d, the inventory; N4e, the character information; N4f, the camp menu's frames and buttons (section 4.4) |
 | N5 | the rules: characters, items, combat, spells, monsters' turns, in native C, with the host build beside the decomp's port | level D passes on the goldens and playtests. First N5.0, the compiler bake-off (section 4.5): CMOC chosen, with its GPLv3 runtime. N5a: the banks (common and switched, farcall), the game state's pages, the kernel's services from C, the page budget; the dice and the first party rules; level D's tool (`tools/nlevd.py`), every checkpoint the same. N5a is done. N5b (section 4.5's table): N5b1 done, the saved game as the state and the kernel's tables from it; N5b2 done, the carried item; N5b3 done, the hands; N5b4 and N5b5 done, the inventory's places and the eat box; N5b6 done, the floor. N5c done: the clock and the timed effects. N5d done: the monsters' turns. N5e's rules done: the party's blows, things in flight (not yet drawn while they fly). N5f's rules done: the spells; the spell panel done. N5g done: the camp's memorizing, praying and resting. N5h done: things in flight, bursts, the cone, the flashes and the flames drawn. Lists 2a and 3a done: the spell panel with the inventory or the information up. N5b7a and N5b7b done: the keys through the nodes, the camp's keys. Deferred: the mouse off (N5b7c), until M3's overlay |
 | N6 | the level scripts (Westwood's bytecode, 26 opcodes), timers, level state | the scripts' effects equal the decomp's on every level. Done (2026-11-28): N6a to N6d (section 4.6) |
-| N7 | camp, rest, saves (native; a host tool imports a PC `EOBDATA.SAV`), character generation | a save from the PC loads and plays the same. Section 4.7's steps: N7a done, the camp's Game Options (Save Game, Load Game, Drop Character, Quit Game); N7b done, Scribe Scrolls; N7c0 done, the harness's checks to a card overlay; N7c1 done, the event panels' rules; N7c2 done, the NPC pictures; N7c3 done, the faces from the card; N7c4a done, the portals' animation; N7c4b done, the ending; N7d1 done, the title; N7d2a done, character creation's pickers; N7d2b done, a member made; N7d3 done, the new game; N7e done, the exit test (a PC save loads and plays the same on the CoCo, the CoCo's save loads in the PC's game: `tools/nexit.py`) |
+| N7 | camp, rest, saves (native; a host tool imports a PC `EOBDATA.SAV`), character generation | a save from the PC loads and plays the same. Section 4.7's steps: N7a done, the camp's Game Options (Save Game, Load Game, Drop Character, Quit Game); N7b done, Scribe Scrolls; N7c0 done, the harness's checks to a card overlay; N7c1 done, the event panels' rules; N7c2 done, the NPC pictures; N7c3 done, the faces from the card; N7c4a done, the portals' animation; N7c4b done, the ending; N7d1 done, the title; N7d2a done, character creation's pickers; N7d2b done, a member made; N7d3 done, the new game; N7d4 done, the pointer on the start's screens; N7e done, the exit test (a PC save loads and plays the same on the CoCo, the CoCo's save loads in the PC's game: `tools/nexit.py`). N7 is done (2026-11-30) |
 | N8 | sound (the speaker effects on the DAC, `../coco3/docs/SOUND-STUDY.md`), the intro and the ending (cold, packed) | listened to by the host |
 | N9 | real hardware: HDB-DOS on the SuperIDE, XRoar's and the CoCo's GIME revisions | played on the host's CoCo 3 |
 

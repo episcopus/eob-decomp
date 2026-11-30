@@ -163,10 +163,49 @@ local function tpress(k)
   f:clear_value()
   emu.wait(0.1)
 end
+-- (step N7d4) the pointer on the start's screens (src/rules/cptr.c): its place at $2006 (x, a word) and $2008 (y), as
+-- the start's variables have it (start.h struct tvars); logged with each title shot as PT=x,y. N1_PTR "name=jx,jy": the
+-- stick's readings for the places pressed (tools/nchargen.py ptr). jmove: the stick there, until the pointer is, then a
+-- look that finds nothing ("T1" or "T2" again); tclick: button 1 pressed, held until the press is taken and the start
+-- waits again
+local ptr = {}
+for k, jx, jy in string.gmatch(os.getenv("N1_PTR") or "", "(%w+)=(%d+),(%d+)") do ptr[k] = {tonumber(jx), tonumber(jy)} end
+ptr.park = {63, 63}
+local function ppos() return (sp:read_u8(0x2006) << 8) | sp:read_u8(0x2007), sp:read_u8(0x2008) end
+local function jmove(name)
+  local p = ptr[name]
+  if not p then error("n1: no stick reading for " .. name) end
+  local want = tmagic()
+  stick(p[1], p[2])
+  local w0 = m.time:as_double()
+  while true do
+    local x, y = ppos()
+    if (x == 5 * p[1] and y == (25 * p[2]) >> 3) or m.time:as_double() - w0 > 5 then break end
+    emu.wait(0.02)
+  end
+  sp:write_u8(0xFE, 0)
+  sp:write_u8(0xFF, 0)
+  local w1 = m.time:as_double()
+  while tmagic() == 0 and m.time:as_double() - w1 < 10 do emu.wait(0.02) end
+  emu.wait(0.05)
+  return p
+end
+local function tclick()
+  local n0 = sp:read_u8(0xFA)
+  local f = m.ioport.ports[":joystick_buttons"].fields["Right Button 1"]
+  f:set_value(1)
+  local w0 = m.time:as_double()
+  while sp:read_u8(0xFA) == n0 and m.time:as_double() - w0 < 2 do emu.wait(0.02) end
+  w0 = m.time:as_double()
+  while tmagic() == 0 and m.time:as_double() - w0 < 10 do emu.wait(0.02) end
+  f:clear_value()
+  emu.wait(0.1)
+end
 local function tshot(tn, k, sel)
   local name = string.format("T%02d-%s.png", tn, k)
   m.screens[":screen"]:snapshot(out .. "/" .. name)
-  log:write(string.format("%s 0 0 0 TS=%s\n", name, sel))
+  local x, y = ppos()
+  log:write(string.format("%s 0 0 0 TS=%s PT=%d,%d\n", name, sel, x, y))
   log:flush()
 end
 if not twait(0x5431) then
@@ -221,12 +260,34 @@ if os.getenv("N1_TITLE0") then
       end
       local function key(k) act("K " .. k); tpress(k) end
       local function shot(name)
+        local mg = tmagic()                   -- (step N7d4) a whole look after the last tick: nothing drawing
+        if mg == 0x5431 or mg == 0x5432 then
+          sp:write_u8(0xFE, 0)
+          sp:write_u8(0xFF, 0)
+          local w0 = m.time:as_double()
+          while tmagic() == 0 and m.time:as_double() - w0 < 10 do emu.wait(0.02) end
+          sp:write_u8(0xFE, 0)                -- (and one more: a look that began after the harness looked)
+          sp:write_u8(0xFF, 0)
+          w0 = m.time:as_double()
+          while tmagic() == 0 and m.time:as_double() - w0 < 10 do emu.wait(0.02) end
+        end
+        if os.getenv("N1_DEBUG") then
+          local x, y = ppos()
+          act(string.format("D %d %d %d mmu %02x %02x", x, y, sp:read_u8(0x2009), sp:read_u8(0xFFA5), sp:read_u8(0xFFA6)))
+        end
         act("S " .. name)
         m.screens[":screen"]:snapshot(out .. "/" .. name)
       end
-      tpress("DOWN"); twait(0x5431)
-      tpress("ENTER"); twait(0x5431)
+      jmove("trow1")                          -- (step N7d4) START A NEW PARTY pressed with the pointer
+      tclick(); twait(0x5431)
       act(string.format("T %d", (sp:read_u8(0x2000) << 8) | sp:read_u8(0x2001)))
+      local function pj(name)                 -- (step N7d4) the stick moved, for the model as "J jx jy"
+        local q = ptr[name]
+        act(string.format("J %d %d", q[1], q[2]))
+        jmove(name)
+      end
+      local function pc() act("C 1"); tclick() end
+      pj("park")
       local seedat = tonumber(os.getenv("N1_SEEDAT") or "0xC600")
       act(string.format("R %02x%02x%02x%02x", sp:read_u8(seedat), sp:read_u8(seedat + 1), sp:read_u8(seedat + 2),
         sp:read_u8(seedat + 3)))
@@ -271,7 +332,41 @@ if os.getenv("N1_TITLE0") then
       key("D"); twait(0x5431); budget(2); shot("C24-DELETED.png")
       member("H")
       budget(2); shot("C25-AGAIN.png")
-      key("P"); twait(0x5433)
+      -- (step N7d4) the pointer through it all: a box, ViewCharacter, DELETE; the box again: the race hovered and
+      -- pressed, the class, BACK, the race, the class, the alignment pressed; the faces turned and one pressed; REROLL,
+      -- MODIFY (+, another field, OK), KEEP; the name typed; PLAY pressed
+      pj("row1"); budget(2); shot("P01-OVER.png")
+      pc(); budget(2); shot("P02-VIEW.png")
+      pj("row6"); pc(); budget(2); shot("P03-DELETED.png")
+      pj("row1"); pc(); budget(3); shot("P04-RACE.png")
+      pj("race3"); budget(2); shot("P05-HOVER.png")
+      pc(); budget(2); shot("P06-CLASS.png")
+      pj("back"); budget(2); shot("P07-BACK.png")
+      pc(); budget(2); shot("P08-RACE.png")
+      pj("race0"); pc()
+      pj("cls1"); budget(2); shot("P09-HOVER.png")
+      pc(); budget(2); shot("P10-ALIGN.png")
+      pj("aln0"); pc(); budget(3); shot("P11-FACES.png")
+      pj("row22"); pc(); budget(2); shot("P12-TURN.png")
+      pj("row25"); pc(); budget(3); shot("P13-REVIEW.png")
+      pj("row27"); pc(); budget(2); shot("P14-REROLL.png")
+      pj("row28"); pc(); budget(2); shot("P15-MODIFY.png")
+      pj("row38"); pc(); budget(2); shot("P16-PLUS.png")
+      pj("row32"); pc(); budget(2); shot("P17-FIELD.png")
+      pj("row40"); pc(); budget(2); shot("P18-OK.png")
+      pj("row30"); pc(); budget(3); shot("P19-NAME.png")
+      key("G"); twait(0x5431); key("ENTER"); twait(0x5431); budget(2); shot("P20-MADE.png")
+      pj("row4")
+      act("C 1")
+      do                                      -- (PLAY pressed: the program then waits on "T3")
+        local n0 = sp:read_u8(0xFA)
+        local f = m.ioport.ports[":joystick_buttons"].fields["Right Button 1"]
+        f:set_value(1)
+        local w0 = m.time:as_double()
+        while sp:read_u8(0xFA) == n0 and m.time:as_double() - w0 < 2 do emu.wait(0.02) end
+        twait(0x5433)
+        f:clear_value()
+      end
       shot("C26-PLAY.png")
       local st = {}
       for a = 0xA000, 0xA000 + 0x21AC do st[#st + 1] = string.format("%02x", sp:read_u8(a)) end
@@ -308,9 +403,15 @@ do
   if tkeys ~= "" then tshot(0, "TITLE", "0") end
   for k in string.gmatch(tkeys, "%S+") do
     tn = tn + 1
-    tpress(k)
-    twait(0x5431)
-    if k == "DOWN" then sel = (sel + 1) % 3 elseif k == "UP" then sel = (sel + 2) % 3 end
+    if k:sub(1, 2) == "J:" then               -- (step N7d4) the pointer moved there: over a row, the row selected
+      jmove(k:sub(3))
+      sel = sp:read_u8(0x2150)                -- (TV->pnl[6].sel: gPanels[6]'s selected row)
+      k = "J" .. k:sub(3)
+    else
+      tpress(k)
+      twait(0x5431)
+      if k == "DOWN" then sel = (sel + 1) % 3 elseif k == "UP" then sel = (sel + 2) % 3 end
+    end
     tshot(tn, k, tostring(sel))
   end
   if sel ~= 0 then print("n1: N1_TITLE leaves the menu off LOAD GAME IN PROGRESS") end

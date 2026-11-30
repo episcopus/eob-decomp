@@ -2,15 +2,17 @@
    CoCo, from START A NEW PARTY (title.c). RunCharacterPanel (ovl0:28F9) with InitPanelScreens (ovl0:2547: here
    CHARGEN.DAT's two pages and shapes, tools/nchargen.py), ShowSelectBoxPrompt (ovl0:1071), DrawPartyStatus
    (ovl0:0504), DrawPanelIcon (ovl0:0128), DrawRowList (0D1C:0454), AnimateMemberBox (ovl0:1224), CreateCharacter
-   (ovl0:23EC) with PickRace (ovl0:1F66), PickClass (ovl0:207A), PickAlignment (ovl0:2238). The keys only, as with no
-   mouse: the node lists (BuildRowNodeList, ovl0:042F) are their keys (a key that is a node's gives 8000h plus its
-   number, as DispatchNodeEvent does: their template draws nothing). Drawn through bank 14 (title.c), whose strings
+   (ovl0:23EC) with PickRace (ovl0:1F66), PickClass (ovl0:207A), PickAlignment (ovl0:2238). The node lists
+   (BuildRowNodeList, ovl0:042F) are their keys and (step N7d4) their boxes: a key that is a node's, or a press of
+   either button in its box, gives 8000h plus its number, as DispatchNodeEvent does (their template draws nothing; the
+   flags 1100h take both buttons). The pointer is cptr.c's. Drawn through bank 14 (title.c), whose strings
    these name by number (start.h TS_). The member's stats, portrait and name are bank 16's (chargen2.c). For the
    harness: "T1" at $FE while a key is awaited (title.c t_update, and here) */
 #include "rules.h"
 #include "start.h"
 
 extern const u8 g_crows[];                      /* gchargen.c */
+extern const u8 g_crect[];
 extern const u16 g_race_masks[];
 extern const u16 g_align_masks[];
 extern const u8 g_icons[];
@@ -204,6 +206,7 @@ void c_row_list(s8 index)
             CV->frame_step = 0;
         }
         r = g_frame_rects + CV->frame_index * 4;
+        c_pzone((s16)r[0], (u8)r[1], (s16)r[2], (u8)r[3]);
         t_rect((s16)r[0], (u8)r[1], (s16)r[2], (u8)r[3], g_frame_colours[CV->frame_step]);
         CV->frame_step++;
         CV->frame_tick = (u16)(TV->ticks + 1);
@@ -234,25 +237,39 @@ void c_animate(void)
     TV->dpage = 2;
     t_shape((u8)CV->anim_frame, 0x120, 0x80);
     TV->dpage = 0;
+    c_pzone(cbox_x[m], (u8)(cbox_y[m] + 1), cbox_x[m] + 0x1F, (u8)(cbox_y[m] + 0x20));
     t_copy(2, 0x24, 0x80, 0, (u8)(cbox_x[m] >> 3), (u8)(cbox_y[m] + 1), 4, 0x20);
     CV->anim_drawn = CV->anim_frame;
 }
 
 /* WaitKeyOrPause (ovl0:00F7) on the node list from row definition `base`, `n` rows: a key (DispatchKeyWait: SHIFT
-   dropped from a letter's), a node's key giving 8000h plus its number (index + 1); 0 none. A frame first */
+   dropped from a letter's), a node's key giving 8000h plus its number (index + 1); (step N7d4) a press in a node's box
+   (x to x + w - 1, y to y + h - 1) the same, a press elsewhere 0; 0 none. A frame first. "T1" for the harness once a
+   look found nothing (the pointer shown) */
 u16 c_key(u8 base, u8 n)
 {
-    u16 key;
+    u16 key, x;
     u8 code, i;
+    const u8 *r;
 
-    H_TMAGIC = 0x5431;
     t_frame();
     key = t_key();
     if (key == 0) {
+        H_TMAGIC = 0x5431;
         return 0;
     }
     H_TMAGIC = 0;
     H_TKEYS++;
+    if (key == KEY_CLICK || key == KEY_CLICK2) {
+        for (i = 0; i < n; i++) {
+            r = g_crect + (u8)(base + i) * 4;
+            x = (u16)r[0] * 8;
+            if (TV->clkx >= x && TV->clkx < x + r[2] && TV->clky >= r[1] && TV->clky < (u16)r[1] + r[3]) {
+                return (u16)(0x8000 | (i + 1));
+            }
+        }
+        return 0;
+    }
     if (key & 0x100) {
         code = (u8)key;
         if ((code >= 0x11 && code <= 0x1A) || (code >= 0x1F && code <= 0x27) || (code >= 0x2E && code <= 0x34)) {
@@ -300,7 +317,9 @@ static u8 c_race(void)
     return (u8)choice;
 }
 
-/* PickClass (ovl0:207A): with no mouse its BACK (the mouse's) is never taken */
+/* PickClass (ovl0:207A): (step N7d4) its BACK the mouse's only: while the pointer is over the icon (108h to 12Fh, ABh
+   to BBh) a look reads the buttons alone (ReadKey; a key stays down for the list after), and a press there goes back
+   (6Eh, the icon flashed) */
 static u8 c_class(u8 race)
 {
     u16 mask;
@@ -320,16 +339,30 @@ static u8 c_class(u8 race)
     c_animate();
     c_head(TS_CLASS, 1);
     t_options(2, R2_LEFT, R2_TOP, TS_CLASSES, mask);
+    sel = -1;
     do {
         c_animate();
         t_frame();
+        if (T_PIN(0x108, 0xAB, 0x12F, 0xBB)) {
+            if (c_pointer() != 0) {
+                H_TMAGIC = 0;
+                H_TKEYS++;
+                c_phide();
+                c_flash(5);
+                sel = 0x6E;
+                break;
+            }
+            H_TMAGIC = 0x5431;
+            continue;
+        }
         sel = t_update(2, R2_LEFT, R2_TOP, TS_CLASSES, mask);
     } while (sel == -1);
     H_TMAGIC = 0;
     return (u8)sel;
 }
 
-/* PickAlignment (ovl0:2238): BREAK or B (the keys UpdateOptionList leaves) go back, 6Eh */
+/* PickAlignment (ovl0:2238): BREAK or B (the keys UpdateOptionList leaves), or (step N7d4) a press on the BACK icon
+   (109h to 12Fh, ABh to BBh), go back, 6Eh */
 static u8 c_align(u8 cls)
 {
     u16 mask;
@@ -356,7 +389,9 @@ static u8 c_align(u8 cls)
             break;
         }
         c_animate();
-        if (TV->unhandled == KEY_BREAK || TV->unhandled == KEY_B) {
+        if (TV->unhandled == KEY_BREAK || TV->unhandled == KEY_B
+            || ((TV->unhandled == KEY_CLICK || TV->unhandled == KEY_CLICK2) && TV->clkx >= 0x109 && TV->clkx <= 0x12F
+                && TV->clky >= 0xAB && TV->clky <= 0xBB)) {
             c_flash(5);
             sel = 0x6E;
             break;

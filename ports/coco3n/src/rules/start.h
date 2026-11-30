@@ -4,7 +4,8 @@
    list of them by its index in g_tstr (a switched bank cannot read another's constants), and draws through bank 14's
    functions (far calls). The pages (physical blocks): the screen shown, page 0 (PC's page 0), at S_SCR; page 2 (the
    PC's page 2, where the panels are composed) at S_P2; the shapes (CHARGEN.DAT's) from S_SHAPES, read through slot 2
-   ($4000). The variables at $2000 (TV: the level's tables' first page) */
+   ($4000). The variables at $2000 (TV: the level's tables' first page). (Step N7d4) The pointer is bank 15's (cptr.c),
+   called far from bank 14's t_key */
 #ifndef START_H
 #define START_H
 
@@ -63,6 +64,10 @@ struct tvars {
     u16 acc;                                    /* (the frames' share of a tick, in 300ths) */
     u8 freeze;                                  /* the harness's ($2004): the clock stopped, but for `budget` ($2005) */
     u8 budget;                                  /* ticks; the clock at $2000 (lua/n1.lua N1_TITLE0) */
+    u16 px;                                     /* (step N7d4) the pointer (cptr.c), for the harness at $2006: x 5 * jx
+                                                   (0 to 315) */
+    u8 py;                                      /* ($2008) y 25 * jy / 8 (0 to 196) */
+    u8 pshown;                                  /* ($2009) drawn on page 0, what it covers in `under` */
     u8 pal[16];                                 /* the start's sixteen colours (TITLE.DAT's, CHARGEN.DAT's) */
     u8 cmap[256];                               /* each VGA colour's slot (the nearest) */
     u8 old[8];                                  /* the keys down at the last scan, by column */
@@ -77,8 +82,20 @@ struct tvars {
     u8 cbuf[160];                               /* a line of a copy */
     u8 sec[512];                                /* a sector */
     u8 c[128];                                  /* character creation's (chargen.c) */
+    /* (step N7d4) the pointer (cptr.c): the stick, as the kernel reads it (src/kern/ptr.asm stick) */
+    u8 jx, jy, rx, ry;                          /* the readings taken (0 to 63) and the last ones read */
+    u8 pread;                                   /* the stick read since the start */
+    u8 pbtn;                                    /* the buttons down at the last look (bit 0 button 1, bit 2 button 2) */
+    u16 clkx;                                   /* the last press's place (gClickX, gClickY) */
+    u8 clky;
+    u8 ux, uy, uw, uh;                          /* where `under` came from: byte column, line, bytes, lines */
+    u8 under[16 * 9];
+    u8 pmask[2 * 16 * 9], pval[2 * 16 * 9];     /* the shape cut for each parity of x: a byte's bits kept, set */
 };
 #define TV ((struct tvars *)0x2000)
+#define T_PIN(x0, y0, x1, y1) ((s16)TV->px >= (x0) && (s16)TV->px <= (x1) && TV->py >= (y0) && TV->py <= (y1))
+#define KEY_CLICK 0x41                          /* (step N7d4) the buttons' keys (WaitKeyEvent's: 1AAD:0B0E) */
+#define KEY_CLICK2 0x42
 
 /* character creation's variables (TV->c) */
 struct cvars {
@@ -108,6 +125,12 @@ void c_flash(u8 index);
 void c_row_list(s8 index);
 void c_animate(void);
 u16 c_key(u8 base, u8 n);
+
+/* cptr.c (bank 15, step N7d4) */
+u16 c_pointer(void);
+void c_phide(void);
+void c_pzone(s16 x0, u8 y0, s16 x1, u8 y1);
+void c_pcut(void);
 
 /* chargen2.c (bank 16) */
 void c_rest(void);
