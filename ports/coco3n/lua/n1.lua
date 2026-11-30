@@ -11,7 +11,7 @@ local keys = os.getenv("N1_KEYS") or
   "UP UP F2 UP UP UP F1 F1 UP UP DOWN LEFT RIGHT F2 F2 UP UP UP F1 UP UP UP UP F2 UP UP" ..
   string.rep(" N UP F2", 11) .. " N P P UP N N UP"
 local fields = {UP = {3, 0x08}, DOWN = {3, 0x10}, LEFT = {3, 0x20}, RIGHT = {3, 0x40}, F1 = {6, 0x20}, F2 = {6, 0x40},
-  N = {1, 0x40}, P = {2, 0x01}, SPACE = {3, 0x80}, ENTER = {6, 0x01}}
+  N = {1, 0x40}, P = {2, 0x01}, SPACE = {3, 0x80}, ENTER = {6, 0x01}, BREAK = {6, 0x04}}
 local function field(row, mask)
   for name, f in pairs(m.ioport.ports[":row" .. row].fields) do
     if f.mask == mask and name ~= "Keyboard" then return f end
@@ -199,6 +199,48 @@ if os.getenv("N1_TITLE0") then
   f:write(ok and "TITLE0 ok\n" or "TITLE0 no\n")
   f:close()
   log:close()
+  -- (step N7d2) then the program again, START A NEW PARTY: character creation with the start's clock stopped (title.c
+  -- t_frame: TV's freeze at $2159, the ticks given as a budget at $215A, the clock at $2155), each key, budget and
+  -- shot in actions.txt for tools/nchargen.py check
+  if ok then
+    emu.wait(1)
+    m.natkeyboard:post('LOADM"BOOT":EXEC\r')
+    if twait(0x5431) then
+      sp:write_u8(0x2159, 1)
+      local acts = assert(io.open(out .. "/actions.txt", "w"))
+      local function act(line) acts:write(line .. "\n"); acts:flush() end
+      local function budget(n)
+        act("B " .. n)
+        sp:write_u8(0x215A, n)
+        local w0 = m.time:as_double()
+        while sp:read_u8(0x215A) ~= 0 and m.time:as_double() - w0 < 10 do emu.wait(0.02) end
+        emu.wait(0.15)
+      end
+      local function key(k) act("K " .. k); tpress(k) end
+      local function shot(name)
+        act("S " .. name)
+        m.screens[":screen"]:snapshot(out .. "/" .. name)
+      end
+      tpress("DOWN"); twait(0x5431)
+      tpress("ENTER"); twait(0x5431)
+      act(string.format("T %d", (sp:read_u8(0x2155) << 8) | sp:read_u8(0x2156)))
+      budget(5); shot("C01-NEW.png")
+      key("ENTER"); twait(0x5431); budget(7); shot("C02-RACE.png")
+      key("DOWN"); twait(0x5431); budget(4); shot("C03-DOWN.png")
+      key("ENTER"); twait(0x5431); budget(3); shot("C04-CLASS.png")
+      key("DOWN"); twait(0x5431)
+      key("ENTER"); twait(0x5431); budget(2); shot("C05-ALIGN.png")
+      key("BREAK"); twait(0x5431); budget(6); shot("C06-BACK.png")
+      key("ENTER"); twait(0x5431)
+      key("DOWN"); twait(0x5431)
+      key("ENTER"); twait(0x5431); budget(3); shot("C07-PANEL.png")
+      key("RIGHT"); twait(0x5431); budget(6); shot("C08-RIGHT.png")
+      acts:close()
+    else
+      print("n1: the title did not come again")
+      m.screens[":screen"]:snapshot(out .. "/fail2.png")
+    end
+  end
   m:exit()
   return
 end

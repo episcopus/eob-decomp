@@ -32,6 +32,9 @@ build() {
   if [ ! -f $O/TITLE.DAT ] || [ tools/nstart.py -nt $O/TITLE.DAT ] || [ tools/nui.py -nt $O/TITLE.DAT ]; then
     "$PY" tools/nstart.py dat $O/TITLE.DAT          # (step N7d1) the title's screen and colours, the card's eighteenth file
   fi
+  if [ ! -f $O/CHARGEN.DAT ] || [ tools/nchargen.py -nt $O/CHARGEN.DAT ] || [ tools/nui.py -nt $O/CHARGEN.DAT ]; then
+    "$PY" tools/nchargen.py dat $O/CHARGEN.DAT      # (step N7d2) character creation's pages and shapes, the nineteenth
+  fi
   docker_run sh -c "set -e
     lwasm --6809 -fobj -Isrc/kern -o $O/ide.o src/kern/ide.asm
     lwasm --6809 -fobj -I$O -Isrc/kern -Isrc/rules -o $O/n1.o --list=$O/n1.lst --symbols src/kern/n1.asm
@@ -60,9 +63,10 @@ build() {
   "$PY" tools/nrules.py map $O
   "$PY" tools/bank.py $O/GAME.BIN $O/START.IMG $("$PY" tools/nrules.py banks $O)
   cat $O/PANELS.IMG $O/ENDING.IMG > $O/PANELS.BIN   # (step N7c4b) bank 12, then bank 13 (menu.asm movl 26)
-  "$PY" tools/card.py image $O/CARD.IMG --file GAME.BIN=$O/GAME.BIN --file START.IMG=$O/START.IMG --file LEVELS.PAK=$O/LEVELS.PAK --file SAVE.DAT=$O/SAVE.DAT --file RULES3B.BIN=$O/RULES3B.IMG --file RULES3C.BIN=$O/RULES3C.IMG --file RULES3D.BIN=$O/RULES3D.IMG --file LEVMON.BIN=$O/LEVMON.BIN --file LEVELS.TMP=$O/LEVELS.TMP --file RULES3E.BIN=$O/RULES3E.IMG --file SAVELV.DAT=$O/LEVELS.TMP --file TESTS.BIN=$O/TESTS.IMG --file PANELS.BIN=$O/PANELS.BIN --file PANELS.DAT=$O/PANELS.DAT --file NPCS.BIN=$O/NPCS.BIN --file PARTY.BIN=$O/PARTY.BIN --file TITLE.BIN=$O/TITLE.IMG --file TITLE.DAT=$O/TITLE.DAT --chs $O/chs.txt
+  cat $O/TITLE.IMG $O/CHARGEN.IMG > $O/TITLE.BIN    # (step N7d2) bank 14, then bank 15 (startc.c r_title)
+  "$PY" tools/card.py image $O/CARD.IMG --file GAME.BIN=$O/GAME.BIN --file START.IMG=$O/START.IMG --file LEVELS.PAK=$O/LEVELS.PAK --file SAVE.DAT=$O/SAVE.DAT --file RULES3B.BIN=$O/RULES3B.IMG --file RULES3C.BIN=$O/RULES3C.IMG --file RULES3D.BIN=$O/RULES3D.IMG --file LEVMON.BIN=$O/LEVMON.BIN --file LEVELS.TMP=$O/LEVELS.TMP --file RULES3E.BIN=$O/RULES3E.IMG --file SAVELV.DAT=$O/LEVELS.TMP --file TESTS.BIN=$O/TESTS.IMG --file PANELS.BIN=$O/PANELS.BIN --file PANELS.DAT=$O/PANELS.DAT --file NPCS.BIN=$O/NPCS.BIN --file PARTY.BIN=$O/PARTY.BIN --file TITLE.BIN=$O/TITLE.BIN --file TITLE.DAT=$O/TITLE.DAT --file CHARGEN.DAT=$O/CHARGEN.DAT --chs $O/chs.txt
   # (step N7d1) the same card with no saved game: SAVE.DAT's room, not there (the title's message, lua/n1.lua N1_TITLE0)
-  "$PY" tools/card.py image $O/CARD0.IMG --file GAME.BIN=$O/GAME.BIN --file START.IMG=$O/START.IMG --file LEVELS.PAK=$O/LEVELS.PAK --file SAVE.DAT=:10 --file RULES3B.BIN=$O/RULES3B.IMG --file RULES3C.BIN=$O/RULES3C.IMG --file RULES3D.BIN=$O/RULES3D.IMG --file LEVMON.BIN=$O/LEVMON.BIN --file LEVELS.TMP=$O/LEVELS.TMP --file RULES3E.BIN=$O/RULES3E.IMG --file SAVELV.DAT=$O/LEVELS.TMP --file TESTS.BIN=$O/TESTS.IMG --file PANELS.BIN=$O/PANELS.BIN --file PANELS.DAT=$O/PANELS.DAT --file NPCS.BIN=$O/NPCS.BIN --file PARTY.BIN=$O/PARTY.BIN --file TITLE.BIN=$O/TITLE.IMG --file TITLE.DAT=$O/TITLE.DAT --chs $O/chs0.txt > /dev/null
+  "$PY" tools/card.py image $O/CARD0.IMG --file GAME.BIN=$O/GAME.BIN --file START.IMG=$O/START.IMG --file LEVELS.PAK=$O/LEVELS.PAK --file SAVE.DAT=:10 --file RULES3B.BIN=$O/RULES3B.IMG --file RULES3C.BIN=$O/RULES3C.IMG --file RULES3D.BIN=$O/RULES3D.IMG --file LEVMON.BIN=$O/LEVMON.BIN --file LEVELS.TMP=$O/LEVELS.TMP --file RULES3E.BIN=$O/RULES3E.IMG --file SAVELV.DAT=$O/LEVELS.TMP --file TESTS.BIN=$O/TESTS.IMG --file PANELS.BIN=$O/PANELS.BIN --file PANELS.DAT=$O/PANELS.DAT --file NPCS.BIN=$O/NPCS.BIN --file PARTY.BIN=$O/PARTY.BIN --file TITLE.BIN=$O/TITLE.BIN --file TITLE.DAT=$O/TITLE.DAT --file CHARGEN.DAT=$O/CHARGEN.DAT --chs $O/chs0.txt > /dev/null
   echo "n1: $(cat $O/bake.log)"
   echo "n1: GAME.BIN $(wc -c < $O/GAME.BIN) bytes, START.IMG $(wc -c < $O/START.IMG) bytes"
 }
@@ -126,9 +130,11 @@ case $what in
       mame coco3 -rompath /work/roms -ramsize 512K -ext multi -ext:multi:slot1 ide -ext:multi:slot4 fdc \
         -flop1 /work/$O/BOOT.DSK -hard3 /work/$O/CARD0.chd -video none -sound none -nothrottle -skip_gameinfo -window \
         -nvram_directory /tmp/mame -cfg_directory /tmp/mame -homepath /tmp/mame -diff_directory /tmp/mamediff \
-        -seconds_to_run 300 -autoboot_script /work/lua/n1.lua 2>&1 | grep -v -E "^Average|^ALSA" | tee $O/title0.log
+        -seconds_to_run 600 -autoboot_script /work/lua/n1.lua 2>&1 | grep -v -E "^Average|^ALSA" | tee $O/title0.log
     "$PY" tools/n1check.py $O/title0 || rc=1
     grep -q "^TITLE0 ok" $O/title0/title0.txt 2>/dev/null || { echo "n1: EXIT TO DOS did not start Disk BASIC"; rc=1; }
+    "$PY" tools/nchargen.py check $O/title0 || rc=1    # (step N7d2) then character creation, from the boot again
+    "$PY" tools/nchargen.py golden || rc=1             # and its model against the PC's golden screens
     exit $rc
     ;;
   play)

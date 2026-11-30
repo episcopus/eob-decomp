@@ -1,71 +1,39 @@
-/* title.c: the start's title (step N7d1, bank 14, docs/PLAN.md 4.7 N7d): the PC's LoadItemData (ovl2:09CC) after its
-   tables, LoadIntroScreen (ovl2:078D) and LoadGamePanel (ovl2:0846). It runs from TITLE.BIN, read into the level's
-   pool by the common bank's r_title (startc.c) before the first level, so it has the pool to itself: its screen in
-   physical blocks 4 to 7 (S_SCR, shown by the GIME from there), its variables in the level's tables' slots ($2000,
-   TV). The screen and its sixteen colours are TITLE.DAT's (tools/nstart.py: the INTRO picture as LoadIntroScreen leaves
-   it, window 6 cleared); the menu is drawn here as DrawOptionList (14EF:0154) and run as UpdateOptionList (14EF:0274),
-   in the 8 by 8 font (gtitle.c), with the keys (the matrix read here: the kernel's loop does not run yet), the
-   selected row in colour B as with no mouse (gMouseDisabled), BlinkText (14EF:0078) on the pick. LOAD GAME IN
-   PROGRESS: the saved game the boot read (src/kern/fx.asm mlsave), or "Unable to load your saved game!" when the card
-   has none (SAVE.DAT not there, tools/card.py); START A NEW PARTY: character creation (step N7d2); EXIT TO DOS: Disk
-   BASIC (save.c r_quit). For the harness (lua/n1.lua): "T1" at $FE while the menu waits for a key, "T2" while the
-   message does, 0 otherwise; $FA counts the keys taken */
+/* title.c: the start's title and its drawing (steps N7d1, N7d2; bank 14, docs/PLAN.md 4.7 N7d): the PC's LoadItemData
+   (ovl2:09CC) after its tables, LoadIntroScreen (ovl2:078D) and LoadGamePanel (ovl2:0846), and what the start draws
+   with (start.h): the pages, the 8 by 8 font (gtitle.c), the keys, gFillRect, DrawRect, CopyRegion, DrawShape,
+   DrawShadowText, DrawOptionList (14EF:0154), UpdateOptionList (14EF:0274), BlinkText (14EF:0078). It runs from
+   TITLE.BIN, read into the level's pool by the common bank's r_title (startc.c) before the first level. The title's
+   screen and colours are TITLE.DAT's (tools/nstart.py: the INTRO picture as LoadIntroScreen leaves it, window 6
+   cleared); the menu runs with the keys (the matrix read here: the kernel's loop does not run yet), the selected row
+   in colour B as with no mouse (gMouseDisabled). LOAD GAME IN PROGRESS: the saved game the boot read (src/kern/fx.asm
+   mlsave), or "Unable to load your saved game!" when the card has none (SAVE.DAT not there, tools/card.py); START A
+   NEW PARTY: character creation (chargen.c, bank 15); EXIT TO DOS: Disk BASIC (save.c r_quit) */
 #include "rules.h"
+#include "start.h"
 
 extern const u8 g_tstr[];
-extern const u8 g_tstr_at[];
+extern const u16 g_tstr_at[];
 extern const u8 g_font8[];
 extern const u8 g_tkeys[];
+extern const u8 g_tpanels[];
+
+u8 c_party(void);
 
 #ifndef RULES_HOST
-#define TS_LOAD 0                               /* g_tstr's strings (tools/nrules.py TITLE_STRS) */
-#define TS_UNABLE 3
-#define F_SAVE 3                                /* the card's files (scripts/n1.sh: tools/card.py's order) */
-#define F_TDAT 17
-#define S_SCR 0x04                              /* the start's screen: physical blocks 4 to 7 */
-#define S_STATE 0x39                            /* PHYS_STATE */
+#define MMU2 (*(u8 *)0xFFA2)
 #define MMU5 (*(u8 *)0xFFA5)
 #define MMU6 (*(u8 *)0xFFA6)
 #define PIA0A (*(u8 *)0xFF00)
 #define PIA0B (*(u8 *)0xFF02)
-#define H_TMAGIC (*(u16 *)0x00FE)
-#define H_TKEYS (*(u8 *)0x00FA)
-#define KEY_CONFIRM 0x2B                        /* the PC's key numbers (UpdateOptionList's) */
-#define KEY_CONFIRM2 0x3D
-#define KEY_CONFIRM3 0x61
-#define KEY_FIRST 0x5B
-#define KEY_LAST 0x5D
-#define KEY_UP 0x60
-#define KEY_DOWN 0x62
-#define KEY_FIRST2 0x65
-#define KEY_LAST2 0x67
 #define R6_LEFT 10                              /* gRegions[6]: x 80, y 168, 21 columns, 24 lines, colours 0Fh, 0Ch */
 #define R6_TOP 168
 #define R6_WIDTH 21
 #define R6_HEIGHT 24
 #define R6_A1 15
 #define R6_A2 12
-#define SHADOW 0x0C                             /* DrawShadowText's (082C:0898) */
 
-/* a panel of gPanels (ds:017F): x, y (from its window), width, rows, colour A, colour B; its selected row in TV->sel */
-struct tpanel {
-    u8 x, y, w, h, a, b;
-};
-
-static const struct tpanel panel6 = {0, 0, 21, 3, 15, 6};
 static const u8 t_keep[4] = {0xFF, 0xF0, 0x0F, 0x00};     /* a byte's bits kept where a glyph sets none, its right
                                                               pixel, its left, both */
-
-struct tvars {
-    u8 pal[16];                                 /* TITLE.DAT's header: the sixteen colours */
-    u8 ui[16];                                  /* and the interface's colours' slots */
-    u8 old[8];                                  /* the keys down at the last scan, by column */
-    u8 sel[8];                                  /* gPanels' selected rows */
-    u8 col, row;                                /* the text window's cursor (gTextCol, gTextRow) */
-    char line[48], word[48];                    /* DrawText's */
-    u8 sec[512];                                /* a sector */
-};
-#define TV ((struct tvars *)0x2000)
 
 /* a string of g_tstr */
 static const char *tstr(u8 k)
@@ -73,28 +41,29 @@ static const char *tstr(u8 k)
     return (const char *)(g_tstr + g_tstr_at[k]);
 }
 
-/* line y of the start's screen at $A000 (slots 5 and 6), its address */
-static u8 *t_line(u8 y)
+/* line y of the page drawn on (TV->dpage) at $A000 (slots 5 and 6), its address */
+u8 *t_line(u8 y)
 {
     u16 off;
     u8 pg;
 
     off = (u16)y * 160;
-    pg = (u8)(S_SCR + (off >> 13));
+    pg = (u8)((TV->dpage ? S_P2 : S_SCR) + (off >> 13));
     MMU5 = pg;
     MMU6 = (u8)(pg + 1);
     return (u8 *)(0xA000 + (off & 0x1FFF));
 }
 
 /* the game state at $A000 again */
-static void t_state(void)
+void t_state(void)
 {
     MMU5 = S_STATE;
     MMU6 = (u8)(S_STATE + 1);
 }
 
-/* a frame: the next vertical sync (PIA 0's CB1 flag: no interrupt runs yet) */
-static void t_frame(void)
+/* a frame: the next vertical sync (PIA 0's CB1 flag: no interrupt runs yet); the PC's clock on by its share (18.2
+   ticks a second: 91 three-hundredths a frame), or while the harness stops it, by its budget */
+void t_frame(void)
 {
     asm {
         lda     $FF02
@@ -102,9 +71,21 @@ tfr_w   lda     $FF03
         bpl     tfr_w
         lda     $FF02
     }
+    if (TV->freeze) {
+        if (TV->budget != 0) {
+            TV->budget--;
+            TV->ticks++;
+        }
+        return;
+    }
+    TV->acc += 91;
+    while (TV->acc >= 300) {
+        TV->acc -= 300;
+        TV->ticks++;
+    }
 }
 
-static void t_frames(u8 n)
+void t_frames(u8 n)
 {
     while (n != 0) {
         t_frame();
@@ -114,7 +95,7 @@ static void t_frames(u8 n)
 
 /* a key newly down, as the PC's key number (gtitle.c g_tkeys: the kernel's map, src/kern/inv.asm pkey), SHIFT adding
    100h; 0 none. The rows a joystick button holds low in every column are left out, as pkey does */
-static u16 t_key(void)
+u16 t_key(void)
 {
     u8 cols[8];
     u8 c, btn, nw, r;
@@ -152,13 +133,13 @@ static u16 t_key(void)
 }
 
 /* FlushKeyBuffer: what is down now is not a press */
-static void t_flush(void)
+void t_flush(void)
 {
     t_key();
 }
 
 /* a key (WaitGameKey), "T2" for the harness while it waits */
-static u16 t_wait_key(void)
+u16 t_wait_key(void)
 {
     u16 k;
 
@@ -173,14 +154,14 @@ static u16 t_wait_key(void)
     return k;
 }
 
-/* gFillRect (MCGA.OVL 09F5), corners included, in interface colour c */
-static void t_fill(s16 x0, u8 y0, s16 x1, u8 y1, u8 c)
+/* gFillRect (MCGA.OVL 09F5), corners included, in VGA colour c (its nearest) */
+void t_fill(s16 x0, u8 y0, s16 x1, u8 y1, u8 c)
 {
     u8 s, b, y;
     u8 *p;
     s16 x;
 
-    s = TV->ui[c & 15];
+    s = TV->cmap[c];
     b = (u8)(((u16)s << 4) | s);
     for (y = y0;; y++) {
         p = t_line(y);
@@ -202,9 +183,18 @@ static void t_fill(s16 x0, u8 y0, s16 x1, u8 y1, u8 c)
     t_state();
 }
 
+/* DrawRect (082C:04C4), DrawBox (1A1F:000C) inside the screen: the top, the bottom, the left, the right */
+void t_rect(s16 x1, u8 y1, s16 x2, u8 y2, u8 c)
+{
+    t_fill(x1, y1, x2, y1, c);
+    t_fill(x1, y2, x2, y2, c);
+    t_fill(x1, y1, x1, y2, c);
+    t_fill(x2, y1, x2, y2, c);
+}
+
 /* gDrawText (MCGA.OVL 2543) in the 8 by 8 font, colour c over what is there: CR back to x and a line down, the string's
    end or a 0 ends it (no string here reaches x 320). A glyph's line at a time: each line mapped once for the string */
-static void t_text(const char *s, s16 x, u8 y, u8 c)
+void t_text(const char *s, s16 x, u8 y, u8 c)
 {
     const char *t;
     u8 *p, *q;
@@ -212,7 +202,7 @@ static void t_text(const char *s, s16 x, u8 y, u8 c)
     u16 w;
     s16 cx;
 
-    slot = TV->ui[c & 15];
+    slot = TV->cmap[c];
     pat = (u8)(((u16)slot << 4) | slot);
     while (*s != 0) {
         for (n = 0; s[n] != 0 && s[n] != 0x0D; n++) {
@@ -244,12 +234,197 @@ static void t_text(const char *s, s16 x, u8 y, u8 c)
 }
 
 /* DrawShadowText (082C:0898) */
-static void t_shadow(const char *s, s16 x, u8 y, u8 c)
+void t_shadow(const char *s, s16 x, u8 y, u8 c)
 {
     t_text(s, x - 1, y, SHADOW);
     t_text(s, x, (u8)(y + 1), SHADOW);
     t_text(s, x - 1, (u8)(y + 1), SHADOW);
     t_text(s, x, y, c);
+}
+
+/* the same with g_tstr's string k */
+void t_textk(u8 k, s16 x, u8 y, u8 c)
+{
+    t_text(tstr(k), x, y, c);
+}
+
+void t_shadowk(u8 k, s16 x, u8 y, u8 c)
+{
+    t_shadow(tstr(k), x, y, c);
+}
+
+/* CopyRegion (19F3:000E): `cols` columns of 8 pixels (4 bytes) and `rows` lines from page sp (0 or 2) at (scol, sy) to
+   page dp at (dcol, dy), a line at a time through TV->cbuf */
+void t_copy(u8 sp, u8 scol, u8 sy, u8 dp, u8 dcol, u8 dy, u8 cols, u8 rows)
+{
+    u8 r, save;
+    u16 n;
+
+    save = TV->dpage;
+    n = (u16)cols * 4;
+    for (r = 0; r < rows; r++) {
+        TV->dpage = sp;
+        r_copy(TV->cbuf, t_line((u8)(sy + r)) + (u16)scol * 4, n);
+        TV->dpage = dp;
+        r_copy(t_line((u8)(dy + r)) + (u16)dcol * 4, TV->cbuf, n);
+    }
+    TV->dpage = save;
+    t_state();
+}
+
+/* DrawShape (1A29:000F) of CHARGEN.DAT's shape k at (x, y) on the page drawn on: its bytes per line and lines, then
+   each line's (keep, pixels) pairs, baked for x's parity (tools/nchargen.py shape_rows); its page mapped at $4000 */
+void t_shape(u8 k, s16 x, u8 y)
+{
+    u16 off;
+    u8 *s, *p;
+    u8 wb, h, r, i;
+
+    off = TV->shdir[k];
+    MMU2 = (u8)(S_SHAPES + (off >> 13));
+    s = (u8 *)(0x4000 + (off & 0x1FFF));
+    wb = s[0];
+    h = s[1];
+    s += 2;
+    for (r = 0; r < h; r++) {
+        p = t_line((u8)(y + r)) + (x >> 1);
+        for (i = 0; i < wb; i++) {
+            *p = (u8)((*p & s[0]) | s[1]);
+            p++;
+            s += 2;
+        }
+    }
+    MMU2 = S_TABLES;
+    t_state();
+}
+
+/* CountMaskBits (14EF:0107) */
+u8 t_count_mask(u8 n, u16 mask)
+{
+    u8 i, c;
+
+    c = 0;
+    for (i = 0; i < n; i++) {
+        if (mask & (1 << i)) {
+            c++;
+        }
+    }
+    return c;
+}
+
+/* FindMaskBit (14EF:0000): the i-th selectable entry */
+static u8 t_mask_bit(u8 i, u16 mask)
+{
+    u8 e;
+
+    for (e = 0; e < 16; e++) {
+        if (mask & (1 << e)) {
+            if (i == 0) {
+                return e;
+            }
+            i--;
+        }
+    }
+    return 16;
+}
+
+/* DrawOptionList (14EF:0154) for panel pn of the window at (left columns, top), its entries g_tstr's from `base`, those
+   of `mask` selectable: each row with its shadow in colour A, the selected one again in colour B (gMouseDisabled);
+   then FlushKeyBuffer */
+void t_options(u8 pn, u8 left, u8 top, u8 base, u16 mask)
+{
+    struct tpanel *pp = &TV->pnl[pn];
+    s16 x;
+    u8 y, i, e;
+
+    x = (s16)(left + pp->x) * 8;
+    y = (u8)(top + pp->y);
+    for (i = 0; i < pp->h; i++) {
+        e = t_mask_bit(i, mask);
+        t_shadowk((u8)(base + e), x, (u8)(y + 8 * i), pp->a);
+        if (i == pp->sel) {
+            t_textk((u8)(base + e), x, (u8)(y + 8 * i), pp->b);
+        }
+    }
+    t_flush();
+}
+
+/* BlinkText (14EF:0078): three times colour B, two frames, colour A, two frames */
+static void t_blink(u8 k, s16 x, u8 y, u8 a, u8 b)
+{
+    u8 i;
+
+    for (i = 0; i < 3; i++) {
+        t_textk(k, x, y, b);
+        t_frames(2);
+        t_textk(k, x, y, a);
+        t_frames(2);
+    }
+}
+
+/* UpdateOptionList (14EF:0274), keys only: the key moves the selected row (wrapping) or picks it; the rows that
+   changed drawn again, a pick blinked. The picked entry, -1 none; the key not taken in TV->unhandled. For the harness:
+   "T1" while it looks for a key, the count of keys taken */
+s8 t_update(u8 pn, u8 left, u8 top, u8 base, u16 mask)
+{
+    struct tpanel *pp = &TV->pnl[pn];
+    s8 row, prev, picked, last;
+    u16 key;
+    s16 x;
+    u8 y;
+
+    last = (s8)(pp->h - 1);
+    row = prev = (s8)(pp->sel % pp->h);
+    picked = -1;
+    x = (s16)(left + pp->x) * 8;
+    y = (u8)(top + pp->y);
+    TV->unhandled = 0;
+    H_TMAGIC = 0x5431;
+    key = t_key() & 0x8FF;
+    if (key != 0) {
+        H_TMAGIC = 0;
+        H_TKEYS++;
+    }
+    switch (key) {
+    case KEY_UP:
+        row--;
+        if (row < 0) {
+            row = last;
+        }
+        break;
+    case KEY_DOWN:
+        row++;
+        if (row > last) {
+            row = 0;
+        }
+        break;
+    case KEY_FIRST:
+    case KEY_FIRST2:
+        row = 0;
+        break;
+    case KEY_LAST:
+    case KEY_LAST2:
+        row = last;
+        break;
+    case KEY_CONFIRM:
+    case KEY_CONFIRM2:
+    case KEY_CONFIRM3:
+        picked = row;
+        break;
+    default:
+        TV->unhandled = key;
+        break;
+    }
+    if (row != prev) {
+        t_textk((u8)(base + t_mask_bit((u8)prev, mask)), x, (u8)(y + 8 * prev), pp->a);
+        t_textk((u8)(base + t_mask_bit((u8)row, mask)), x, (u8)(y + 8 * row), pp->b);
+    }
+    if (picked != -1) {
+        picked = (s8)t_mask_bit((u8)picked, mask);
+        t_blink((u8)(base + picked), x, (u8)(y + 8 * row), pp->a, pp->b);
+    }
+    pp->sel = (u8)row;
+    return picked;
 }
 
 /* ClearTextRegion (1DE7:0344) in window 6, and its cursor home */
@@ -366,98 +541,8 @@ static void t_draw_text(const char *s)
     }
 }
 
-/* DrawOptionList (14EF:0154) for a panel of window 6, every entry selectable: each row with its shadow in colour A,
-   the selected one again in colour B (gMouseDisabled); then FlushKeyBuffer */
-static void t_draw_options(const struct tpanel *pp, u8 pn, const char **names)
-{
-    s16 x;
-    u8 y, i;
-
-    x = (R6_LEFT + pp->x) * 8;
-    y = (u8)(R6_TOP + pp->y);
-    for (i = 0; i < pp->h; i++) {
-        t_shadow(names[i], x, (u8)(y + 8 * i), pp->a);
-        if (i == TV->sel[pn]) {
-            t_text(names[i], x, (u8)(y + 8 * i), pp->b);
-        }
-    }
-    t_flush();
-}
-
-/* BlinkText (14EF:0078): three times colour B, two frames, colour A, two frames */
-static void t_blink(const char *s, s16 x, u8 y, u8 a, u8 b)
-{
-    u8 i;
-
-    for (i = 0; i < 3; i++) {
-        t_text(s, x, y, b);
-        t_frames(2);
-        t_text(s, x, y, a);
-        t_frames(2);
-    }
-}
-
-/* UpdateOptionList (14EF:0274), keys only: the key moves the selected row (wrapping) or picks it; the rows that
-   changed drawn again, a pick blinked. The picked entry, -1 none */
-static s8 t_update_options(const struct tpanel *pp, u8 pn, const char **names)
-{
-    s8 row, prev, picked, last;
-    u16 key;
-    s16 x;
-    u8 y;
-
-    last = (s8)(pp->h - 1);
-    row = prev = (s8)(TV->sel[pn] % pp->h);
-    picked = -1;
-    x = (R6_LEFT + pp->x) * 8;
-    y = (u8)(R6_TOP + pp->y);
-    key = t_key() & 0x8FF;
-    if (key != 0) {
-        H_TMAGIC = 0;
-        H_TKEYS++;
-    }
-    switch (key) {
-    case KEY_UP:
-        row--;
-        if (row < 0) {
-            row = last;
-        }
-        break;
-    case KEY_DOWN:
-        row++;
-        if (row > last) {
-            row = 0;
-        }
-        break;
-    case KEY_FIRST:
-    case KEY_FIRST2:
-        row = 0;
-        break;
-    case KEY_LAST:
-    case KEY_LAST2:
-        row = last;
-        break;
-    case KEY_CONFIRM:
-    case KEY_CONFIRM2:
-    case KEY_CONFIRM3:
-        picked = row;
-        break;
-    default:
-        break;
-    }
-    if (row != prev) {
-        t_text(names[(u8)prev], x, (u8)(y + 8 * prev), pp->a);
-        t_text(names[(u8)row], x, (u8)(y + 8 * row), pp->b);
-    }
-    if (picked != -1) {
-        t_blink(names[(u8)picked], x, (u8)(y + 8 * row), pp->a, pp->b);
-    }
-    TV->sel[pn] = (u8)row;
-    return picked;
-}
-
 /* the directory's entry of file f into TV->sec: its first sector, 0 when the card fails or the file is not there */
-static u32 t_file(u8 f)
+u32 t_file(u8 f)
 {
     u8 *e;
 
@@ -471,8 +556,26 @@ static u32 t_file(u8 f)
     return ((u32)e[13] << 16) | ((u16)e[14] << 8) | e[15];
 }
 
-/* the palette: TITLE.DAT's, or black */
-static void t_palette(u8 on)
+/* n sectors from `at` into the physical blocks from `page` on, each through slot 5; 1 read */
+u8 t_read(u32 at, u8 page, u8 n)
+{
+    u16 off;
+    u8 k;
+
+    for (k = 0; k < n; k++) {
+        off = (u16)(k & 15) * 512;
+        MMU5 = (u8)(page + (k >> 4));
+        if (k_rsec((u8 *)(0xA000 + off), at + k) != 0) {
+            t_state();
+            return 0;
+        }
+    }
+    t_state();
+    return 1;
+}
+
+/* the palette: the start's, or black */
+void t_palette(u8 on)
 {
     u8 i;
 
@@ -486,7 +589,6 @@ static void t_palette(u8 on)
 static u8 t_screen(void)
 {
     u32 at;
-    u16 off;
     u8 k;
 
     at = t_file(F_TDAT);
@@ -495,9 +597,9 @@ static u8 t_screen(void)
     }
     for (k = 0; k < 16; k++) {
         TV->pal[k] = TV->sec[k];
-        TV->ui[k] = TV->sec[16 + k];
     }
-    at += ((u16)TV->sec[32] << 8) | TV->sec[33];
+    r_copy(TV->cmap, TV->sec + 16, 256);
+    at += ((u16)TV->sec[272] << 8) | TV->sec[273];
     t_palette(0);
     *(u8 *)0xFF98 = 0x80;
     *(u8 *)0xFF99 = 0x3E;
@@ -506,15 +608,9 @@ static u8 t_screen(void)
     *(u8 *)0xFF9F = 0;
     *(u8 *)0xFF9D = (u8)(S_SCR * 4);
     *(u8 *)0xFF9E = 0;
-    for (k = 0; k < 63; k++) {
-        off = (u16)k * 512;
-        MMU5 = (u8)(S_SCR + (off >> 13));
-        if (k_rsec((u8 *)(0xA000 + (off & 0x1FFF)), at + k) != 0) {
-            t_state();
-            return 0;
-        }
+    if (!t_read(at, S_SCR, 63)) {
+        return 0;
     }
-    t_state();
     t_palette(1);
     return 1;
 }
@@ -525,44 +621,48 @@ static u8 t_screen(void)
 u8 t_title(void)
 {
 #ifndef RULES_HOST
-    const char *names[3];
     s8 sel;
     u8 i;
 
     r_zero((u8 *)TV, sizeof(struct tvars));     /* (the level's tables' page: what the last program left) */
-    if (!t_screen()) {
-        return 0;
-    }
-    for (i = 0; i < 3; i++) {
-        names[i] = tstr((u8)(TS_LOAD + i));
-    }
+    r_copy((u8 *)TV->pnl, g_tpanels, sizeof(TV->pnl));
     for (;;) {
-        t_clear6();
-        t_draw_options(&panel6, 6, names);
-        do {
-            H_TMAGIC = 0x5431;
-            t_frame();
-            sel = t_update_options(&panel6, 6, names);
-        } while (sel == -1);
-        H_TMAGIC = 0;
-        if (sel == 0) {
-            if (t_file(F_SAVE) != 0) {
+        if (!t_screen()) {
+            return 0;
+        }
+        for (;;) {
+            t_clear6();
+            t_options(6, R6_LEFT, R6_TOP, TS_LOAD, 0xFFFF);
+            do {
+                t_frame();
+                sel = t_update(6, R6_LEFT, R6_TOP, TS_LOAD, 0xFFFF);
+            } while (sel == -1);
+            H_TMAGIC = 0;
+            if (sel != 0) {
                 break;
+            }
+            if (t_file(F_SAVE) != 0) {
+                t_palette(0);
+                return 0;
             }
             t_clear6();
             t_draw_text(tstr(TS_UNABLE));
             t_wait_key();
             t_clear6();
-        } else if (sel == 2) {
+        }
+        if (sel == 2) {
             t_palette(0);
             r_quit();
         }
-        /* START A NEW PARTY: character creation, step N7d2 */
+        if (c_party()) {                        /* START A NEW PARTY: RunCharacterPanel, then the new game (N7d3) */
+            t_palette(0);
+            return 1;
+        }
+        for (i = 0; i < 8; i++) {
+            TV->old[i] = 0;
+        }
     }
-    t_palette(0);
-    for (i = 0; i < 8; i++) {
-        TV->old[i] = 0;
-    }
-#endif
+#else
     return 0;
+#endif
 }

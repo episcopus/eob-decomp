@@ -55,12 +55,13 @@ BANKS = (
     ("b12", 0x3E, 0x6000, ("panels", "gpanel"), ()),          # (step N7c1) the event panels: PANELS.BIN, into $3E
     ("b13", 0x3E, 0x6000, ("ending", "gending"), ()),         # (step N7c4b) the ending: after bank 12 in PANELS.BIN
     ("b14", 0x00, 0x6000, ("title", "gtitle"), ()),           # (step N7d1) the start: TITLE.BIN, read at the boot into
-)                                                             # the level's pool (startc.c r_title)
+    ("b15", 0x01, 0x6000, ("chargen", "gchargen"), ()),       # the level's pool (startc.c r_title); (step N7d2) its
+)                                                             # character creation, TITLE.BIN's second page
 # (step N7c0) a bank that shares its page with another's, by the name of its files (O/RULES-NAME.BIN, O/NAME.IMG)
-SHARED = {"b11": "TESTS", "b12": "PANELS", "b13": "ENDING", "b14": "TITLE"}
+SHARED = {"b11": "TESTS", "b12": "PANELS", "b13": "ENDING", "b14": "TITLE", "b15": "CHARGEN"}
 # (step N5e) the banks in pages boot1 runs in ($39 to $3E: docs/MEMORY.md section 9), which START.IMG cannot carry: read
 # from the card after the boot (src/kern/menu.asm mlsave, the card's fifth file, RULES3B.BIN: the page flat)
-CARD_BANKS = (0x3B, 0x3C, 0x3D, 0x3E, 0x00)    # (step N6d) $3E: the camp's overlay, RULES3E.BIN, read as the camp opens;
+CARD_BANKS = (0x3B, 0x3C, 0x3D, 0x3E, 0x00, 0x01)    # (step N6d) $3E: the camp's overlay, RULES3E.BIN, read as the camp opens;
                                          # (step N7c0) and the harness's checks', TESTS.BIN, read for a check;
                                          # (step N7d1) $00: the start's, TITLE.BIN, read at the boot
 # the kernel's entries (src/rules/rules.inc R_, src/kern/n1.asm rcall), in their order at $8000
@@ -69,7 +70,7 @@ ENTRIES = ("r_srand", "r_rand", "r_roll", "r_selftest", "r_ptest", "r_sync", "r_
            "r_title")
 # a C file written by the build from the game's files, not kept in src/rules/ (cmd_gdata)
 GENERATED = ("gdata", "gnames", "gfloor", "gmons", "glevels", "gcombat", "gspell", "gspell2", "gcamp", "gcampc",
-             "gslots", "gfly", "gburst", "gflash", "gposx", "gkeys", "gwall", "gpanel", "gending", "gtitle")
+             "gslots", "gfly", "gburst", "gflash", "gposx", "gkeys", "gwall", "gpanel", "gending", "gtitle", "gchargen")
 # the kernel's addresses the rules' assembly uses (src/rules/rcom.asm)
 KERNEL = ("_card_read", "_card_write", "kserv", "umsg", "kptr", "draw", "irq", "firq", "kspan", "kspoff", "kcamp", "kblk",
           "rcall", "slots", "monst", "span", "kfxj", "slotsb", "bmap", "ovl", "mitems", "mlrd", "fxserv")
@@ -1078,21 +1079,29 @@ def gending() -> str:
             + "const u8 g_estr_at[%d] = {%s};\n" % (len(at), lst(at)))
 
 
-# (step N7d1) the title's strings: gOptionNames' three (ds:65DE points at them) and LoadGamePanel's message
-TITLE_STRS = (("load", 0x67A7), ("new", 0x67BE), ("exit", 0x67D1), ("unable", 0x67DE))
+# (step N7d1) the title's strings: gOptionNames' three (ds:65DE points at them) and LoadGamePanel's message; (step N7d2)
+# character creation's: gStrSelectBoxPrompt, the pickers' captions, then the race, class and alignment names (src/rules/
+# start.h TS_)
+TITLE_STRS = (("load", 0x67A7), ("new", 0x67BE), ("exit", 0x67D1), ("unable", 0x67DE), ("prompt", 0x61CB),
+              ("race", 0x623F), ("class", 0x624C), ("align", 0x625A))
+TITLE_LISTS = ((0x11AD, 12), (0x11DD, 15), (0x1240, 9))   # gRaceNames, gClassNames, gAlignmentNames (far pointers)
 
 
 def gtitle() -> str:
-    """(step N7d1) gtitle.c (bank 14): g_tstr, NUL-ended, at g_tstr_at; the 8 by 8 font (FONT8.FNT: 128 glyphs of 8
-    rows, a byte a row, its high bit the left pixel), and the PC's key number of each CoCo key (its matrix row * 8 +
-    column: tools/nui.py KEY_MAP, the kernel's I_KMAP, every key the start's)"""
+    """(steps N7d1, N7d2) gtitle.c (bank 14): g_tstr, NUL-ended, at g_tstr_at (words); the 8 by 8 font (FONT8.FNT: 128
+    glyphs of 8 rows, a byte a row, its high bit the left pixel); the PC's key number of each CoCo key (its matrix row *
+    8 + column: tools/nui.py KEY_MAP, the kernel's I_KMAP, every key the start's); gPanels (ds:017F: x, y, width,
+    height, the selected row, colour A, colour B, a byte each)"""
     sys.path.insert(0, str(ROOT / "tools"))
     import nslots
     import nui
     dg = nslots.dg()
     if [struct.unpack_from("<H", dg, 0x65DE + 4 * k)[0] for k in range(3)] != [off for _, off in TITLE_STRS[:3]]:
         raise SystemExit("nrules: gOptionNames (ds:65DE) does not point at TITLE_STRS")
-    strs = [dg[off:dg.index(b"\0", off)] for _, off in TITLE_STRS]
+    offs = [off for _, off in TITLE_STRS]
+    for table, n in TITLE_LISTS:
+        offs += [struct.unpack_from("<H", dg, table + 4 * k)[0] for k in range(n)]
+    strs = [dg[off:dg.index(b"\0", off)] for off in offs]
     blob = b"".join(x + b"\0" for x in strs)
     at = [sum(len(x) + 1 for x in strs[:k]) for k in range(len(strs))]
     f = nui.font8()
@@ -1100,13 +1109,46 @@ def gtitle() -> str:
         raise SystemExit("nrules: FONT8.FNT is not 8 by 8")
     font = b"".join(r for ch in range(128) for r in f.rows(ch))
     keys = [k & 0x7F for k in nui.KEY_MAP] + [0] * (64 - len(nui.KEY_MAP))
+    panels = []
+    for k in range(8):
+        x, y, w, h, sel, a, b = struct.unpack_from("<7h", dg, 0x017F + 16 * k)
+        panels += [x, y, w, h, sel, a, b]
     lst = lambda w: ", ".join(str(x) for x in w)      # noqa: E731
     return ("/* gtitle.c: written by tools/nrules.py gdata from the game's files (do not edit, never commit) */\n"
             '#include "rules.h"\n\n'
             + "const u8 g_tstr[%d] = {%s};\n" % (len(blob), lst(blob))
-            + "const u8 g_tstr_at[%d] = {%s};\n" % (len(at), lst(at))
+            + "const u16 g_tstr_at[%d] = {%s};\n" % (len(at), lst(at))
             + "const u8 g_font8[%d] = {%s};\n" % (len(font), lst(font))
-            + "const u8 g_tkeys[64] = {%s};\n" % lst(keys))
+            + "const u8 g_tkeys[64] = {%s};\n" % lst(keys)
+            + "const u8 g_tpanels[56] = {%s};\n" % lst(panels))
+
+
+def gchargen() -> str:
+    """(step N7d2) gchargen.c (bank 15): the row definitions' keys (206B:0000, 41 of them, the fifth byte); gRaceClassMasks
+    and gClassAlignmentMasks (ds:6081, 6099: the low words); the icons (2084:0000: each one's m04 to m08) and their
+    rectangles (2080:0000: 40 of left, top, width, height); gSelectFrameRects (ds:5482, words) and the VGA modes'
+    gSelectFrameColours (ds:1CE7)"""
+    sys.path.insert(0, str(ROOT / "tools"))
+    import nchargen
+    import nslots
+    dg = nslots.dg()
+    rows = [nchargen.far(0x206B, 8 * i + 4, 1)[0] for i in range(41)]
+    race = [struct.unpack_from("<I", dg, 0x6081 + 4 * k)[0] & 0xFFFF for k in range(6)]
+    align = [struct.unpack_from("<I", dg, 0x6099 + 4 * k)[0] & 0xFFFF for k in range(15)]
+    icons = b"".join(nchargen.far(0x2084, 9 * i + 4, 5) for i in range(17)) + nchargen.far(0x2080, 0, 160)
+    rects = list(struct.unpack_from("<56H", dg, 0x5482))
+    colours = dg[0x1CE7:0x1CE7 + 32]
+    if (tuple(race), tuple(align)) != (nchargen.RACE_MASKS, nchargen.ALIGN_MASKS):
+        raise SystemExit("nrules: the masks are not tools/nchargen.py's")
+    lst = lambda w: ", ".join(str(x) for x in w)      # noqa: E731
+    return ("/* gchargen.c: written by tools/nrules.py gdata from the game's files (do not edit, never commit) */\n"
+            '#include "rules.h"\n\n'
+            + "const u8 g_crows[41] = {%s};\n" % lst(rows)
+            + "const u16 g_race_masks[6] = {%s};\n" % lst(race)
+            + "const u16 g_align_masks[15] = {%s};\n" % lst(align)
+            + "const u8 g_icons[%d] = {%s};\n" % (len(icons), lst(icons))
+            + "const u16 g_frame_rects[56] = {%s};\n" % lst(rects)
+            + "const u8 g_frame_colours[32] = {%s};\n" % lst(colours))
 
 
 def cmd_gdata(o: str) -> int:
@@ -1116,7 +1158,7 @@ def cmd_gdata(o: str) -> int:
            ("glevels.c", glevels()), ("gcombat.c", gcombat())] + list(zip(("gspell.c", "gspell2.c"), gspell_split()))
     gen += list(zip(("gcamp.c", "gcampc.c"), gcamp())) + [("gslots.c", gslots()), ("gfly.c", gfly())]
     gen += list(zip(("gburst.c", "gflash.c", "gposx.c"), gburst())) + [("gkeys.c", gkeys()), ("gwall.c", gwall())]
-    gen += [("gpanel.c", gpanel()), ("gending.c", gending()), ("gtitle.c", gtitle())]
+    gen += [("gpanel.c", gpanel()), ("gending.c", gending()), ("gtitle.c", gtitle()), ("gchargen.c", gchargen())]
     dat = Path(o) / "PANELS.DAT"                # (step N7c1) the card's fourteenth file
     if not dat.exists() or dat.read_bytes() != panels_dat():
         dat.write_bytes(panels_dat())

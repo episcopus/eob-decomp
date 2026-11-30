@@ -1003,3 +1003,31 @@ screens match the model, then the rest of the session as before, 510 screens mat
 no saved game, shows the message, which matches the model, then exits to Disk BASIC.
 
 Next is N7d2, character creation's screen and choices.
+
+## N7d2a: character creation's pickers (2026-11-30)
+
+Start a New Party now opens the Character Generation screen on the CoCo, with the four boxes, the prompt to pick one,
+the colour-cycling frame around the selected box and the sparkle animation in the box being made. Picking a box runs
+the race, class and alignment lists just as on the PC, with the classes limited by the race and the alignments by the
+class. Break or B in the alignment list goes back to the class list, as on the PC (whose class list has its Back button
+for the mouse only). The rolled abilities, the portraits and the name are the next step; for now the screen goes back
+to choosing a box after the alignment.
+
+To do this I first wrote a model of the PC's overlay that draws exactly as the PC does, on its two pages. It matches
+the four golden screens from the original game pixel for pixel: the new party screen and the race, class and alignment
+lists. The CoCo side bakes the screen, the hidden page and the 27 small pictures (the box animation and the icons) in
+sixteen colours of its own, and the model carries the same operations as the CoCo does them.
+
+The code is a second bank beside the title's. The title's bank now holds all the drawing, the keys, the lists and every
+string, since one bank cannot read another's constants.
+
+On the way I also found that after Exit to DOS or Quit Game the Multi-Pak was still pointing the disk controller's
+addresses at the hard drive card, so the next LOADM gave ?IO ERROR. That would have bitten anyone who quit and tried to
+load again. The quit now hands the slot back first.
+
+Proof: level D unchanged at 551,316 checkpoints. In the emulator the no-save session now exits to Disk BASIC, loads the
+game again, stops the clock so the animation is repeatable, and walks the boxes and the three lists, including going
+back from the alignment: all eight screens match the model, which runs the CoCo's own loops step by step on the same
+keys and clock ticks. The main session is unchanged, 510 screens matching.
+
+Next is N7d2b: the rolled abilities, the portraits, Modify and the name.

@@ -17,8 +17,8 @@ show the picture, dithered (tools/npal.py's rule). The menu's text is drawn on t
 
 TITLE.DAT: sector 0 the header, then the screen (200 lines of 160 bytes, from sector 1):
   0 to 15     the sixteen colours (the GIME's palette registers)
-  16 to 31    each of the interface's colours 0 to 15: its slot (the nearest of the sixteen)
-  32          the screen's first sector (u16, big-endian)
+  16 to 271   each VGA colour's slot, the nearest of the sixteen (what the program draws: text, fills, lines)
+  272         the screen's first sector (u16, big-endian)
 """
 from __future__ import annotations
 
@@ -72,8 +72,8 @@ def palette(pg: nui.Page, cl) -> list[int]:
     return fixed + npal.choose(ps.Hist(cnt, True), fixed, 16 - len(fixed))
 
 
-def ui_slots(pal, cl) -> list[int]:
-    return [pal.index(npal.nearest(cl[i], pal)) for i in range(16)]
+def ui_slots(pal, cl, n: int = 16) -> list[int]:
+    return [pal.index(npal.nearest(cl[i], pal)) for i in range(n)]
 
 
 def gime(pg: nui.Page, pal, cl) -> bytes:
@@ -138,8 +138,8 @@ def cmd_dat(out: str) -> int:
     pg, pal, cl = base()
     head = bytearray(512)
     head[0:16] = bytes(pal)
-    head[16:32] = bytes(ui_slots(pal, cl))
-    struct.pack_into(">H", head, 32, SCREEN_SECTOR)
+    head[16:272] = bytes(ui_slots(pal, cl, 256))
+    struct.pack_into(">H", head, 272, SCREEN_SECTOR)
     scr = gime(pg, pal, cl)
     Path(out).write_bytes(bytes(head) + scr.ljust(63 * 512, b"\0"))
     print("nstart: %s, the title's sixteen colours %s" % (out, " ".join("%02X" % g for g in pal)))

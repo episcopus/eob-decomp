@@ -1,0 +1,97 @@
+/* start.h: the start's shared definitions (step N7d, docs/PLAN.md 4.7): the title (title.c, bank 14) and character
+   creation (chargen.c, bank 15) run before the first level, from TITLE.BIN in the level's pool (startc.c r_title). Bank
+   14 holds the drawing, the keys, the option lists and every constant string (gtitle.c); bank 15 names a string or a
+   list of them by its index in g_tstr (a switched bank cannot read another's constants), and draws through bank 14's
+   functions (far calls). The pages (physical blocks): the screen shown, page 0 (PC's page 0), at S_SCR; page 2 (the
+   PC's page 2, where the panels are composed) at S_P2; the shapes (CHARGEN.DAT's) from S_SHAPES, read through slot 2
+   ($4000). The variables at $2000 (TV: the level's tables' first page) */
+#ifndef START_H
+#define START_H
+
+#define S_SCR 0x04
+#define S_P2 0x08
+#define S_SHAPES 0x0C
+#define S_STATE 0x39                            /* PHYS_STATE */
+#define S_TABLES 0x21                           /* PHYS_LEVEL + 1, slot 2's page while the start does not need it */
+#define F_SAVE 3                                /* the card's files (scripts/n1.sh: tools/card.py's order) */
+#define F_TDAT 17
+#define F_CDAT 18
+#define H_TMAGIC (*(u16 *)0x00FE)               /* for the harness: "T1" a key awaited (a menu, a panel), "T2" the
+                                                   message's key; 0 busy */
+#define H_TKEYS (*(u8 *)0x00FA)                 /* the keys taken */
+#define KEY_CONFIRM 0x2B                        /* the PC's key numbers (tools/nui.py KEY_MAP) */
+#define KEY_CONFIRM2 0x3D
+#define KEY_CONFIRM3 0x61
+#define KEY_FIRST 0x5B
+#define KEY_LAST 0x5D
+#define KEY_LEFT 0x5C
+#define KEY_UP 0x60
+#define KEY_DOWN 0x62
+#define KEY_RIGHT 0x66
+#define KEY_FIRST2 0x65
+#define KEY_LAST2 0x67
+#define KEY_BREAK 0x6E
+#define KEY_B 0x32
+#define SHADOW 0x0C                             /* DrawShadowText's (082C:0898) */
+
+/* g_tstr's strings (tools/nrules.py TITLE_STRS) */
+#define TS_LOAD 0
+#define TS_UNABLE 3
+#define TS_PROMPT 4                             /* gStrSelectBoxPrompt (ds:61CB) */
+#define TS_RACE 5                               /* gStrSelectRace, gStrSelectClass, gStrSelectAlignment */
+#define TS_CLASS 6
+#define TS_ALIGN 7
+#define TS_RACES 8                              /* gRaceNames' twelve (ds:11AD) */
+#define TS_CLASSES 20                           /* gClassNames' fifteen (ds:11DD) */
+#define TS_ALIGNS 35                            /* gAlignmentNames' nine (ds:1240) */
+
+/* a panel of gPanels (ds:017F): x, y (from its window, in columns and lines), width, rows, the selected row, colour
+   A, colour B */
+struct tpanel {
+    u8 x, y, w, h, sel, a, b;
+};
+
+struct tvars {
+    u8 pal[16];                                 /* the start's sixteen colours (TITLE.DAT's, CHARGEN.DAT's) */
+    u8 cmap[256];                               /* each VGA colour's slot (the nearest) */
+    u8 old[8];                                  /* the keys down at the last scan, by column */
+    struct tpanel pnl[8];                       /* gPanels */
+    u8 col, row;                                /* the text window's cursor (gTextCol, gTextRow) */
+    u8 dpage;                                   /* the page drawn on: 0 or 2 (gDrawPage) */
+    u16 unhandled;                              /* the key UpdateOptionList did not take (gUnhandledOptionKey) */
+    u16 ticks;                                  /* the PC's clock (gTicks): 18.2 a second of the frames */
+    u16 acc;                                    /* (the frames' share of a tick, in 300ths) */
+    u8 freeze;                                  /* the harness's: the clock stopped, but for `budget` ticks */
+    u8 budget;
+    u16 shdir[40];                              /* CHARGEN.DAT's shapes: each one's offset from S_SHAPES's start */
+    char line[48], word[48];                    /* DrawText's */
+    u8 cbuf[160];                               /* a line of a copy */
+    u8 sec[512];                                /* a sector */
+    u8 c[64];                                   /* character creation's (chargen.c) */
+};
+#define TV ((struct tvars *)0x2000)
+
+/* title.c (bank 14) */
+u8 *t_line(u8 y);
+void t_state(void);
+void t_frame(void);
+void t_frames(u8 n);
+u16 t_key(void);
+void t_flush(void);
+u16 t_wait_key(void);
+void t_fill(s16 x0, u8 y0, s16 x1, u8 y1, u8 c);
+void t_rect(s16 x1, u8 y1, s16 x2, u8 y2, u8 c);
+void t_text(const char *s, s16 x, u8 y, u8 c);
+void t_shadow(const char *s, s16 x, u8 y, u8 c);
+void t_textk(u8 k, s16 x, u8 y, u8 c);
+void t_shadowk(u8 k, s16 x, u8 y, u8 c);
+void t_copy(u8 sp, u8 scol, u8 sy, u8 dp, u8 dcol, u8 dy, u8 cols, u8 rows);
+void t_shape(u8 k, s16 x, u8 y);
+u8 t_count_mask(u8 n, u16 mask);
+void t_options(u8 pn, u8 left, u8 top, u8 base, u16 mask);
+s8 t_update(u8 pn, u8 left, u8 top, u8 base, u16 mask);
+u32 t_file(u8 f);
+u8 t_read(u32 at, u8 page, u8 n);
+void t_palette(u8 on);
+
+#endif

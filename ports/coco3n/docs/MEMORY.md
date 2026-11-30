@@ -465,3 +465,10 @@ TITLE.BIN into physical block $00 by the common bank's `r_title`; the title's sc
 shows it from there); its variables are at $2000, the level's tables' page. All of it is gone when level 1 loads, so it
 costs nothing in play. The common bank gave 271 bytes to `r_title` (1,027 free). The card's directory has two sectors
 now (32 files; 18 used): TITLE.BIN (17th) and TITLE.DAT (18th: the title's 16 colours and its screen, 32 KB).
+
+## 22. N7d2a: character creation's pickers (2026-11-30)
+
+Bank 15 (chargen.c, 3,367 bytes) is TITLE.BIN's second page, read with bank 14 into $01 at the boot. Bank 14 grew to
+5,888 bytes (the start's strings and the shared drawing). While character creation runs it also uses blocks $08 to $0B
+(the PC's page 2) and $0C, $0D (its 27 shapes, 12.5 KB), all in the level's pool. The common bank has 907 bytes free
+(the far calls' stubs into banks 14 and 15).
