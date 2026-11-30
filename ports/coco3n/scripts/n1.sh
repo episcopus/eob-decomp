@@ -3,6 +3,7 @@
 #   scripts/n1.sh build     bake level 1 (tools/nbake.py), assemble the program and the loader, the boot disk and the card
 #   scripts/n1.sh check     build, then boot it in headless MAME as a user would (Disk BASIC, LOADM"BOOT":EXEC), walk
 #                           (lua/n1.lua), time every redraw, and compare every screen with the baker's (tools/n1check.py)
+#   scripts/n1.sh exit      (step N7e) N7's exit test alone, on the last build and the main session's card
 #   scripts/n1.sh play      build, then an XRoar window (UP forward, DOWN back, LEFT and RIGHT sideways, F1 and F2 turn;
 #                           the host's mouse is the right joystick port: the pointer, and a click on the arrows walks);
 #                           SAVE=file starts from another PC saved game, CARRY=item with that item on the pointer
@@ -72,8 +73,52 @@ build() {
   echo "n1: GAME.BIN $(wc -c < $O/GAME.BIN) bytes, START.IMG $(wc -c < $O/START.IMG) bytes"
 }
 
+# (step N7e) N7's exit test (tools/nexit.py), in legs: for each, the original EOB.EXE (the oracle) loads the leg's
+# input, walks Wa and saves (P); loads P, walks Wb and saves (b); the CoCo, on a card with P, loads it from its title,
+# walks Wb and saves (lua/n1.lua N1_EXIT); its save exported (C2); the original loads C2 and saves (c). Leg "one": the
+# fixture on level 1; leg "four": the fixture's party at level 4's start (another wall set, the boot on a level other
+# than 1). Then the main session's save, exported (M), loaded and saved by the original (m)
+exitleg() {   # name input Wa Wb
+  local L=$O/exit/$1
+  mkdir -p $L/shots
+  "$PY" tools/nexit.py pc "$2" $L/a --keys "$3" || return 1
+  "$PY" tools/nexit.py pc $L/a/EOBDATA.SAV $L/b --keys "$4" || return 1
+  "$PY" tools/nsave.py lcw $L/a/EOBDATA.SAV $L/b/EOBDATA.SAV || return 1   # (the original's own packing)
+  "$PY" tools/nsave.py import $L/a/EOBDATA.SAV $L/SAVE.DAT
+  "$PY" tools/nsave.py levels $L/a/EOBDATA.SAV $L/LEVELS.TMP
+  "$PY" tools/card.py image $L/CARD.IMG --file GAME.BIN=$O/GAME.BIN --file START.IMG=$O/START.IMG --file LEVELS.PAK=$O/LEVELS.PAK --file SAVE.DAT=$L/SAVE.DAT --file RULES3B.BIN=$O/RULES3B.IMG --file RULES3C.BIN=$O/RULES3C.IMG --file RULES3D.BIN=$O/RULES3D.IMG --file LEVMON.BIN=$O/LEVMON.BIN --file LEVELS.TMP=$L/LEVELS.TMP --file RULES3E.BIN=$O/RULES3E.IMG --file SAVELV.DAT=$L/LEVELS.TMP --file TESTS.BIN=$O/TESTS.IMG --file PANELS.BIN=$O/PANELS.BIN --file PANELS.DAT=$O/PANELS.DAT --file NPCS.BIN=$O/NPCS.BIN --file PARTY.BIN=$O/PARTY.BIN --file TITLE.BIN=$O/TITLE.BIN --file TITLE.DAT=$O/TITLE.DAT --file CHARGEN.DAT=$O/CHARGEN.DAT --file NEW.DAT=$O/NEW.DAT --chs $L/chs.txt > /dev/null
+  docker_run sh -c "chdman createhd -f -c none -i $L/CARD.IMG -o $L/CARD.chd -chs \$(cat $L/chs.txt) -ss 512 > /dev/null"
+  docker_run env N1_OUT=/work/$L/shots N1_KEYS="$4" N1_EXIT="$("$PY" tools/n1check.py saves)" \
+    mame coco3 -rompath /work/roms -ramsize 512K -ext multi -ext:multi:slot1 ide -ext:multi:slot4 fdc \
+      -flop1 /work/$O/BOOT.DSK -hard3 /work/$L/CARD.chd -video none -sound none -nothrottle -skip_gameinfo -window \
+      -nvram_directory /tmp/mame -cfg_directory /tmp/mame -homepath /tmp/mame -diff_directory /tmp/mamediff \
+      -seconds_to_run 300 -autoboot_script /work/lua/n1.lua 2>&1 | grep -v -E "^Average|^ALSA" > $L/mame.log
+  docker_run sh -c "chdman extracthd -f -i $L/CARD.chd -o $L/card-after.img > /dev/null"
+  "$PY" tools/card.py extract $L/card-after.img $L/card-after > /dev/null
+  "$PY" tools/nsave.py export $L/card-after/SAVE.DAT $L/card-after/SAVELV.DAT $L/C2.SAV || return 1
+  "$PY" tools/nexit.py pc $L/C2.SAV $L/c || return 1
+}
+exitcheck() {
+  local E=$O/exit rc=0
+  rm -rf $E && mkdir -p $E
+  "$PY" tools/nsave.py lcw $(find build/levd -name LEVELS.TMP 2>/dev/null | head -200) "$ROOT/../../tests/sessions/fixtures/EOBDATA.SAV" || rc=1
+  "$PY" tools/nsave.py check "$ROOT/../../tests/sessions/fixtures/EOBDATA.SAV" || rc=1
+  exitleg one "$ROOT/../../tests/sessions/fixtures/EOBDATA.SAV" "RIGHT F2 UP UP UP F1 UP" "F2 F2 UP UP F1 DOWN LEFT" || rc=1
+  "$PY" tools/nexit.py start "$ROOT/../../tests/sessions/fixtures/EOBDATA.SAV" 4 $E/start4.SAV
+  exitleg four $E/start4.SAV "LEFT UP UP RIGHT F2" "F1 UP UP UP UP UP UP" || rc=1
+  if [ -f $O/card-after/SAVE.DAT ]; then                   # (the main session's card, read back after it)
+    "$PY" tools/nsave.py export $O/card-after/SAVE.DAT $O/card-after/SAVELV.DAT $E/M.SAV || rc=1
+    "$PY" tools/nexit.py pc $E/M.SAV $E/m || rc=1
+  fi
+  "$PY" tools/n1check.py $E/one/shots --save $E/one/a/EOBDATA.SAV || rc=1   # (the CoCo's screens, the model's, of P's party)
+  "$PY" tools/n1check.py $E/four/shots --save $E/four/a/EOBDATA.SAV || rc=1
+  "$PY" tools/nexit.py check $E || rc=1
+  return $rc
+}
+
 case $what in
   build) build ;;
+  exit) exitcheck ;;
   check)
     build
     docker_run sh -c "chdman createhd -f -c none -i $O/CARD.IMG -o $O/CARD.chd -chs \$(cat $O/chs.txt) -ss 512 > /dev/null"
@@ -136,6 +181,7 @@ case $what in
     grep -q "^TITLE0 ok" $O/title0/title0.txt 2>/dev/null || { echo "n1: EXIT TO DOS did not start Disk BASIC"; rc=1; }
     "$PY" tools/nchargen.py check $O/title0 || rc=1    # (step N7d2) then character creation, from the boot again
     "$PY" tools/nchargen.py golden || rc=1             # and its model against the PC's golden screens
+    exitcheck || rc=1                                  # (step N7e) N7's exit test
     exit $rc
     ;;
   play)
@@ -145,5 +191,5 @@ case $what in
       -cart mpi -mpi-load-cart 0=ide -mpi-load-cart 3=rsdos -mpi-slot 3 \
       -load-fd0 $O/BOOT.DSK -no-disk-write-back -load-hd0 $O/CARD.IMG -type 'LOADM"BOOT":EXEC\r'
     ;;
-  *) echo "n1.sh: build, check or play" >&2; exit 2 ;;
+  *) echo "n1.sh: build, check, exit or play" >&2; exit 2 ;;
 esac

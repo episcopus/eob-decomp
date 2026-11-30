@@ -108,6 +108,7 @@ keys            EQU     $8E             the keys down: bit 0 UP, 1 DOWN, 2 LEFT,
 prev            EQU     $8F
 hold            EQU     $90
 level           EQU     $91
+ST_HDR          EQU     $A5B2           (step N7e) the state's header (src/rules/state.h, PHYS_STATE at $A000)
 k1              EQU     $92
 k2              EQU     $93
 flipto          EQU     $94             word: the screen draw asks irq to show (its $FF9D value), 0 none
@@ -203,17 +204,25 @@ start   orcc    #$50
         lbsr    lsave                   the saved game into the state (step N5b)
         ldx     #R_TITLE                (step N7d1) the title's menu, before the first level: the start's banks read
         lbsr    rcall                   into the level's pool (src/rules/startc.c r_title, title.c)
+        lda     #PHYS_STATE             (step N7e) the game's place from the state's header (state.h struct GameHdr at
+        sta     $FFA5                   $A5B2, its words big-endian): the saved game's or the new party's, as the
+        inca                            PC's EnterMapScreen takes gCurLevel, gPartyCell and gPartyDir
+        sta     $FFA6
+        lda     ST_HDR+1                curLevel
+        sta     <level
+        ldd     ST_HDR+2                partyCell
+        std     <cell
+        lda     ST_HDR+5                partyDir
+        sta     <dir
         ldd     #$3D3E                  (the slots as Disk BASIC left them)
         sta     $FFA5
         stb     $FFA6
         clr     K_MBUF
         clr     H_RUL
-        lda     #1                      level 1 from LEVELS.PAK (START.IMG has the screens and the interface)
+        lda     <level                  the level's pack from LEVELS.PAK (START.IMG has the screens and the interface)
         lbsr    loadlvl
         clr     p_icn                   the arrow until the rules say (kptr), cut by pinit below
         clr     p_live
-        lda     L_INFO                  (the level, for the rules' item lists)
-        sta     <level
         ldx     #R_ENTER                the map screen entered: the kernel's party, inventories and information
         lbsr    rcall                   from the state, the carried item (src/rules/party.c r_enter); the blocks
 *                                       are drawn below, so not asked for
@@ -252,7 +261,6 @@ start   orcc    #$50
         lda     #$FF
         sta     <cdir
         sta     <cdir+1
-        lbsr    arrive
         lbsr    draw
         ldd     #$4E31                  "N1"
         std     <H_MAGIC

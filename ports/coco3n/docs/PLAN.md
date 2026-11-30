@@ -1354,7 +1354,7 @@ loads and plays the same. The steps:
 | N7c4a | the portals' animation (mode 8, TileAnimation) (done 2026-11-29) |
 | N7c4b | the ending (mode 9: EndingAnimation, WinnerPanel, the machine started again) (done 2026-11-29) |
 | N7d | the start: the title's menu (LoadGamePanel ovl2:0846: the saved game or a new party) and character creation (overlay 0: CreateCharacter, the race, class, alignment, abilities, portrait and name) |
-| N7e | the exit test: a PC save loads and plays the same, and the CoCo's save goes back to the PC's format (`tools/nsave.py export`) and loads in the PC's game |
+| N7e | the exit test: a PC save loads and plays the same, and the CoCo's save goes back to the PC's format (`tools/nsave.py export`) and loads in the PC's game (done 2026-11-30) |
 
 **N7a, the plan.** The PC keeps one saved game, EOBDATA.SAV: the state's blocks and LEVELS.TMP's image. The CoCo
 keeps it as two card files: SAVE.DAT (the state, as the boot reads it: 19 sectors from ST_BASE) and SAVELV.DAT (the
@@ -1676,6 +1676,31 @@ creation the model's; the state the program holds then (8,621 bytes, read while 
 model's (`nchargen.py new_game`: its members, the starting equipment and the rest in Python); the new game's first
 screen the same as n1check's model from that state (level 1, cell 1EAh, facing north, the party's blocks, the floor).
 
+**N7e, the exit test, done (2026-11-30).** `tools/nexit.py`, run by `scripts/n1.sh check` after the other sessions
+(and alone by `scripts/n1.sh exit`). The PC is the original EOB.EXE in the oracle (`tools/oracle`, playbook 25),
+driven as a player would: LOAD GAME IN PROGRESS, the keys, then Camp, Game Options, Save Game, Yes; for the 300 ticks
+after the load's key its memory is read at every tick (DGROUP 312Eh), and the save it read counts as read when the
+memory holds all of it: the characters (but the pictures' far pointers, which it sets itself), the header, the items,
+the options, the spell items' types, and the level's walls (gMaze's four bytes a cell) and monsters. Two legs: "one",
+the fixture on level 1; "four", the fixture's party put at level 4's start (`nexit.py start`), which the PC loads,
+walks and saves itself, so the leg's save is on another wall set. In each, the PC loads the input, walks W1 and saves
+(P); loads P, walks W2 and saves (b); the CoCo, on a card made from P (`nsave.py import`, `levels`), loads it from the
+title, walks W2 (`lua/n1.lua N1_EXIT`) and saves from the camp; the card is read back and its save turned into an
+EOBDATA.SAV (`nsave.py export`: the blocks back in the PC's order, each saved level's walls packed by `compress_lcw`,
+CompressLcw 19FC:0008 step for step, then its monsters) (C2); the PC loads C2 and saves at once (c). And the main
+session's save, exported (M), loaded and saved by the PC. What holds: the PC's memory held P, C2 and M exactly (104
+or 105 ticks after the key); C2 is b, every byte, but the monsters of the level the party is on, which move with each
+machine's clock (the PC's in ticks, the CoCo's in frames; 25 and 9 moved on level 4); c is C2 and m is M but for the
+first pass after a load, which both machines run (a point of food for each member; the timers that were due ended,
+with the hands they kept busy; the PC's own picture pointers) and the monsters; the PC's screen after it loaded C2 is
+its own after W2, pixel for pixel (the message window apart); the CoCo's screens on both legs are n1check's model of
+P's party (`n1check.py DIR --save P`). The encoder is proven apart: on every packed slot the PC's code wrote in level
+D's runs (43 slots, all twelve levels) and on the original's own in P and b (`nsave.py lcw`), the same bytes; and the
+fixture's import exported again is the fixture (`nsave.py check`). Found: the boot loaded level 1 and put the party at
+its start whatever the save said (`n1.asm arrive`), so a saved game anywhere else began at level 1's start; the boot now
+takes the level, the cell and the facing from the state's header, as EnterMapScreen does (the new game's header is
+level 1's start, so N7d3 did not show it). The first view on level 4 is up 13.8 s after the LOADM (4.9 s after the pick).
+
 ## 5. How each piece is proven
 
 The project's rule holds here: evidence or it did not happen, and tools write the verdicts.
@@ -1699,7 +1724,7 @@ The project's rule holds here: evidence or it did not happen, and tools write th
 | N4 | the interface: portraits, panels, text and fonts, the pointer (save-under on two screens), the mouse and joystick, the inventory and character screens | the playtests' menus and screens on the CoCo against the host's. Done so far: N4a, the party blocks; N4b, the message window; N4c, the pointer and the mouse; N4d, the inventory; N4e, the character information; N4f, the camp menu's frames and buttons (section 4.4) |
 | N5 | the rules: characters, items, combat, spells, monsters' turns, in native C, with the host build beside the decomp's port | level D passes on the goldens and playtests. First N5.0, the compiler bake-off (section 4.5): CMOC chosen, with its GPLv3 runtime. N5a: the banks (common and switched, farcall), the game state's pages, the kernel's services from C, the page budget; the dice and the first party rules; level D's tool (`tools/nlevd.py`), every checkpoint the same. N5a is done. N5b (section 4.5's table): N5b1 done, the saved game as the state and the kernel's tables from it; N5b2 done, the carried item; N5b3 done, the hands; N5b4 and N5b5 done, the inventory's places and the eat box; N5b6 done, the floor. N5c done: the clock and the timed effects. N5d done: the monsters' turns. N5e's rules done: the party's blows, things in flight (not yet drawn while they fly). N5f's rules done: the spells; the spell panel done. N5g done: the camp's memorizing, praying and resting. N5h done: things in flight, bursts, the cone, the flashes and the flames drawn. Lists 2a and 3a done: the spell panel with the inventory or the information up. N5b7a and N5b7b done: the keys through the nodes, the camp's keys. Deferred: the mouse off (N5b7c), until M3's overlay |
 | N6 | the level scripts (Westwood's bytecode, 26 opcodes), timers, level state | the scripts' effects equal the decomp's on every level. Done (2026-11-28): N6a to N6d (section 4.6) |
-| N7 | camp, rest, saves (native; a host tool imports a PC `EOBDATA.SAV`), character generation | a save from the PC loads and plays the same. Section 4.7's steps: N7a done, the camp's Game Options (Save Game, Load Game, Drop Character, Quit Game); N7b done, Scribe Scrolls; N7c0 done, the harness's checks to a card overlay; N7c1 done, the event panels' rules; N7c2 done, the NPC pictures; N7c3 done, the faces from the card; N7c4a done, the portals' animation; N7c4b done, the ending; N7d1 done, the title; N7d2a done, character creation's pickers; N7d2b done, a member made; N7d3 done, the new game |
+| N7 | camp, rest, saves (native; a host tool imports a PC `EOBDATA.SAV`), character generation | a save from the PC loads and plays the same. Section 4.7's steps: N7a done, the camp's Game Options (Save Game, Load Game, Drop Character, Quit Game); N7b done, Scribe Scrolls; N7c0 done, the harness's checks to a card overlay; N7c1 done, the event panels' rules; N7c2 done, the NPC pictures; N7c3 done, the faces from the card; N7c4a done, the portals' animation; N7c4b done, the ending; N7d1 done, the title; N7d2a done, character creation's pickers; N7d2b done, a member made; N7d3 done, the new game; N7e done, the exit test (a PC save loads and plays the same on the CoCo, the CoCo's save loads in the PC's game: `tools/nexit.py`) |
 | N8 | sound (the speaker effects on the DAC, `../coco3/docs/SOUND-STUDY.md`), the intro and the ending (cold, packed) | listened to by the host |
 | N9 | real hardware: HDB-DOS on the SuperIDE, XRoar's and the CoCo's GIME revisions | played on the host's CoCo 3 |
 

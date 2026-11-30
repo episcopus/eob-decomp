@@ -920,7 +920,8 @@ end
 -- LOADED and the digest again; Quit Game, No, out: QUITNO. The boxes are shot as BOX (not modelled: tools/n1check.py).
 -- The digests to saves.txt as "NAME word ..." (tools/nrules.py saves, with the card read back after the session)
 local at = {}
-for k, jx, jy in string.gmatch(os.getenv("N1_SAVES") or os.getenv("N1_QUIT") or "", "(%a+)=(%d+),(%d+)") do
+for k, jx, jy in string.gmatch(os.getenv("N1_SAVES") or os.getenv("N1_QUIT") or os.getenv("N1_EXIT") or "",
+                               "(%a+)=(%d+),(%d+)") do
   at[k] = {tonumber(jx), tonumber(jy)}
 end
 local function spress(k)
@@ -1288,6 +1289,21 @@ for st in string.gmatch(os.getenv("N1_STEST") or "", "(%x+)") do
     m.screens[":screen"]:snapshot(string.format("%s/%02d-STEST.png", out, n))
   end
   sf:close()
+end
+-- (step N7e) N1_EXIT "name=jx,jy ...": the exit test's session (tools/nexit.py), on a card with a save the PC made (P):
+-- loaded from the title, N1_KEYS walked (the PC's W2), then the camp's Save Game, Yes, out: SAVED. The card is read back
+-- and its save exported to the PC's format (tools/nsave.py export)
+if os.getenv("N1_EXIT") then
+  sclick("camp")
+  sclick("go")
+  sclick("save")
+  sshot("BOX")
+  spress("yes")
+  emu.wait(6.5)                         -- (the card's writes, then "Game saved." for 120 frames)
+  campwait()
+  sclick("oexit")
+  sclick("exit")
+  sshot("SAVED")
 end
 -- (step N7a) N1_QUIT "name=jx,jy ...": last of the scripts' session, Quit Game, Yes: the machine started again (save.c
 -- r_quit), Disk BASIC's OK on its 32-column screen ($0400); quit.txt "QUIT ok" or "QUIT no", the screen's first rows

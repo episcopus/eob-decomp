@@ -90,14 +90,15 @@ def ui_screen(b, d, game=None) -> bytes:
     rule (npal.convert_ui: INVENT's panel art and the solid colours by solid_slot's two rules, the shapes by
     picture_slot)"""
     import nui
-    save = (nb.REPO / "eob" / "EOBDATA.SAV").read_bytes()
-    page, kind = nui.party_page(b.lv, save, facing=d, game=game)
+    page, kind = nui.party_page(b.lv, SAVE, facing=d, game=game)
     return npal.convert_ui(page, kind, b.lv.cols, b.top, b.bottom, b.view)
 
 
 def main(argv) -> int:
-    global CARRY_ICON
+    global CARRY_ICON, SAVE
     shots = Path(argv[1])
+    if argv[2:3] == ["--save"]:                 # (step N7e) a session from another save (tools/nexit.py's legs)
+        SAVE = Path(argv[3]).read_bytes()
     play = nb.playfield_page()
     levels = {}
     bad = moves = scripted = 0
@@ -113,7 +114,7 @@ def main(argv) -> int:
     mazes = {}
     monsters = {}
     screens = {}
-    clicker = nui.Game(nb.Level(1), (nb.REPO / "eob" / "EOBDATA.SAV").read_bytes())   # gInventoryMember, MemberIs
+    clicker = nui.Game(nb.Level(1), SAVE)       # gInventoryMember, MemberIs
     nui.decay_food(clicker)                   # the first pass's effects (step N5c): the food's first point, as on the PC
     base_bars = clicker.bar_graphs_on
     clicks = 0
@@ -184,7 +185,7 @@ def main(argv) -> int:
             if e.startswith("G="):            # a CARRY shot: the rules' SetMouseItem (step N5b2): the item's
                 import nui                    # name and " taken." printed, the pointer its icon
                 it = int(e[2:])
-                cg = nui.Game(b.lv, (nb.REPO / "eob" / "EOBDATA.SAV").read_bytes())
+                cg = nui.Game(b.lv, SAVE)
                 CARRY_ICON = nui.s8(cg.items[it][3]) if it else 0
                 clicker.mouse_item = it               # (the clicks after it carry it: N1_DROPS, step N5b6)
                 if it:
@@ -230,7 +231,7 @@ def main(argv) -> int:
                 continue
             if e.startswith("P="):            # a PARTY shot: the harness set the program's party table
                 import nui
-                game = nui.Game(b.lv, (nb.REPO / "eob" / "EOBDATA.SAV").read_bytes()).from_table(bytes.fromhex(e[2:]))
+                game = nui.Game(b.lv, SAVE).from_table(bytes.fromhex(e[2:]))
                 continue
             if e.startswith("M="):            # a MONS shot: the harness set the level's monsters
                 b.decor.mons.recs = from_engine(bytes.fromhex(e[2:]))

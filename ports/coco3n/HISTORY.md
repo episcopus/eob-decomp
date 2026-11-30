@@ -1077,3 +1077,38 @@ model.
 
 This completes N7d, the title and character creation. What remains around it: the pointer on these screens (only the
 keyboard so far, as on the PC with no mouse), the PC save round trip (N7e), and the sounds (N8).
+
+## N7e: the exit test (2026-11-30)
+
+This is the exit test for N7. It tests that saves from the PC version can be loaded and played on the CoCo, and that
+saves from the CoCo can be converted to the PC's format and loaded into the PC version.
+
+The PC version is the original EOB.EXE running in our emulator oracle. The oracle is controlled like a player: Load
+Game in Progress, a walk around, then Camp, Game Options, Save Game, Yes.
+
+To make sure the PC was actually loading the save, the test reads its memory at every tick after the load key is
+pressed. About 105 ticks later the save is fully loaded and visible in memory, byte for byte: all the characters, the
+header, the items, and the level's walls and monsters.
+
+I run this test twice, once on level 1 with the fixture save, and once on level 4. For level 4, the PC makes the save
+as part of the test: the party starts at the beginning of level 4, walks, then saves.
+
+Then the save is loaded on the CoCo, from the title screen. The CoCo does the same walk with the same keys and saves
+from the camp. Its save is read off the card and converted back to the PC's format. It is the same byte for byte as the
+PC's save, except for the monsters on the current level, which move by each machine's own clock.
+
+Then the CoCo's save is loaded on the PC. The screen is pixel for pixel the one the PC showed itself after the same
+walk. And if the PC saves again, it is the same byte for byte, except for what the first moment after any load does
+(one food point per member, timers that were due) and the monsters.
+
+The level maps in a save are compressed by the PC's own LCW encoder, which I wrote in Python step for step from the
+original's assembly. It produces the same bytes as the original for all 43 compressed level maps written by the PC's
+code in our runs, across all twelve levels. Our notes on that assembly said the encoder had never been checked, so now
+it is.
+
+One thing I had to fix: the CoCo always started at the beginning of level 1, even if the save said otherwise. The boot
+took the place from the level rather than from the saved game, so a game saved anywhere else started in the wrong
+place. Character creation's new game starts at the beginning of level 1, so the last step did not expose it. The boot
+now takes the level, square and facing from the saved game.
+
+Now N7 is complete except for the pointer on the title and character creation screens, which is next (N7d4).

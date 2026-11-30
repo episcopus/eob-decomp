@@ -18,7 +18,18 @@ rules take them at the map screen's entry (src/rules/monst.c r_mlevel), as the P
   nsave.py levels PC.SAV OUT [--host] (step N6c) LEVELS.TMP as the card holds it: twelve slots of ten sectors, each
                                      saved level's walls (4,096 bytes, unpacked from the PC's LCW) then its 840 bytes
                                      of monsters (big-endian; --host: the PC's order, for the host build)
-  nsave.py check PC.SAV              the import and its reverse give the PC's blocks back
+  nsave.py check PC.SAV              the import and its reverse give the PC's blocks back, and the export of
+                                     the import (the card's two files) gives the PC's save back
+  nsave.py export SAVE.DAT SAVELV.DAT OUT.SAV
+                                     (step N7e) the CoCo's saved game (the card's SAVE.DAT and SAVELV.DAT, as Save
+                                     Game writes them: src/rules/save.c) as the PC's EOBDATA.SAV: the state's blocks in
+                                     the PC's order, and LEVELS.TMP's image with each saved level's walls packed as
+                                     PackLevelState (ovl3:0FD1) packs them, by CompressLcw (19FC:0008, `compress_lcw`
+                                     below), then its monsters; the rest of each slot zeros (the PC's holds what the
+                                     buffer held before: the stream's end, 80h, stops its reader)
+  nsave.py lcw SAV_OR_TMP...         (step N7e) every packed level slot in these files (EOBDATA.SAV or LEVELS.TMP,
+                                     written by the PC's code) unpacked and packed again by `compress_lcw`: the same
+                                     bytes up to the stream's end
   nsave.py new OUT.DAT [--host]      (step N7d3) a new game's state, as the PC has it when RunCharacterPanel (ovl0:28F9)
                                      begins: no members (character creation makes them), the header zero but for
                                      ResetMapScreen's (0ACD:1033) level 1, cell 1EAh, facing north; the items as
@@ -93,6 +104,109 @@ def monsters(pc: bytes) -> bytes:
 
 
 SLOT = 10 * 512                 # (step N6c) a level's state on the card: the maze, then the monsters
+LSTATE, PACKED = 0x7F8, 0x4B0   # a level's state in the PC's LEVELS.TMP: the packed walls (at most 4B0h), monsters
+
+
+def compress_lcw(src: bytes) -> bytes:
+    """(step N7e) CompressLcw (19FC:0008, src/E19FC.ASM; port/asm/E19FC.c), the PC's LCW encoder, step for step: the
+    first byte an open literal run (81h), then at each place the longest earlier match (the latest of equal length,
+    `jb`), a run of 41h equal bytes or more a fill (FEh), lengths 3 to 0Ah within FFFh back the short form, up to 40h
+    the C0h form, longer FFh; shorter than 3 a literal (runs of up to 3Fh); 80h at the end. Its QUIRK (19FC:007E,
+    00D7): a match or run that reaches the source's end is one byte short. Proven on every packed slot the PC's code
+    wrote in level D's runs (`nsave.py lcw`): the same bytes"""
+    n = len(src)
+
+    def at(i):
+        return src[i] if 0 <= i < n else None
+        return src[i] if 0 <= i < n else None
+    out = bytearray()
+    bp = n
+    lit_open, lit_hdr = 1, 0
+    out += bytes([0x81, src[0]])
+    si = 1
+    while True:                                  # mainloop
+        di, best_len, best_pos = 0, 1, 0
+        while True:                              # search
+            al = src[si]
+            if at(si + 0x40) == al:
+                bx = di
+                d = si
+                cx = bp - d
+                while cx:
+                    cx -= 1
+                    e = src[d] == al
+                    d += 1
+                    if not e:
+                        break
+                d -= 1
+                cx = d - si
+                if cx >= 0x41:
+                    lit_open = 0
+                    si = d
+                    out += bytes([0xFE]) + struct.pack("<HB", cx, al)
+                    di = bx
+                    continue
+                di = bx
+            found = False
+            while True:                          # nextcand
+                cx = si - di
+                if cx == 0:
+                    break
+                hit = False
+                while cx:
+                    cx -= 1
+                    e = src[di] == al
+                    di += 1
+                    if e:
+                        hit = True
+                        break
+                if not hit:
+                    break
+                if at(best_len + si - 1) != at(best_len + di - 2):
+                    continue
+                found = True
+                break
+            if not found:
+                break
+            dx, bx = si, di
+            d = di - 1
+            s = si
+            cx = bp - si
+            while cx:
+                cx -= 1
+                e = src[s] == src[d]
+                s += 1
+                d += 1
+                if not e:
+                    break
+            ax = d - bx
+            di = bx
+            if ax >= best_len:
+                best_len, best_pos = ax, bx - 1
+        # notfound
+        cx = best_len
+        if cx <= 2:
+            if not lit_open or out[lit_hdr] == 0xBF:
+                lit_hdr = len(out)
+                out.append(0x80)
+            out[lit_hdr] += 1
+            out.append(src[si])
+            si += 1
+            lit_open = 1
+        else:
+            if cx <= 0x0A and si - best_pos <= 0xFFF:
+                ax = si - best_pos
+                out += bytes([((cx - 3) << 4) + (ax >> 8), ax & 0xFF])
+            elif cx > 0x40:
+                out += bytes([0xFF]) + struct.pack("<HH", best_len, best_pos)
+            else:
+                out += bytes([(cx - 3) | 0xC0]) + struct.pack("<H", best_pos)
+            si += best_len
+            lit_open = 0
+        if si >= bp:
+            break
+    out.append(0x80)
+    return bytes(out)
 
 
 def levels(pc: bytes, host: bool = False) -> bytes:
@@ -119,6 +233,69 @@ def levels(pc: bytes, host: bool = False) -> bytes:
             slot[4096:4096 + MON * NMON] = mons
         out += slot
     return bytes(out)
+
+
+def export(save: bytes, savelv: bytes) -> bytes:
+    """(step N7e) the card's SAVE.DAT and SAVELV.DAT as the PC's EOBDATA.SAV"""
+    if len(save) < SIZE or len(savelv) < 12 * SLOT:
+        raise SystemExit("nsave: SAVE.DAT %d bytes, SAVELV.DAT %d: not the card's saved game" % (len(save), len(savelv)))
+    s = swap(bytearray(save[:SIZE]))
+    saved = struct.unpack_from("<H", s, CHAR * NCHAR + 8)[0]
+    image = bytearray(12 * LSTATE)
+    for n in range(12):
+        if saved & (1 << n):
+            slot = savelv[n * SLOT:(n + 1) * SLOT]
+            packed = compress_lcw(slot[:4096])
+            if len(packed) > PACKED:                # (PackLevelState's "Map compression failure")
+                raise SystemExit("nsave: level %d's walls pack to %d bytes, more than 4B0h" % (n + 1, len(packed)))
+            mons = bytearray(slot[4096:4096 + MON * NMON])
+            for i in range(NMON):
+                for off, w, k in MON_FIELDS:
+                    for j in range(k):
+                        a = MON * i + off + w * j
+                        mons[a:a + w] = mons[a:a + w][::-1]
+            image[n * LSTATE:n * LSTATE + len(packed)] = packed
+            image[n * LSTATE + PACKED:n * LSTATE + PACKED + MON * NMON] = mons
+    out = bytearray()
+    at = 0
+    for name, o, size in PC_BLOCKS:
+        if name == "levels":
+            out += image
+        else:
+            out += s[at:at + size]
+            at += size
+    return bytes(out)
+
+
+def same_save(a: bytes, b: bytes) -> list[str]:
+    """(step N7e) where two PC saves differ, as the PC reads them: each block's bytes, but a level slot's walls up to
+    its stream's end (what the reader takes) and its monsters; only the slots gSavedLevels has"""
+    sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools" / "re"))
+    import wwfmt
+    out = []
+    for name, o, size in PC_BLOCKS:
+        if name != "levels":
+            k = [i for i in range(size) if a[o + i] != b[o + i]]
+            if k:
+                out.append("%s: %d bytes from +%X" % (name, len(k), k[0]))
+            continue
+        sa, sb = (struct.unpack_from("<H", x, 0x5B2 + 8)[0] for x in (a, b))
+        for n in range(12):
+            if not (sa | sb) & (1 << n):
+                continue
+            pa, pb = (x[o + n * LSTATE:o + n * LSTATE + PACKED] for x in (a, b))
+            wa = wwfmt.lcw(pa, 4096)
+            if wa != wwfmt.lcw(pb, 4096):
+                out.append("level %d: the walls" % (n + 1))
+            else:
+                k = len(compress_lcw(wa))           # (both the PC's encoder's stream, to its end)
+                if pa[:k] != pb[:k]:
+                    out.append("level %d: the walls' stream" % (n + 1))
+            ma, mb = (x[o + n * LSTATE + PACKED:o + n * LSTATE + PACKED + MON * NMON] for x in (a, b))
+            if ma != mb:
+                out.append("level %d: monsters %s" % (n + 1, ",".join(str(i) for i in range(NMON)
+                                                                     if ma[MON * i:MON * (i + 1)] != mb[MON * i:MON * (i + 1)])))
+    return out
 
 
 def new_state() -> bytearray:
@@ -192,9 +369,43 @@ def main(argv) -> int:
             print("nsave: the import does not reverse")
             return 1
         changed = sum(a != b for a, b in zip(s, native))
-        print("nsave: %s: %d bytes of state, %d of them in other places on the CoCo; the reverse is the PC's"
-              % (argv[2], len(s), changed))
+        back = export(bytes(native), levels(pc))
+        diff = same_save(pc, back)
+        if diff:
+            print("nsave: the export of the import differs: " + "; ".join(diff))
+            return 1
+        print("nsave: %s: %d bytes of state, %d of them in other places on the CoCo; the reverse is the PC's, and the "
+              "export of the card's files the PC's save" % (argv[2], len(s), changed))
         return 0
+    if what == "export" and len(argv) == 5:
+        Path(argv[4]).write_bytes(export(Path(argv[2]).read_bytes(), Path(argv[3]).read_bytes()))
+        return 0
+    if what == "lcw" and len(argv) >= 3:
+        sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools" / "re"))
+        import wwfmt
+        seen, bad, lvls = set(), 0, set()
+        for f in argv[2:]:
+            d = Path(f).read_bytes()
+            base, n = (0x214A, 12) if len(d) == 0x814D else (0, len(d) // LSTATE)
+            for k in range(n):
+                slot = d[base + k * LSTATE:base + k * LSTATE + PACKED]
+                if not any(slot) or slot in seen:
+                    continue
+                seen.add(slot)
+                try:
+                    walls = wwfmt.lcw(slot, 4096)
+                except (IndexError, struct.error):
+                    continue
+                if len(walls) != 4096:
+                    continue
+                lvls.add(k + 1)
+                enc = compress_lcw(walls)
+                if slot[:len(enc)] != enc:
+                    bad += 1
+                    print("nsave: %s level %d: the encoder's stream differs" % (f, k + 1))
+        print("nsave: %d packed slots (levels %s), %d the encoder's" % (len(seen), ",".join(map(str, sorted(lvls))),
+                                                                         len(seen) - bad))
+        return 1 if bad or not seen else 0
     print(__doc__)
     return 2
 
