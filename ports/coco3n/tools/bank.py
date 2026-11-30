@@ -29,6 +29,7 @@ BANKS = ((0x2A, 0x2000, 0x3800, 0x4000), (0x29, 0x4000, 0x4000, 0x4900), (0x28, 
 
 
 PROGRAM, CONSTANT = 0xE000, 0xFE00     # the program (src/kern/n1.link) and the constant page above it
+VECTORS = 0xFEEE                       # the vectors' jumps (src/rules/rcom.asm r_boot: $FEF4, $FEF7)
 
 
 def segments(b: bytes):
@@ -63,6 +64,14 @@ def main(argv) -> int:
         if not bank:
             if 0x2000 <= a < 0x6000:
                 raise SystemExit("bank: a segment at $%04X is in no bank's code range" % a)
+            if a >= CONSTANT:               # (step N8a) the constant page's code: src/kern/snd.asm, below the vectors
+                if a + len(d) > VECTORS:
+                    raise SystemExit("bank: the constant page's code runs to $%04X, into the vectors' jumps at $%04X"
+                                     % (a + len(d) - 1, VECTORS))
+                print("bank: the constant page's code at $%04X to $%04X (%d bytes free below $%04X)"
+                      % (a, a + len(d) - 1, VECTORS - a - len(d), VECTORS))
+                keep.append((a, d))
+                continue
             if a >= PROGRAM and a + len(d) > CONSTANT:
                 raise SystemExit("bank: the program at $%04X runs to $%04X, past $%04X (the constant page: the "
                                  "vectors' jumps, src/kern/n1.asm)" % (a, a + len(d) - 1, CONSTANT))
@@ -78,7 +87,7 @@ def main(argv) -> int:
             raise SystemExit("bank: block %02X is not empty at $%04X" % (blk, a))
         img[o:o + len(d)] = d
         used[blk] += len(d)
-    end = max((a + len(d) for a, d in keep if a >= PROGRAM), default=PROGRAM)
+    end = max((a + len(d) for a, d in keep if PROGRAM <= a < CONSTANT), default=PROGRAM)
     print("bank: the program at $%04X to $%04X (%d bytes free below $%04X)" % (PROGRAM, end - 1, CONSTANT - end, CONSTANT))
     out = b"".join(bytes([0]) + len(d).to_bytes(2, "big") + a.to_bytes(2, "big") + d for a, d in keep)
     out += bytes([0xFF, 0, 0]) + entry.to_bytes(2, "big")

@@ -43,6 +43,7 @@
         SECTION uitext
         EXPORT  pinit,ptick,pnew,pold,pshoff,pshon
         IMPORT  kkey
+        IMPORT  sbusy,sfree
         IMPORT  uion,uband,pcut
 
 SCR             EQU     $6000
@@ -177,13 +178,9 @@ ptick   bsr     stick
 @l      ldb     #1
         bra     pdisp
 
-* stick: the right port's axes to p_jx, p_jy (the sound's mux off while the DAC is busy)
-stick   lda     $FF23
-        anda    #$F7
-        sta     $FF23
-        lda     $FF03                   SEL2 = 0: the right port
-        anda    #$F7
-        sta     $FF03
+* stick: the right port's axes to p_jx, p_jy (the sound's mux off while the DAC is busy; step N8a, src/kern/snd.asm
+* sbusy and sfree: the sound's DAC kept meanwhile and given back)
+stick   jsr     sbusy                   (step N8a: the sound's DAC held, the sound off, SEL2 = 0: the right port)
         lda     $FF01                   SEL1 = 0: X
         anda    #$F7
         sta     $FF01
@@ -200,9 +197,9 @@ stick   lda     $FF23
         cmpa    p_ry
         beq     @y1
         sta     p_ry
-        rts
+        jmp     sfree
 @y1     sta     p_jy
-        rts
+        jmp     sfree                   (the sound's DAC back, the mux to it, the sound on)
 
 * adc: A = the selected axis, 0 to 63, by successive approximation on the 6-bit DAC ($FF20 bits 7 to 2,
 * the comparator in $FF00 bit 7)

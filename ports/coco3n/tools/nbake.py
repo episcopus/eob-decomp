@@ -360,15 +360,16 @@ class Sprites:
         self.index[key] = len(self.data) - 1
         return self.index[key]
 
-    def place(self):
+    def place(self, cap=None):
         """each sprite's page and offset: the largest first, each into the first page it fits in (no
-        sprite crosses a page)"""
+        sprite crosses a page); `cap` (step N8a): {page: bytes} a page may hold less"""
+        cap = cap or {}
         self.pages = []
         order = sorted(range(len(self.data)), key=lambda i: -len(self.data[i][0]))
         for i in order:
             b = self.data[i][0]
             for k, pg in enumerate(self.pages):
-                if len(pg) + len(b) <= PAGE:
+                if len(pg) + len(b) <= cap.get(k, PAGE):
                     break
             else:
                 self.pages.append(bytearray())
@@ -760,6 +761,11 @@ RESERVED = {
 }
 # the physical blocks a level's native blocks and sprites may take, in order: below the tables (but the rules'), then
 # the window's that it leaves, from the last down
+# (step N8a) the dungeon's sound player (src/kern/sndp.asm) lives in the pool's last page from SND_ROOM: no level fills
+# that page further (level 11 fills it to $0D44, the most). The kernel's loadlvl reads 7 sectors of the page (to
+# SND_READ, n1.asm SND_ROOMS), so a pack that fills the page carries the player's first bytes up to there (its code,
+# never its variables: cmd_levels from SOUND.BIN), and they are read again as they were
+SND_PAGE, SND_ROOM, SND_READ = 0x19, 0x0D44, 0x0E00
 FREE_PAGES = ([k for k in range(0x00, PHYS_LEVEL) if k not in RESERVED]
               + list(range(PHYS_WIN + WIN_MAX - 1, PHYS_WIN - 1, -1)))
 assert not set(RULES_PAGES) - set(RESERVED) and not set(FREE_PAGES) & set(RESERVED)
@@ -1049,6 +1055,8 @@ def pack_blocks(blocks: list[bytes], level: bytes, win: bytes, sprites=None):
     if len(out) > room:
         raise SystemExit("nbake: the blocks need %d pages, more than %d" % (len(out), room))
     phys = FREE_PAGES[:len(out)]
+    if SND_PAGE in phys and any(out[phys.index(SND_PAGE)][SND_ROOM:]):
+        raise SystemExit("nbake: the blocks fill page %02X past $%04X, the sound player's (step N8a)" % (SND_PAGE, SND_ROOM))
     for k in range(2):
         out.append(level[k * PAGE:(k + 1) * PAGE])
         phys.append(PHYS_LEVEL + k)
@@ -1079,6 +1087,8 @@ class Baked:
         self.screen = npal.convert_play(play, lv.cols, self.top, self.bottom, self.view)
         self.cell, self.dir = start_cell(lv)
         self.nat_pages = (len(self.nat.data) + BLOCKS_PER_PAGE - 1) // BLOCKS_PER_PAGE
+        # (step N8a) the sound's player sits at the top of SND_PAGE: the sprites' page that falls there holds less
+        self.decor.sp.place(cap={FREE_PAGES.index(SND_PAGE) - self.nat_pages: SND_ROOM})
 
     def image(self):
         level, pimg, sym, nlists = level_image(self.lv, self.bg, self.pieces, self.cell, self.dir, self.top,
@@ -1425,6 +1435,17 @@ def bake_level(n: int):
     return image(out, phys) + b.tail, sym, npcs
 
 
+def sound_head(path: Path) -> bytes:
+    """(step N8a) SOUND.BIN's bytes from SND_ROOM to SND_READ in the page (src/kern/sndp.asm, at $6000 + SND_ROOM)"""
+    b = path.read_bytes()
+    i, img = 0, bytearray(PAGE)
+    while b[i] == 0:
+        n, at = int.from_bytes(b[i + 1:i + 3], "big"), int.from_bytes(b[i + 3:i + 5], "big")
+        img[at - 0x6000:at - 0x6000 + n] = b[i + 5:i + 5 + n]
+        i += 5 + n
+    return bytes(img[SND_ROOM:SND_READ])
+
+
 def cmd_levels(a) -> int:
     """LEVELS.PAK: an index sector (for level n, at byte 2n, the sector its pack starts at, big-endian,
     from the file's first), then the twelve packs; every level's symbols must be level 1's (the engine
@@ -1466,9 +1487,13 @@ def cmd_levels(a) -> int:
     print("nbake: the portals' pictures, %d levels, %d KB, in NPCS.BIN from sector %d"
           % (sum(1 for _, _, d in res if "portal" in d), len(pbody) // 1024, first))
     index, body = bytearray(512), bytearray()
+    snd = sound_head(Path(a.out).parent / "SOUND.BIN")
     for n, (pack, sym, _) in enumerate(res, 1):
         if sym != res[0][1]:
             raise SystemExit("nbake: level %d's tables are not where level 1's are" % n)
+        if SND_PAGE in pack[1:1 + pack[0]]:     # (step N8a) the player's first bytes in the sector loadlvl reads
+            o = 512 + pack[1:1 + pack[0]].index(SND_PAGE) * PAGE
+            pack = pack[:o + SND_ROOM] + snd + pack[o + SND_READ:]
         struct.pack_into(">H", index, 2 * n, 1 + len(body) // 512)
         body += pack
     Path(a.out).write_bytes(bytes(index) + bytes(body))
@@ -1498,8 +1523,8 @@ def cmd_level(a) -> int:
     for k, pg in ui:
         blocks.append(pg)
         phys.append(k)
-    for k in START_RULES:           # the rules' banks, empty: tools/bank.py writes them (tools/nrules.py map)
-        blocks.append(bytes(PAGE))
+    for k in START_RULES + [SND_PAGE]:   # the rules' banks and (step N8a) the sound's player's, empty: tools/bank.py
+        blocks.append(bytes(PAGE))       # writes them (tools/nrules.py map; src/kern/sndp.asm)
         phys.append(k)
     (out / "START.IMG").write_bytes(image(blocks, phys))
     (out / "PARTY.BIN").write_bytes(party_bin(b.screen, lv))      # (step N7c3)

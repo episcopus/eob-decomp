@@ -126,6 +126,16 @@ void c_row_list(s8 index);
 void c_animate(void);
 u16 c_key(u8 base, u8 n);
 
+/* (step N8b) character creation's sound (src/kern/sndm.asm, cptr.c): its requests and flags in the direct page */
+#define F_SNDM 20                               /* SNDM.BIN */
+#define S_RQ (*(u8 *)0x0030)                    /* A1h the music, A2h the click, A3h silence */
+#define S_MFLAG (*(u8 *)0x0031)                 /* the music ended (WaitKeyOrPause's script flag) */
+#define S_BUSY (*(u8 *)0x0032)                  /* the stick has the DAC */
+#define S_LIVE (*(u8 *)0x0033)                  /* the mixer installed */
+void c_snd_on(void);
+void c_snd_off(void);
+void c_snd(u8 req);
+
 /* cptr.c (bank 15, step N7d4) */
 u16 c_pointer(void);
 void c_phide(void);

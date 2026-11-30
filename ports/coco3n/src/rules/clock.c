@@ -424,6 +424,9 @@ void r_damage(u8 who, s16 amount)
         rec->mE2 = 0;
         rec->effectFlags &= ~4L;
         rec->status &= 1;
+        r_play(0x16);
+    } else {
+        r_play(0x15);
     }
     if (rec->mDF > 0) {
         rec->mDF = (s8)(rec->mDF - amount);

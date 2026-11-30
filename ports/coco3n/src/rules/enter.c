@@ -24,6 +24,7 @@ void r_enter(void)
     r_w9a1 = 0x0F;
 #endif
     *K_TICKS = 1;
+    r_amb_tick = 1 + (u32)(r_roll(1, 10, 3) * 0x12);   /* (step N8a) RunMapLoop's first: gNextRandomSoundTick */
     *K_CLK = 2;                                 /* (the kernel's RAM there is not cleared at boot) */
     *K_STEP = 0;
     r_clock();

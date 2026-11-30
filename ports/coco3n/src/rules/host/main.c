@@ -104,15 +104,63 @@ void r_now(void)
 
 /* (step N6d) the sounds the port played in the record's call, and the clock after each (Z records): a sound of the
    rules' takes the next of its number, else the clock at the call's end */
-static int snd_n, snd_k, snd_s[64];
+static int snd_n, snd_k, snd_s[64], snd_kind[64], snd_cell[64];
 static u32 snd_t[64];
+
+/* (step N8a) the songs the rules asked the player for (sound.c k_snd), for level D: in order, the driver sound and its
+   distance */
+int h_snd_n;
+u8 h_snd_s[64], h_snd_d[64];
+
+void h_snd(u8 song, u8 dist)
+{
+    if (h_snd_n < 64) {
+        h_snd_s[h_snd_n] = song;
+        h_snd_d[h_snd_n++] = dist;
+    }
+}
+
+/* (step N8a) the rules' calls of PlaySound (kind 0) and PlaySoundAtCell (1), with the cell, in the record's run: they
+   must be the PC's (its Z records), in order */
+static int hc_n, hc_kind[64], hc_sound[64], hc_cell[64];
+
+void h_call(u8 kind, u8 sound, s16 cell)
+{
+    if (hc_n < 64) {
+        hc_kind[hc_n] = kind;
+        hc_sound[hc_n] = sound;
+        hc_cell[hc_n++] = cell;
+    }
+}
+
+static int snd_same(char *what, size_t n, char f)
+{
+    int i;
+
+    for (i = 0; i < hc_n || i < snd_n; i++) {
+        if (i >= hc_n || i >= snd_n || hc_kind[i] != snd_kind[i] || hc_sound[i] != snd_s[i] || hc_cell[i] != snd_cell[i]) {
+            snprintf(what, n, "W %c: sound call %d: %s %d at %d, the port's %s %d at %d", f, i,
+                     i < hc_n ? (hc_kind[i] ? "AtCell" : "PlaySound") : "none", i < hc_n ? hc_sound[i] : -1,
+                     i < hc_n ? hc_cell[i] : -1, i < snd_n ? (snd_kind[i] ? "AtCell" : "PlaySound") : "none",
+                     i < snd_n ? snd_s[i] : -1, i < snd_n ? snd_cell[i] : -1);
+            return 0;
+        }
+    }
+    return 1;
+}
 
 void r_sound_now(u8 sound)
 {
-    while (snd_k < snd_n && snd_s[snd_k] != sound) {
-        snd_k++;
+    int k = snd_k;
+
+    while (k < snd_n && snd_s[k] != sound) {
+        k++;
     }
-    k_ticks = snd_k < snd_n ? snd_t[snd_k++] : lv_ticks_after;
+    if (k < snd_n) {                            /* (step N8a: the clock only from the PC's sound of that number; a
+                                                   check that is not level D's, the clock test, has none) */
+        k_ticks = snd_t[k];
+        snd_k = k + 1;
+    }
 }
 
 /* (step N7a) the clock as the port's AgeCharTimers and AdvanceCharTimers started in the record's call (G records: the
@@ -140,6 +188,7 @@ void k_view(u8 frames)
 {
     (void)frames;
     k_view_now();
+    r_play_def(0);                              /* (step N8a) DrawViewFrame's PlaySoundDefault(0) */
 }
 
 void k_wait(u8 frames)
@@ -815,6 +864,8 @@ static void lv_monsters(const char *file, long line, char *s)
 {
     char f, what[240];
     int a[11], cell, dir, panel, region, sel, vd, vd2, cnt, cnt2, n, k, i;
+
+    hc_n = 0;                                   /* (step N8a) the sounds of this record's run */
     unsigned seed, seed2;
     char *vc, *mz, *fl, *mo, *st, *tk, *e1, *mo2, *st2, *e2, *tx, *ff, *hd, *mz2, *ff2, *hd2, *cm;
     static u8 cs1[CS_SIZE], cs2[CS_SIZE];
@@ -993,7 +1044,9 @@ static void lv_monsters(const char *file, long line, char *s)
     k_ended = 0;
     r_srand((u16)(seed >> 16), (u16)seed);
     if (f == 'U') {
+        r_quiet = (u8)a[1];                     /* (step N8a) gQuietMonsterUpdate as the PC had it */
         r_update_monsters((s8)a[0]);
+        r_quiet = 0;
     } else if (f == 'A') {
         r_alert_all();
     } else if (f == 'I') {
@@ -1275,6 +1328,11 @@ static void lv_monsters(const char *file, long line, char *s)
         return;
     }
     lv_same[kx]++;
+    if (!snd_same(what, sizeof what, f)) {      /* (step N8a) the sounds, a kind of their own */
+        lv_differ(file, line, 12, what);
+        return;
+    }
+    lv_same[12]++;
 }
 
 /* the token after s's first space, s cut there (0 when there is none) */
@@ -1618,8 +1676,12 @@ static void lv_line(const char *file, long line, char *s)
         unsigned long t;
         int so;
 
-        if (sscanf(s, "Z %d %lu", &so, &t) == 2 && snd_n < 64) {
+        int kd = 0, ce = 0;
+
+        if (sscanf(s, "Z %d %lu %d %d", &so, &t, &kd, &ce) >= 2 && snd_n < 64) {
             snd_s[snd_n] = so;
+            snd_kind[snd_n] = kd;
+            snd_cell[snd_n] = ce;
             snd_t[snd_n++] = (u32)t;
         }
     } else if (s[0] == 'Y') {                   /* (step N6c) the clock as the port's LoadLevel started */

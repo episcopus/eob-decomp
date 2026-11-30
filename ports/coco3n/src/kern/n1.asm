@@ -21,7 +21,7 @@
 *   $1F00-$1F9B  the party's character information (inv.inc INFO); $1FA0-$1FA6 the camp menu's (menu.inc)
 *   $1FA7-$1FA8  mrules' return (step N5g); $1FC0-$1FFF  a message from the rules (src/rules/rules.inc K_MBUF,
 *                k_msg); $1FA9-$1FAA a key for the rules (step N5b7: inv.asm pkey), $1FAB-$1FAC the effects' page's
-*                routine kfxj jumps to (K_FXJ); $1FAD to $1FAF free
+*                routine kfxj jumps to (K_FXJ); $1FAD a move blocked (K_BLOCKED, step N8a); $1FAE, $1FAF free
 *   $2000-$5FFF  the level's tables (physical $20, $21); while the interface draws, $2000 the interface's
 *                data page (PHYS_UI) with its banked code at $3800 (text.asm, ptr.asm), $4000 the
 *                inventory's page (PHYS_UIC, $29: inv.asm and its data, mapped by bank) or a shape's page
@@ -53,6 +53,10 @@
         INCLUDE inv.inc                 the inventory's RAM (inv.asm)
         INCLUDE menu.inc                the camp menu's RAM (menu.asm)
         INCLUDE rules.inc               the rules' banks and state (CMOC's C, step N5a)
+SND_PAGE        EQU     $19             (step N8a) the sound's player: src/kern/snd.inc
+SND_BORDER      EQU     $6D44
+K_BLOCKED       EQU     $1FAD           MoveBlocked's sound asked for (src/rules/kern.c r_press)
+SND_ROOMS       EQU     7               the sectors of SND_PAGE a level's pack fills (tools/nbake.py SND_ROOM)
 
         SECTION code
         EXPORT  start
@@ -202,6 +206,8 @@ start   orcc    #$50
         inca
         sta     $FFA6
         lbsr    lsave                   the saved game into the state (step N5b)
+        ldx     #R_CALIB                (step N8b) the timer measured, the sound's state (src/rules/rcom.asm calib)
+        lbsr    rcall
         ldx     #R_TITLE                (step N7d1) the title's menu, before the first level: the start's banks read
         lbsr    rcall                   into the level's pool (src/rules/startc.c r_title, title.c)
         lda     #PHYS_STATE             (step N7e) the game's place from the state's header (state.h struct GameHdr at
@@ -417,7 +423,8 @@ step    andb    #3
         std     <cell
         ldx     #m_step                 MoveParty's new line
         bra     say
-@no     ldx     #m_block                MoveBlocked's message
+@no     inc     K_BLOCKED               (step N8a: its sound, the rules' r_press)
+        ldx     #m_block                MoveBlocked's message
 * say: X = a message to the message window (ui.asm umsg); the block window then holds nothing known
 say     inc     H_MSG
         lbsr    umsg
@@ -492,7 +499,10 @@ loadlvl sta     <want
         sta     BWINREG
         ldx     #BWIN
         ldb     #16
-        lbsr    ide_read
+        cmpa    #SND_PAGE               (step N8a: the sound's player above SND_ROOMS sectors)
+        bne     @r
+        ldb     #SND_ROOMS
+@r      lbsr    ide_read
         bcs     lfail
         ldd     <ide_lba+1              16 sectors on (the loop adds the 16th)
         addd    #15
@@ -575,11 +585,9 @@ vsync   ldd     <H_FRAMES
         beq     @w
         rts
 
-* irq: the vertical border. The level's registers back above the split, the screen asked for shown,
-* the timer started for the split, a frame counted. SPLIT_LINES puts firq's writes in line 121 (the
-* guard lines are 120 to 123): measured in MAME (lua/n1.lua's taps, docs/PLAN.md section 4.1), a count
-* of 183 wrote line 124, 186 lines after the border.
-SPLIT_LINES     EQU     180
+* irq: the vertical border. The level's registers back above the split, the screen asked for shown, the GIME's timer
+* (step N8a, src/kern/snd.asm: the split and the sound on one timeline) checked and wrapped, a frame counted; then the
+* sound's player works out the next frame (src/kern/sndp.asm, its block in the block window's slot meanwhile)
 irq     lda     $FF92                   acknowledge
         ldd     <flipto
         lbeq    @nf
@@ -607,30 +615,17 @@ irq     lda     $FF92                   acknowledge
         std     ,u++
         ldd     ,x++                    (the ten after the six shared: tools/npal.py NSHARED)
         std     ,u++
-        ldd     #SPLIT_LINES
-        stb     $FF95                   LSB first: writing the MSB starts the count with both
-        sta     $FF94
         ldd     <H_FRAMES
         addd    #1
         std     <H_FRAMES
-        rti
-
-* firq: the timer, at the split. The interface's registers; the timer stopped until the next border.
-firq    pshs    d,x,u
-        lda     $FF93                   acknowledge
-        ldu     #palb+NSHARED
-        pulu    d,x
-        std     $FFB0+NSHARED
-        stx     $FFB2+NSHARED
-        pulu    d,x
-        std     $FFB4+NSHARED
-        stx     $FFB6+NSHARED
-        pulu    d
-        std     $FFB8+NSHARED           the tenth, $FFBF (the six shared: tools/npal.py NSHARED)
-        clra                            the timer stopped: a count of 0, LSB first
-        sta     $FF95
-        sta     $FF94
-        puls    d,x,u
+        lda     BWINREG
+        anda    #$3F
+        pshs    a
+        lda     #SND_PAGE
+        sta     BWINREG
+        jsr     SND_BORDER
+        puls    a
+        sta     BWINREG
         rti
 
 * rcall: X = an entry of the rules (rules.inc R_), the arguments on the stack as CMOC takes them (words, the first

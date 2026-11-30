@@ -196,6 +196,7 @@ void r_use_item(u8 who, u8 slot, s16 field)
         if (result == 0) {
             result = -1;
         }
+        r_play(0x20);
         break;
     case 2:
         result = r_throw_item(who, slot, field);
@@ -284,6 +285,7 @@ static void level_up(u8 who, u8 cls, u8 slot)
     r_redraw(who);
     k_msg(s_gained_pre);
     r_name_msg(who, s_gained);
+    r_play(0x17);
 }
 
 /* AddExperience (0DE8:0B45): the share split among the member's classes; a class whose total passes its next

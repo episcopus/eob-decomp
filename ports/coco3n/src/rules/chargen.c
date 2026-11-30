@@ -155,6 +155,7 @@ void c_icon2(u8 index)
 void c_flash(u8 index)
 {
     c_icon(index, 1);
+    c_snd(2);                                   /* (step N8b) PlaySound(4Ch) */
     t_frames(5);
     c_icon(index, 0);
 }
@@ -252,6 +253,10 @@ u16 c_key(u8 base, u8 n)
     u8 code, i;
     const u8 *r;
 
+    if (S_MFLAG == 1) {                         /* (step N8b) WaitKeyOrPause: the music ended, again */
+        S_MFLAG = 0;
+        c_snd(1);
+    }
     t_frame();
     key = t_key();
     if (key == 0) {
@@ -576,6 +581,8 @@ u8 c_party(void)
     }
     CV->ticks0 = TV->ticks;
     c_prompt();
+    c_snd_on();                                 /* (step N8b) PlaySound(14h): the music */
+    c_snd(1);
     flag = 0;
     do {
         c_row_list((s8)(CV->member + 6));
@@ -626,6 +633,7 @@ u8 c_party(void)
         }
     } while (flag == 0);
     c_flash(0x0F);
+    c_snd_off();
     c_entering();
     r_give_start();
     r_give_books();

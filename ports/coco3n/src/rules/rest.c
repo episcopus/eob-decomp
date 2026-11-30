@@ -59,13 +59,15 @@ static void hours_panel(s16 hours, u8 draw)
     k_wait(10);
 }
 
-/* AreMonstersNear: objects 0 and 1 updated (quietly: their sounds, N8), then one within a step of the party */
+/* AreMonstersNear: objects 0 and 1 updated (quietly: no moves' sounds), then one within a step of the party */
 static u8 near(void)
 {
     u8 i;
 
+    r_quiet = 1;                                /* gQuietMonsterUpdate */
     r_update_monsters(0);
     r_update_monsters(1);
+    r_quiet = 0;
     for (i = 0; i < 30; i++) {
         if (r_distance(r_party_cell, r_mons[i].cell) < 2) {
             k_msg(s_near);

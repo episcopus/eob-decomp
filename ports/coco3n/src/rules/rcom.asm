@@ -3,12 +3,13 @@
 * the far stubs (build/n1/rules/rtab.asm). CMOC's convention throughout: the arguments on the stack as words, the
 * first on top, popped by the caller; the answer in D; X, Y and D changed, U kept.
 
+        INCLUDE snd.inc                 (step N8a) the sound's direct page
         INCLUDE rules.inc
         INCLUDE kern.inc                the kernel's addresses (tools/nrules.py kinc, from build/n1/n1.map)
         INCLUDE level.inc               the level's tables (tools/nbake.py: L_PALTOP)
 
         SECTION com_code
-        EXPORT  farcall,_k_msg,_k_pointer,_k_items,_k_end,_k_view_now,_r_boot,_k_spell_panel,_k_spell_unpanel,MUL168
+        EXPORT  farcall,_k_msg,_k_pointer,_k_items,_k_end,_k_view_now,_r_boot,_r_calib,_k_spell_panel,_k_spell_unpanel,MUL168
         EXPORT  _k_camp,_k_blocks,_k_mread,_k_fx,_k_clrview,_k_mask,_k_pointer_off,_k_pointer_on,_k_rsec,_k_wsec,_k_pcopy
 
 * farcall: X = an entry of a switched bank's head, B = that bank (its physical block). On the stack, the caller's
@@ -75,6 +76,158 @@ _k_end  ldx     #0
 * shown (src/kern/n1.asm draw), through kserv
 _k_view_now ldy #draw
         jmp     kserv
+
+* mulc1: D = C1 (CAL1) * B; mulx: D = X * B (X under 4096)
+mulc1   ldx     <CAL1
+mulx    pshs    b,x
+        lda     2,s                     the low byte
+        mul
+        pshs    d
+        lda     3,s                     the high byte
+        ldb     2,s
+        mul
+        tfr     b,a
+        clrb
+        addd    ,s++
+        leas    3,s
+        rts
+
+* cnt8: X = the timer's expiries at a count of B through 8 frames of the vertical border (it reloads itself)
+cnt8    stb     $FF95
+@w      lda     $FF92                   a border
+        bita    #$08
+        beq     @w
+        clr     $FF94                   (the count from here)
+        ldx     #0
+        ldb     #8
+@l      lda     $FF93
+        bita    #$20
+        beq     @v
+        leax    1,x
+@v      lda     $FF92
+        bita    #$08
+        beq     @l
+        decb
+        bne     @l
+        clr     $FF95
+        clr     $FF94
+        rts
+
+* r_calib (step N8b): calib, from the kernel's boot before the start (its music needs the timer's measure)
+_r_calib
+        lbra    calib
+
+* calib (step N8a): the sound's direct page and the DAC from nothing, and the GIME's timer measured for its timeline
+* (src/kern/snd.asm): the expiries through 8 frames of the vertical border at counts of 1 and 6, polled with the
+* interrupts masked: C1 (1 + k) and C6 (6 + k) are both 8 frames of lines for the right k (the lines the timer
+* counts beyond its count: 0 to 3, the nearest pair), F their mean / 8; then the counts the lists use (sndp.asm)
+calib   ldx     #0                      the direct page below ide.asm's
+@z      clr     ,x+
+        cmpx    #$78
+        blo     @z
+        lda     #$7C                    the GIME's interrupts on (the CPU's masked), polled
+        sta     $FF90
+        clr     $FF91                   the timer counts lines
+        lda     #$08
+        sta     $FF92
+        lda     #$20
+        sta     $FF93
+        lda     $FF92
+        lda     $FF93
+        ldb     #6
+        lbsr    cnt8
+        stx     <CAL6
+        ldb     #1
+        lbsr    cnt8
+        stx     <CAL1
+        clr     $FF92
+        clr     $FF93
+        lda     $FF92
+        lda     $FF93
+        ldd     #$7FFF
+        std     <s_lp                   (the best difference so far: a scratch word)
+        clrb
+@k      stb     <s_n                    (the k tried)
+        incb
+        lbsr    mulc1                   C1 * (1 + k)
+        std     <s_ph
+        ldb     <s_n
+        addb    #6
+        ldx     <CAL6
+        lbsr    mulx                    C6 * (6 + k)
+        subd    <s_ph
+        bpl     @a
+        coma
+        comb
+        addd    #1
+@a      cmpd    <s_lp
+        bhs     @nk
+        std     <s_lp
+        lda     <s_n
+        sta     <s_k
+@nk     ldb     <s_n
+        incb
+        cmpb    #4
+        blo     @k
+        ldb     <s_k
+        incb
+        lbsr    mulc1
+        std     <s_ph
+        ldb     <s_k
+        addb    #6
+        ldx     <CAL6
+        lbsr    mulx
+        addd    <s_ph                   16 frames of lines
+        addd    #8
+        lsra
+        rorb
+        lsra
+        rorb
+        lsra
+        rorb
+        lsra
+        rorb                            F
+        pshs    d
+        subd    #258                    the wrap: F - 258 lines
+        subb    <s_k
+        stb     <s_wrap
+        puls    d
+        lslb                            F in 12.4
+        rola
+        lslb
+        rola
+        lslb
+        rola
+        lslb
+        rola
+        std     <s_f16
+        lda     #3
+        suba    <s_k
+        sta     <s_c3
+        lda     #78
+        suba    <s_k
+        sta     <s_c78
+        lda     #180
+        suba    <s_k
+        sta     <s_c180
+        ldd     #$FFFF                  nothing asked for, nothing sounding, the first border starts the timeline
+        std     <S_REQ
+        clr     <s_n
+        clr     <s_ph
+        clr     <s_ph+1
+        clr     <s_mark
+        lda     #$82
+        sta     $FF20
+        lda     $FF01                   the DAC to the sound's output (the mux 0), the sound on
+        anda    #$F7
+        sta     $FF01
+        lda     $FF03
+        anda    #$F7
+        sta     $FF03
+        lda     $FF23
+        ora     #$08
+        sta     $FF23
+        rts
 
 * r_boot (step N5e): the last of the kernel's boot, moved out of its resident program (src/kern/n1.asm start) to make
 * it room: graphics, 200 lines of 160 bytes, 16 colours, the border black; the palettes' copies (n1.asm palt, palb:

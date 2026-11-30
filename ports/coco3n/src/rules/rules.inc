@@ -53,6 +53,8 @@ R_BOOT          EQU     $802A           r_boot(): the last of the kernel's boot 
 R_CAMP          EQU     $802D           r_camp(button): the camp menu's buttons that are the rules' (src/rules/camp.c, step N5g)
 R_FPOST         EQU     $8030           r_fpost(): the things in flight the view draws (src/rules/fly.c, step N5h)
 R_TITLE         EQU     $8033           r_title(): the start's menu, before the first level (src/rules/startc.c, step N7d1)
+R_CALIB         EQU     $8036           r_calib(): the sound's direct page, the timer measured (src/rules/rcom.asm, step N8b:
+*                                       before the start, whose music needs it)
 * (step N5h) low RAM the kernel's slot pass reads: the post of the things in flight (src/rules/fly.c), then the low
 * code (src/rules/rcom.asm lowc, copied there by r_boot): LOWC+0 build's tail (the post again when the party turned
 * or moved since, then the slot pass), LOWC+3 the slot pass's after the monsters (DrawSlotProjectiles' sprites)

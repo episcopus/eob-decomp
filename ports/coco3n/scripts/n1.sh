@@ -4,6 +4,7 @@
 #   scripts/n1.sh check     build, then boot it in headless MAME as a user would (Disk BASIC, LOADM"BOOT":EXEC), walk
 #                           (lua/n1.lua), time every redraw, and compare every screen with the baker's (tools/n1check.py)
 #   scripts/n1.sh exit      (step N7e) N7's exit test alone, on the last build and the main session's card
+#   scripts/n1.sh sound     (step N8a) the dungeon's sound alone, on the last build: every song against the model
 #   scripts/n1.sh play      build, then an XRoar window (UP forward, DOWN back, LEFT and RIGHT sideways, F1 and F2 turn;
 #                           the host's mouse is the right joystick port: the pointer, and a click on the arrows walks);
 #                           SAVE=file starts from another PC saved game, CARRY=item with that item on the pointer
@@ -28,7 +29,14 @@ build() {
   "$PY" tools/nrules.py levmon $O        # the levels' monster records, the card's eighth file (step N5g)
   "$PY" tools/nrules.py gdata $O         # the game's data the rules read, from the pinned files ($O/rules/gdata.c
                                          # and the others), and the level's addresses from level.inc (glevel.h)
-  if [ ! -f $O/LEVELS.PAK ] || [ ! -f $O/NPCS.BIN ] || [ tools/nbake.py -nt $O/LEVELS.PAK ] || [ tools/npal.py -nt $O/LEVELS.PAK ] || [ tools/nslots.py -nt $O/LEVELS.PAK ] || [ tools/nui.py -nt $O/LEVELS.PAK ]; then
+  # (step N8a) the dungeon's sound player first: a level's pack that fills its page carries its first bytes
+  "$PY" tools/nsound.py asm $O/sndd.asm
+  docker_run lwasm --6809 -fdecb -I$O -Isrc/kern -o $O/SOUND.BIN --list=$O/sndp.lst --symbols src/kern/sndp.asm
+  # (step N8b) character creation's sound: the Tandy design's streams (from ports/dos's SN.DAT) and the mixer, SNDM.BIN
+  "$PY" tools/nsound.py start $O/sndmd.asm
+  docker_run lwasm --6809 -fdecb -I$O -Isrc/kern -o $O/sndm.decb --list=$O/sndm.lst --symbols src/kern/sndm.asm
+  "$PY" tools/nsound.py pack $O/sndm.decb $O/SNDM.BIN
+  if [ ! -f $O/LEVELS.PAK ] || [ ! -f $O/NPCS.BIN ] || [ $O/SOUND.BIN -nt $O/LEVELS.PAK ] || [ tools/nbake.py -nt $O/LEVELS.PAK ] || [ tools/npal.py -nt $O/LEVELS.PAK ] || [ tools/nslots.py -nt $O/LEVELS.PAK ] || [ tools/nui.py -nt $O/LEVELS.PAK ]; then
     "$PY" tools/nbake.py levels $O/LEVELS.PAK         # (and, step N7c2, NPCS.BIN: the panels' NPC pictures)
   fi
   if [ ! -f $O/TITLE.DAT ] || [ tools/nstart.py -nt $O/TITLE.DAT ] || [ tools/nui.py -nt $O/TITLE.DAT ]; then
@@ -47,7 +55,8 @@ build() {
     lwasm --6809 -fobj -I$O -Isrc/kern -o $O/inv.o --list=$O/inv.lst --symbols src/kern/inv.asm
     lwasm --6809 -fobj -I$O -Isrc/kern -Isrc/rules -o $O/menu.o --list=$O/menu.lst --symbols src/kern/menu.asm
     lwasm --6809 -fobj -I$O -Isrc/kern -Isrc/rules -o $O/fx.o --list=$O/fx.lst --symbols src/kern/fx.asm
-    lwlink --format=decb --script=src/kern/n1.link --map=$O/n1.map -o $O/GAME.BIN $O/n1.o $O/ui.o $O/text.o $O/ptr.o $O/inv.o $O/menu.o $O/fx.o $O/ide.o $O/pcut.o
+    lwasm --6809 -fobj -Isrc/kern -o $O/snd.o --list=$O/snd.lst --symbols src/kern/snd.asm
+    lwlink --format=decb --script=src/kern/n1.link --map=$O/n1.map -o $O/GAME.BIN $O/n1.o $O/ui.o $O/text.o $O/ptr.o $O/inv.o $O/menu.o $O/fx.o $O/ide.o $O/pcut.o $O/snd.o
     (cd $O/rules && for c in $RULES_C; do s=/work/src/rules/\$c.c; [ -f \$s ] || s=\$c.c; cmoc --void-target $CMOC_FLAGS -I/work/src/rules -I. -S \$s; done)
     lwasm --6809 -fobj -Isrc/kern -o $O/boot1.o src/boot/boot1.asm
     lwlink --format=decb --script=src/boot/boot1.link --map=$O/boot1.map -o $O/BOOT1.BIN $O/boot1.o $O/ide.o
@@ -58,17 +67,17 @@ build() {
   "$PY" tools/nrules.py plant $O         # and split's planted faults caught
   docker_run sh -c "set -e
     for f in $RULES_C rtab; do lwasm --6809 -fobj -Isrc/rules -o $O/rules/\$f.o $O/rules/\$f.asm; done
-    lwasm --6809 -fobj -Isrc/rules -I$O/rules -I$O -o $O/rules/rcom.o src/rules/rcom.asm
+    lwasm --6809 -fobj -Isrc/rules -Isrc/kern -I$O/rules -I$O -o $O/rules/rcom.o src/rules/rcom.asm
     lwasm --6809 -fobj -Isrc/rules -I$O/rules -I$O -o $O/rules/pblit.o src/rules/pblit.asm
     lwlink --format=decb --script=$O/rules/rules.link --map=$O/rules.map -o $O/RULES.BIN -L/usr/local/share/cmoc/lib \
       $O/rules/rtab.o $O/rules/rcom.o $O/rules/pblit.o $(for c in $RULES_C; do printf '%s ' $O/rules/$c.o; done)-lcmoc-crt-void"
   "$PY" tools/nrules.py map $O
-  "$PY" tools/bank.py $O/GAME.BIN $O/START.IMG $("$PY" tools/nrules.py banks $O)
+  "$PY" tools/bank.py $O/GAME.BIN $O/START.IMG $("$PY" tools/nrules.py banks $O) 19:6000=$O/SOUND.BIN
   cat $O/PANELS.IMG $O/ENDING.IMG > $O/PANELS.BIN   # (step N7c4b) bank 12, then bank 13 (menu.asm movl 26)
   cat $O/TITLE.IMG $O/CHARGEN.IMG $O/CHARGEN2.IMG > $O/TITLE.BIN    # (step N7d2) banks 14, 15, 16 (startc.c r_title)
-  "$PY" tools/card.py image $O/CARD.IMG --file GAME.BIN=$O/GAME.BIN --file START.IMG=$O/START.IMG --file LEVELS.PAK=$O/LEVELS.PAK --file SAVE.DAT=$O/SAVE.DAT --file RULES3B.BIN=$O/RULES3B.IMG --file RULES3C.BIN=$O/RULES3C.IMG --file RULES3D.BIN=$O/RULES3D.IMG --file LEVMON.BIN=$O/LEVMON.BIN --file LEVELS.TMP=$O/LEVELS.TMP --file RULES3E.BIN=$O/RULES3E.IMG --file SAVELV.DAT=$O/LEVELS.TMP --file TESTS.BIN=$O/TESTS.IMG --file PANELS.BIN=$O/PANELS.BIN --file PANELS.DAT=$O/PANELS.DAT --file NPCS.BIN=$O/NPCS.BIN --file PARTY.BIN=$O/PARTY.BIN --file TITLE.BIN=$O/TITLE.BIN --file TITLE.DAT=$O/TITLE.DAT --file CHARGEN.DAT=$O/CHARGEN.DAT --file NEW.DAT=$O/NEW.DAT --chs $O/chs.txt
+  "$PY" tools/card.py image $O/CARD.IMG --file GAME.BIN=$O/GAME.BIN --file START.IMG=$O/START.IMG --file LEVELS.PAK=$O/LEVELS.PAK --file SAVE.DAT=$O/SAVE.DAT --file RULES3B.BIN=$O/RULES3B.IMG --file RULES3C.BIN=$O/RULES3C.IMG --file RULES3D.BIN=$O/RULES3D.IMG --file LEVMON.BIN=$O/LEVMON.BIN --file LEVELS.TMP=$O/LEVELS.TMP --file RULES3E.BIN=$O/RULES3E.IMG --file SAVELV.DAT=$O/LEVELS.TMP --file TESTS.BIN=$O/TESTS.IMG --file PANELS.BIN=$O/PANELS.BIN --file PANELS.DAT=$O/PANELS.DAT --file NPCS.BIN=$O/NPCS.BIN --file PARTY.BIN=$O/PARTY.BIN --file TITLE.BIN=$O/TITLE.BIN --file TITLE.DAT=$O/TITLE.DAT --file CHARGEN.DAT=$O/CHARGEN.DAT --file NEW.DAT=$O/NEW.DAT --file SNDM.BIN=$O/SNDM.BIN --chs $O/chs.txt
   # (step N7d1) the same card with no saved game: SAVE.DAT's room, not there (the title's message, lua/n1.lua N1_TITLE0)
-  "$PY" tools/card.py image $O/CARD0.IMG --file GAME.BIN=$O/GAME.BIN --file START.IMG=$O/START.IMG --file LEVELS.PAK=$O/LEVELS.PAK --file SAVE.DAT=:10 --file RULES3B.BIN=$O/RULES3B.IMG --file RULES3C.BIN=$O/RULES3C.IMG --file RULES3D.BIN=$O/RULES3D.IMG --file LEVMON.BIN=$O/LEVMON.BIN --file LEVELS.TMP=$O/LEVELS.TMP --file RULES3E.BIN=$O/RULES3E.IMG --file SAVELV.DAT=$O/LEVELS.TMP --file TESTS.BIN=$O/TESTS.IMG --file PANELS.BIN=$O/PANELS.BIN --file PANELS.DAT=$O/PANELS.DAT --file NPCS.BIN=$O/NPCS.BIN --file PARTY.BIN=$O/PARTY.BIN --file TITLE.BIN=$O/TITLE.BIN --file TITLE.DAT=$O/TITLE.DAT --file CHARGEN.DAT=$O/CHARGEN.DAT --file NEW.DAT=$O/NEW.DAT --chs $O/chs0.txt > /dev/null
+  "$PY" tools/card.py image $O/CARD0.IMG --file GAME.BIN=$O/GAME.BIN --file START.IMG=$O/START.IMG --file LEVELS.PAK=$O/LEVELS.PAK --file SAVE.DAT=:10 --file RULES3B.BIN=$O/RULES3B.IMG --file RULES3C.BIN=$O/RULES3C.IMG --file RULES3D.BIN=$O/RULES3D.IMG --file LEVMON.BIN=$O/LEVMON.BIN --file LEVELS.TMP=$O/LEVELS.TMP --file RULES3E.BIN=$O/RULES3E.IMG --file SAVELV.DAT=$O/LEVELS.TMP --file TESTS.BIN=$O/TESTS.IMG --file PANELS.BIN=$O/PANELS.BIN --file PANELS.DAT=$O/PANELS.DAT --file NPCS.BIN=$O/NPCS.BIN --file PARTY.BIN=$O/PARTY.BIN --file TITLE.BIN=$O/TITLE.BIN --file TITLE.DAT=$O/TITLE.DAT --file CHARGEN.DAT=$O/CHARGEN.DAT --file NEW.DAT=$O/NEW.DAT --file SNDM.BIN=$O/SNDM.BIN --chs $O/chs0.txt > /dev/null
   echo "n1: $(cat $O/bake.log)"
   echo "n1: GAME.BIN $(wc -c < $O/GAME.BIN) bytes, START.IMG $(wc -c < $O/START.IMG) bytes"
 }
@@ -86,7 +95,7 @@ exitleg() {   # name input Wa Wb
   "$PY" tools/nsave.py lcw $L/a/EOBDATA.SAV $L/b/EOBDATA.SAV || return 1   # (the original's own packing)
   "$PY" tools/nsave.py import $L/a/EOBDATA.SAV $L/SAVE.DAT
   "$PY" tools/nsave.py levels $L/a/EOBDATA.SAV $L/LEVELS.TMP
-  "$PY" tools/card.py image $L/CARD.IMG --file GAME.BIN=$O/GAME.BIN --file START.IMG=$O/START.IMG --file LEVELS.PAK=$O/LEVELS.PAK --file SAVE.DAT=$L/SAVE.DAT --file RULES3B.BIN=$O/RULES3B.IMG --file RULES3C.BIN=$O/RULES3C.IMG --file RULES3D.BIN=$O/RULES3D.IMG --file LEVMON.BIN=$O/LEVMON.BIN --file LEVELS.TMP=$L/LEVELS.TMP --file RULES3E.BIN=$O/RULES3E.IMG --file SAVELV.DAT=$L/LEVELS.TMP --file TESTS.BIN=$O/TESTS.IMG --file PANELS.BIN=$O/PANELS.BIN --file PANELS.DAT=$O/PANELS.DAT --file NPCS.BIN=$O/NPCS.BIN --file PARTY.BIN=$O/PARTY.BIN --file TITLE.BIN=$O/TITLE.BIN --file TITLE.DAT=$O/TITLE.DAT --file CHARGEN.DAT=$O/CHARGEN.DAT --file NEW.DAT=$O/NEW.DAT --chs $L/chs.txt > /dev/null
+  "$PY" tools/card.py image $L/CARD.IMG --file GAME.BIN=$O/GAME.BIN --file START.IMG=$O/START.IMG --file LEVELS.PAK=$O/LEVELS.PAK --file SAVE.DAT=$L/SAVE.DAT --file RULES3B.BIN=$O/RULES3B.IMG --file RULES3C.BIN=$O/RULES3C.IMG --file RULES3D.BIN=$O/RULES3D.IMG --file LEVMON.BIN=$O/LEVMON.BIN --file LEVELS.TMP=$L/LEVELS.TMP --file RULES3E.BIN=$O/RULES3E.IMG --file SAVELV.DAT=$L/LEVELS.TMP --file TESTS.BIN=$O/TESTS.IMG --file PANELS.BIN=$O/PANELS.BIN --file PANELS.DAT=$O/PANELS.DAT --file NPCS.BIN=$O/NPCS.BIN --file PARTY.BIN=$O/PARTY.BIN --file TITLE.BIN=$O/TITLE.BIN --file TITLE.DAT=$O/TITLE.DAT --file CHARGEN.DAT=$O/CHARGEN.DAT --file NEW.DAT=$O/NEW.DAT --file SNDM.BIN=$O/SNDM.BIN --chs $L/chs.txt > /dev/null
   docker_run sh -c "chdman createhd -f -c none -i $L/CARD.IMG -o $L/CARD.chd -chs \$(cat $L/chs.txt) -ss 512 > /dev/null"
   docker_run env N1_OUT=/work/$L/shots N1_KEYS="$4" N1_EXIT="$("$PY" tools/n1check.py saves)" \
     mame coco3 -rompath /work/roms -ramsize 512K -ext multi -ext:multi:slot1 ide -ext:multi:slot4 fdc \
@@ -116,9 +125,28 @@ exitcheck() {
   return $rc
 }
 
+# (step N8a) the dungeon's sound: the model's songs (tools/nsound.py check), then a session of its own from the boot
+# (lua/n1.lua N1_SND): every reachable song asked for as the rules ask, the FIRQ's tone changes and the DAC's samples
+# against the model's (tools/nsound.py dac), a WAV of each for listening ($O/snd/song-ADDR.wav)
+soundcheck() {
+  "$PY" tools/nsound.py check || return 1
+  docker_run sh -c "chdman createhd -f -c none -i $O/CARD.IMG -o $O/CARD.chd -chs \$(cat $O/chs.txt) -ss 512 > /dev/null"
+  rm -rf $O/snd && mkdir -p $O/snd
+  docker_run env N1_OUT=/work/$O/snd N1_TITLE="ENTER" N1_PTR="$("$PY" tools/nchargen.py ptr)" N1_KEYS=" " \
+    N1_SND="$("$PY" tools/nsound.py specs)" N1_SNDT="$("$PY" tools/nsound.py taps $O/snd.lst)" N1_SNDONLY=1 \
+    mame coco3 -rompath /work/roms -ramsize 512K -ext multi -ext:multi:slot1 ide -ext:multi:slot4 fdc \
+      -flop1 /work/$O/BOOT.DSK -hard3 /work/$O/CARD.chd -video none -sound none -nothrottle -skip_gameinfo -window \
+      -nvram_directory /tmp/mame -cfg_directory /tmp/mame -homepath /tmp/mame -diff_directory /tmp/mamediff \
+      -seconds_to_run 400 -autoboot_script /work/lua/n1.lua 2>&1 | grep -v -E "^Average|^ALSA" > $O/snd.log
+  grep "^K " $O/snd/snd.txt
+  grep -q "^END SYNCS 1 " $O/snd/snd.txt || { echo "n1: the sound's timeline started again (snd.txt END)"; return 1; }
+  "$PY" tools/nsound.py dac $O/snd
+}
+
 case $what in
   build) build ;;
   exit) exitcheck ;;
+  sound) soundcheck ;;
   check)
     build
     docker_run sh -c "chdman createhd -f -c none -i $O/CARD.IMG -o $O/CARD.chd -chs \$(cat $O/chs.txt) -ss 512 > /dev/null"
@@ -174,15 +202,18 @@ case $what in
     docker_run sh -c "chdman createhd -f -c none -i $O/CARD0.IMG -o $O/CARD0.chd -chs \$(cat $O/chs0.txt) -ss 512 > /dev/null"
     rm -rf $O/title0 && mkdir -p $O/title0
     docker_run env N1_OUT=/work/$O/title0 N1_TITLE0=1 N1_PTR="$ptr" N1_SEEDAT=0x$(awk '/Symbol: _r_seed / {print $NF}' $O/rules.map) \
+      N1_SNDM="$("$PY" tools/nsound.py mixtaps $O/sndm.lst)" \
       mame coco3 -rompath /work/roms -ramsize 512K -ext multi -ext:multi:slot1 ide -ext:multi:slot4 fdc \
         -flop1 /work/$O/BOOT.DSK -hard3 /work/$O/CARD0.chd -video none -sound none -nothrottle -skip_gameinfo -window \
         -nvram_directory /tmp/mame -cfg_directory /tmp/mame -homepath /tmp/mame -diff_directory /tmp/mamediff \
-        -seconds_to_run 600 -autoboot_script /work/lua/n1.lua 2>&1 | grep -v -E "^Average|^ALSA" | tee $O/title0.log
+        -seconds_to_run 1200 -autoboot_script /work/lua/n1.lua 2>&1 | grep -v -E "^Average|^ALSA" | tee $O/title0.log
     "$PY" tools/n1check.py $O/title0 || rc=1
     grep -q "^TITLE0 ok" $O/title0/title0.txt 2>/dev/null || { echo "n1: EXIT TO DOS did not start Disk BASIC"; rc=1; }
     "$PY" tools/nchargen.py check $O/title0 || rc=1    # (step N7d2) then character creation, from the boot again
     "$PY" tools/nchargen.py golden || rc=1             # and its model against the PC's golden screens
+    "$PY" tools/nsound.py mixcheck $O/title0 || rc=1    # (step N8b) its sound against the DOS port's player
     exitcheck || rc=1                                  # (step N7e) N7's exit test
+    soundcheck || rc=1                                 # (step N8a) the dungeon's sound
     exit $rc
     ;;
   play)

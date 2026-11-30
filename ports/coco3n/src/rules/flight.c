@@ -51,6 +51,7 @@ u8 r_add_flight(s8 who, s16 item, s16 cell, s8 kind, s8 page, s8 type)
     rec->m0B = who;
     rec->m02 = 1;
     rec->fn = 0;
+    r_play(type != 7 ? 0x0B : 0x1A);
     r_post();
     return 1;
 }
@@ -127,6 +128,7 @@ static void clear_flight(struct Flight *rec)
     if (rec->active == 1) {
         G->items[rec->item].cellPos &= 3;
         r_script(rec->cell, 4);
+        r_play_def(0x12);
         r_post();
     }
     rec->active = 0;
@@ -276,6 +278,7 @@ static s8 quarter(u8 who)
 s16 r_throw_item(u8 who, u8 slot, s16 field)
 {
     if (r_add_flight((s8)who, field, r_party_cell, quarter(who), (s8)(*K_DIR & 3), G->items[field].type)) {
+        r_play(0x0B);
         G->chars[who].items[slot] = 0;
         refill(who, slot, -1, 0);
         *K_VIEWDIRTY = 1;
@@ -328,6 +331,7 @@ s16 r_shoot_item(u8 who, s16 field)
     }
     if (item != 0) {
         if (r_add_flight((s8)who, item, r_party_cell, quarter(who), (s8)(*K_DIR & 3), type)) {
+            r_play(type == 7 ? 0x1A : 0x0B);
             *K_VIEWDIRTY = 1;
         }
         return 0;

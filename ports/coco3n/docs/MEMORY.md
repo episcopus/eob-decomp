@@ -484,3 +484,25 @@ bytes free (the 6 by 6 font and the strings), bank 15 4,298. CHARGEN.DAT's shape
 Bank 15 grew to 5,372 bytes (ViewCharacter, PLAY and the three rules of the new game), 2,820 free. The card has 20
 files; NEW.DAT (19 sectors) is read into the state's pages as character creation opens, over the boot's saved game,
 which a new game does not use.
+
+## 25. N8a: the dungeon's sound (2026-11-30)
+
+No page was free, so the sound lives in gaps. The interrupts' code is in the constant page ($FE00 to $FEC7, 38 bytes
+free below the vectors' jumps). The player and its songs are at the top of physical block $19, the levels' pool's
+last, from $0D44 (`src/kern/sndp.asm`: 4,796 bytes, 140 free): level 11 fills that page to $0D44, the most of any
+level; `tools/nbake.py` caps every level's sprites there (SND_ROOM), and the kernel's `loadlvl` reads 7 sectors of the
+page, so a pack that fills the page carries the player's first 188 bytes (its code) and they are read again as they
+were. START.IMG carries the page. The sound's variables and the FIRQ's two frame lists are the direct page below
+ide.asm's ($00 to $77). The rules' front end (`sound.c`, the map and the songs' addresses: 450 bytes) is in bank 1
+(190 free); the timer's measure (`rcom.asm calib`, 265 bytes) in the common bank (255 free). MoveBlocked's flag is
+low RAM $1FAD.
+
+## 26. N8b: character creation's sound (2026-11-30)
+
+The start's sound takes nothing from the start. The streams (the music 14,951 bytes, the click 35) and the tick's code
+(541 bytes at $9B00) fill physical blocks $14 and $15, the levels' pool's, which the start does not use (345 bytes
+free); a tick maps them in slots 3 and 4 and gives the slots back. The sample's code (146 bytes) runs from low RAM
+$0200 to $03FF, the dungeon's draw list's room (no view while the start runs). Both come from the card's file
+`SNDM.BIN` (16 KB: the blocks' image, the low code in its last 512 bytes). The mixer's variables are the direct page
+$00 to $36, the dungeon sound's lists' room before the dungeon starts. The FIRQ's jump in the constant page ($FEF4)
+points at $0203 while the start runs and at the dungeon's FIRQ after.

@@ -671,6 +671,7 @@ void r_panel(u8 mode)
     if (r_sp_open) {
         r_spell_close();
     }
+    r_play_def(0);                              /* (step N8a) CharOverlay's first DrawViewFrame: its PlaySoundDefault(0) */
 #ifndef RULES_HOST
     *K_CON = 1;
     p_lba = file_lba(13);
@@ -728,6 +729,7 @@ void r_panel(u8 mode)
     for (i = 0; i < 6; i++) {
         r_redraw(i);
     }
+    r_play_def(0);                              /* (step N8a) and its last's */
 #ifndef RULES_HOST
     r_post();                                   /* (step N7c3) the floor's lists, which QueueItem and SurrenderPanel
                                                    changed, for that view (r_tovl 2: posted after the panel's bank) */
@@ -752,14 +754,14 @@ static void portal_pic(u8 k)
    frame's first picture) over the view (here at once: the PC dissolves it in, ShuffleGrid ovl5:1E1B, whose random
    draws script.c makes), 1Eh ticks, then gPortalAnimScript's pairs (ds:7C32, on the card after the portals' table, to
    a negative byte): the blocks and strips of the first, the frame of the second (0 the first state's), 2 ticks each. The pictures
-   in the level's dither from the card (NPCS.BIN after the NPCs': the level's block, tools/nbake.py portal_block). Not
-   yet: the sounds (N8) */
+   in the level's dither from the card (NPCS.BIN after the NPCs': the level's block, tools/nbake.py portal_block). Its
+   sounds as the PC plays them (step N8a) */
 void r_portal(void)
 {
 #ifndef RULES_HOST
     u32 first;
     u16 sc, lvl, t0;
-    s8 i, li;
+    s8 i, li, pa, b;
     u8 f, lf;
 
     n_lba = file_lba(14);
@@ -771,6 +773,9 @@ void r_portal(void)
     }
     p_base = first + lvl;
     k_pointer_off();
+    r_play_def(0);                              /* (CharOverlay's DrawViewFrame before the animation) */
+    r_play(0x21);                               /* (step N8a) the portal's sounds */
+    r_play(0x13);
     portal_pic(0);
     portal_pic(5);
     portal_pic(10);
@@ -778,6 +783,7 @@ void r_portal(void)
     wait_ticks(*K_FRAMES, 0x1E);
     li = 0;
     lf = 15;
+    pa = 0;                                     /* (the byte before gPortalAnimScript, ds:7C2F: QUIRK below) */
     for (sc = 64; (i = (s8)c_byte(first, sc)) >= 0; sc += 2) {
         t0 = *K_FRAMES;
         if (i != li) {                          /* (a picture as the last step drew it is not drawn again) */
@@ -786,11 +792,23 @@ void r_portal(void)
             portal_pic((u8)(10 + i));
             li = i;
         }
-        f = (u8)(15 + (s8)c_byte(first, sc + 1));
+        if (i == 1 && pa == 0) {                /* (QUIRK ovl5:1204: script[-3], the last pair's first byte) */
+            r_play(0x18);
+            r_play(0x56);
+        }
+        b = (s8)c_byte(first, sc + 1);
+        f = (u8)(15 + b);
         if (f != lf) {
             portal_pic(f);
             lf = f;
         }
+        if (b == 2) {                           /* (the frame's second picture: i, less 1, is 1) */
+            r_play(0x1F);
+        }
+        if (b == 4 && i == 3) {
+            r_play(0x5A);
+        }
+        pa = i;
         wait_ticks(t0, 2);
     }
     k_pointer_on();

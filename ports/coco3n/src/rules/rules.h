@@ -289,6 +289,7 @@ void spells_saved(s8 member, s8 cleric);
 void spells_saved_get(s8 *member, s8 *cleric);
 extern const u8 g_spell_flags[53];
 extern const u8 g_spell_m12[53];
+extern const u8 g_spell_sound[53];             /* (step N8a) gSpells' +11h: the spell's sound */
 extern const u16 g_spell_apply[53];
 extern const u32 g_spell_dd[53];
 extern const u16 g_spell_remove[53];
@@ -429,6 +430,7 @@ u16 r_xtest(u8 *buf);
 void r_keypress(u16 key);
 extern const u8 g_k1b[], g_k2b[], g_k3b[], g_ksp[], g_k5[];
 #define K_KEY ((u16 *)0x1FA9)
+#define K_BLOCKED ((u8 *)0x1FAD)                /* (step N8a) a move blocked (n1.asm: MoveBlocked's sound) */
 extern const u8 g_fl_pass[8], g_fl_fmask[4], g_fl_shift[4], g_fl_delta[8], g_fl_bx[6], g_fl_by[6], g_fl2_pass[44];
 extern const u8 g_fl2_shift[16], g_fl2_x[16], g_fl2_y[16], g_bh_x[6], g_bh_y[6];
 extern const s8 g_bh_shape[6];
@@ -466,6 +468,18 @@ void r_activate_wall(void);
 void r_sound_now(u8 sound);                     /* (step N6d) the clock after the PC's next sound of that number (level D) */
 #else
 #define r_sound_now(sound) r_now()
+#endif
+/* (step N8a) sound.c (the common bank): PlaySound, PlaySoundAtCell, PlaySoundDefault (src/E177D.C) on the speaker card;
+   k_snd asks the kernel's player for a driver sound at a distance (the host build: h_snd records it, level D) */
+extern u8 r_snd_cur, r_snd_att, r_quiet;
+extern u32 r_amb_tick;                          /* gNextRandomSoundTick (ds:FC5A): RunMapLoop's sound near the party */
+void k_snd(u8 song, u8 dist);
+void r_play(u8 sound);
+void r_play_at(u8 sound, s16 cell);
+void r_play_def(u8 sound);
+#ifdef RULES_HOST
+void h_snd(u8 song, u8 dist);
+void h_call(u8 kind, u8 sound, s16 cell);
 #endif
 extern const s16 g_force_roll[36];
 extern const s8 g_w_view_to_cell[16];

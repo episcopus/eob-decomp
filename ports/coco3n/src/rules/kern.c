@@ -134,6 +134,8 @@ void k_view(u8 frames)
         r_fpost();                              /* (step N5h) the things in flight, for this view */
     }
     k_view_now();
+    r_play_def(0);                              /* (step N8a) DrawViewFrame's PlaySoundDefault(0): the sound the last
+                                                   PlaySoundAtCell recorded */
     *K_VIEWDIRTY = 0;                           /* (DrawViewFrame clears gViewDirty) */
     v_last = *K_FRAMES;
 }
@@ -160,6 +162,12 @@ void r_press(u8 kind, u8 slot, u8 y, u8 button)
 #endif
         r_kernel_move((s16)*K_CELL);            /* the rest of MoveParty: the alerts (step N5d), the scripts (N6) */
     }
+#ifndef RULES_HOST
+    if (*K_BLOCKED) {                           /* (step N8a) MoveBlocked (0ACD:0008): its sound */
+        *K_BLOCKED = 0;
+        r_play(0x1D);
+    }
+#endif
     if (kind == 10) {
         r_click_hand(slot, y, button);
     } else if (kind == 11) {
@@ -195,6 +203,11 @@ void r_press(u8 kind, u8 slot, u8 y, u8 button)
         r_effects();
     }
     r_level_timer();                            /* RunEffects' last (TickLevelScriptTimer, step N6): every pass */
+    if (r_amb_tick < *K_TICKS && G->hdr.curLevel > 0 && G->hdr.curLevel < 4) {
+        r_amb_tick = *K_TICKS + (u32)(r_roll(1, 10, 3) * 0x12);   /* (step N8a) levels 1 to 3: a sound near the party */
+        r_play_at(0x1E, r_party_cell + r_roll(1, 12, -1));
+    }
+    r_play_def(0);                              /* (step N8a) the pass's PlaySoundDefault(0): the last one recorded */
     r_turn_undead();                            /* TurnUndead, on every pass (step N5f) */
 #ifndef RULES_HOST
     if (*F_ANY || r_flying()) {

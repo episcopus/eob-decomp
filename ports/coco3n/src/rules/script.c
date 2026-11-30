@@ -142,7 +142,7 @@ void r_step_door(s16 cell)
     }
     MAZE(cell, slot) += (u8)sel;
     MAZE(cell, slot + 2) += (u8)sel;
-    r_sound_now((K_FLAGS[MAZE(cell, slot)] & 0x20) ? 5 : (sel == -1 ? 4 : 3));   /* (its sound, N8's: the clock runs) */
+    r_play_def((K_FLAGS[MAZE(cell, slot)] & 0x20) ? 5 : (sel == -1 ? 4 : 3));
     r_in_view(cell);
 }
 
@@ -318,6 +318,7 @@ void r_level(u8 n)
     }
     r_post();
     *K_VIEWDIRTY = 0;                           /* (the kernel draws the level's first view after this) */
+    r_play(0);                                  /* (step N8a) LoadLevel's PlaySound(0): the silence */
 }
 
 /* MoveParty: the party to `cell`, the old cell's script run for leaving (2) and the new one's for entering (1), the
@@ -736,10 +737,14 @@ static void op(u8 o)
             r_unread = 1;
         }
         break;
-    case 0xF6:                                  /* PlaySoundOp: the sound is N8's; the clock runs meanwhile */
+    case 0xF6:                                  /* PlaySoundOp: at the cell, or the party's sound when it is 0 */
         t = nb();
-        ip += 2;
-        r_sound_now(t);
+        cell = (s16)nw();
+        if (cell != 0) {
+            r_play_at(t, cell);
+        } else {
+            r_play(t);
+        }
         break;
     case 0xF5:                                  /* ClearFlagOp */
         t = nb();

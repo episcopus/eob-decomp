@@ -41,7 +41,7 @@ PAGE = 0x2000
 # first is the common bank, mapped in slot 4 whenever the rules run; the others are switched in slot 3
 BANKS = (
     ("com", 0x1F, 0x8000, ("dice", "kern", "campc", "gcampc", "gkeys", "gposx", "startc"), ("rcom", "pblit")),
-    ("b1", 0x1E, 0x6000, ("party", "items", "sync", "gdata"), ()),
+    ("b1", 0x1E, 0x6000, ("party", "items", "sync", "gdata", "sound", "gsnd"), ()),   # (step N8a: sound, gsnd)
     ("b2", 0x1D, 0x6000, ("names", "gnames", "inv", "camp", "gcamp"), ()),
     ("b3", 0x1C, 0x6000, ("floor", "gfloor", "clock", "enter", "fly", "gfly", "face5"), ()),
     ("b4", 0x1B, 0x6000, ("monst", "gmons", "mlevel", "face4"), ()),
@@ -68,10 +68,11 @@ CARD_BANKS = (0x3B, 0x3C, 0x3D, 0x3E, 0x00, 0x01, 0x02)    # (step N6d) $3E: the
 # the kernel's entries (src/rules/rules.inc R_, src/kern/n1.asm rcall), in their order at $8000
 ENTRIES = ("r_srand", "r_rand", "r_roll", "r_selftest", "r_ptest", "r_sync", "r_enter", "r_set_mouse_item",
            "r_click_hand", "r_click_slot", "r_eat", "r_press", "r_test", "r_level", "r_boot", "r_camp", "r_fpost",
-           "r_title")
+           "r_title", "r_calib")
 # a C file written by the build from the game's files, not kept in src/rules/ (cmd_gdata)
 GENERATED = ("gdata", "gnames", "gfloor", "gmons", "glevels", "gcombat", "gspell", "gspell2", "gcamp", "gcampc",
-             "gslots", "gfly", "gburst", "gflash", "gposx", "gkeys", "gwall", "gpanel", "gending", "gtitle", "gchargen", "gchargen2")
+             "gslots", "gfly", "gburst", "gflash", "gposx", "gkeys", "gwall", "gpanel", "gending", "gtitle", "gchargen", "gchargen2",
+             "gsnd")
 # the kernel's addresses the rules' assembly uses (src/rules/rcom.asm)
 KERNEL = ("_card_read", "_card_write", "kserv", "umsg", "kptr", "draw", "irq", "firq", "kspan", "kspoff", "kcamp", "kblk",
           "rcall", "slots", "monst", "span", "kfxj", "slotsb", "bmap", "ovl", "mitems", "mlrd", "fxserv")
@@ -705,7 +706,7 @@ def gspell() -> str:
     it = nslots.find("ITEMTYPE.DAT", L1)
     n = struct.unpack_from("<H", it, 0)[0]
     dg = nslots.dg()
-    flags, m12, ap, dd, rm, nidx = [], [], [], [], [], []
+    flags, m12, ap, dd, rm, nidx, sounds = [], [], [], [], [], [], []
     for k in range(53):
         r = dg[0x1344 + 19 * k:0x1344 + 19 * (k + 1)]
         off = struct.unpack_from("<H", r, 0)[0]
@@ -713,6 +714,7 @@ def gspell() -> str:
         nidx.append(dg[off:e] if off and k else b"")
         flags.append(r[4])
         m12.append(r[0x12])
+        sounds.append(r[0x11])                  # (step N8a) the spell's sound
         ap.append(struct.unpack_from("<L", r, 5)[0])
         dd.append(struct.unpack_from("<L", r, 9)[0])
         rm.append(struct.unpack_from("<L", r, 13)[0])
@@ -724,6 +726,7 @@ def gspell() -> str:
     rows = lambda b, w, k: "\n".join("    {%s}," % lst(b[w * i:w * (i + 1)]) for i in range(k))   # noqa: E731
     return ("const u8 g_spell_flags[53] = {%s};\n" % lst(flags)
             + "const u8 g_spell_m12[53] = {%s};\n" % lst(m12)
+            + "const u8 g_spell_sound[53] = {%s};\n" % lst(sounds)
             + "const u16 g_spell_apply[53] = {%s};\n" % lst("0x%04X" % (v & 0xFFFF) for v in ap)
             + "const u32 g_spell_dd[53] = {%s};\n" % lst("0x%08XUL" % v for v in dd)
             + "const u16 g_spell_remove[53] = {%s};\n" % lst("0x%04X" % (v & 0xFFFF) for v in rm)
@@ -1223,6 +1226,8 @@ def cmd_gdata(o: str) -> int:
     gen += list(zip(("gburst.c", "gflash.c", "gposx.c"), gburst())) + [("gkeys.c", gkeys()), ("gwall.c", gwall())]
     gen += [("gpanel.c", gpanel()), ("gending.c", gending()), ("gtitle.c", gtitle()), ("gchargen.c", gchargen()),
             ("gchargen2.c", gchargen2())]
+    import nsound                               # (step N8a) the dungeon's sound: the map and the songs' addresses
+    gen.append(("gsnd.c", nsound.gsnd_c()))
     dat = Path(o) / "PANELS.DAT"                # (step N7c1) the card's fourteenth file
     if not dat.exists() or dat.read_bytes() != panels_dat():
         dat.write_bytes(panels_dat())

@@ -63,11 +63,13 @@ cpa_lo  lsrb
     return v;
 }
 
-/* the right port's axes (the sound's mux off while the DAC is busy) */
+/* the right port's axes (the sound's mux off while the DAC is busy; step N8b: the mixer leaves the DAC alone, and
+   after, the mux back to the DAC and the sound on) */
 static void p_stick(void)
 {
     u8 v;
 
+    S_BUSY = 1;
     *(u8 *)0xFF23 &= 0xF7;
     *(u8 *)0xFF03 &= 0xF7;                      /* SEL2 = 0: the right port */
     *(u8 *)0xFF01 &= 0xF7;                      /* SEL1 = 0: X */
@@ -84,6 +86,9 @@ static void p_stick(void)
     } else {
         TV->ry = v;
     }
+    *(u8 *)0xFF01 &= 0xF7;
+    *(u8 *)0xFF23 |= 0x08;
+    S_BUSY = 0;
 }
 
 /* what the pointer covers put back */
@@ -222,6 +227,64 @@ void c_pzone(s16 x0, u8 y0, s16 x1, u8 y1)
 {
     if (TV->pshown && (s16)TV->px <= x1 && (s16)TV->px + 15 >= x0 && TV->py <= y1 && TV->py + 15 >= y0) {
         c_phide();
+    }
+}
+
+/* (step N8b) character creation's sound (src/kern/sndm.asm): SNDM.BIN, the card's twenty-first file, read into physical
+   blocks $14 and $15 (the levels' pool's, which the start leaves alone), its code (the image's last 512 bytes) to low
+   RAM $0200 and started; stopped; a request (1 the music, 2 the click) */
+void c_snd_on(void)
+{
+    u32 at;
+    u8 m5;
+    u16 k;
+    u8 *s;
+
+    at = t_file(F_SNDM);
+    if (at == 0 || !t_read(at, 0x14, 32)) {
+        return;
+    }
+    m5 = (u8)(MMU5 & 0x3F);
+    MMU5 = 0x15;
+    s = (u8 *)0xBE00;
+    for (k = 0; k < 512; k++) {
+        ((u8 *)0x0200)[k] = s[k];
+    }
+    MMU5 = m5;
+    for (k = 0; k < 0x37; k++) {                /* the mixer's state from nothing (src/kern/sndm.asm) */
+        ((u8 *)0)[k] = 0;
+    }
+    *(u8 *)0x0006 = 71;                         /* (tk: the first tick's samples) */
+    *(u8 *)0xFEF4 = 0x7E;                       /* the FIRQ's jump in the constant page: sndm.asm's entry */
+    *(u16 *)0xFEF5 = 0x0203;
+    *(u8 *)0xFF95 = (u8)(3 - *(u8 *)0x0067);    /* the timer every 3 lines (the count 3 - s_k, calib's) */
+    *(u8 *)0xFF94 = 0;
+    *(u8 *)0xFF90 = 0x7C;                       /* (MMU, IRQ and FIRQ on, the constant page: r_boot's; it cannot be read) */
+    *(u8 *)0xFF93 = 0x20;                       /* the timer's FIRQ */
+    k = *(u8 *)0xFF93;
+    *(u8 *)0xFF01 &= 0xF7;                      /* the DAC to the sound's output, the sound on */
+    *(u8 *)0xFF03 &= 0xF7;
+    *(u8 *)0xFF23 |= 0x08;
+    S_LIVE = 1;
+    asm {
+        andcc   #$BF
+    }
+}
+
+void c_snd_off(void)
+{
+    if (S_LIVE) {
+        asm {
+            jsr     $0200
+        }
+        S_LIVE = 0;
+    }
+}
+
+void c_snd(u8 req)
+{
+    if (S_LIVE) {
+        S_RQ = (u8)(0xA0 + req);                /* (A1h, A2h: a value the start's stray writes do not make) */
     }
 }
 #endif

@@ -162,7 +162,7 @@ static const char s_only[] = "You may only eat food!\r";
 
 /* EatFood (for the inventory's member, FeedInventoryMember): the carried item eaten when it is rations (types 1Fh and
    31h): its value added to the food, at most 100, the item freed and the pointer emptied, the food bar drawn again
-   (DrawMemberFood; the PC plays sound 9: N8). A member who is not alive and above 0 hit points cannot eat */
+   (DrawMemberFood), sound 9. A member who is not alive and above 0 hit points cannot eat */
 void r_eat(void)
 {
     u8 who;
@@ -187,6 +187,7 @@ void r_eat(void)
         G->items[item].key = -1;
         r_set_mouse_item(0);
         k_inv(who);
+        r_play(9);
     } else if (item != 0) {
         k_msg(s_only);
     }

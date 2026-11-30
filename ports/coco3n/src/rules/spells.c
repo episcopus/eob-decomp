@@ -283,6 +283,7 @@ static void apply(void)
             r_armour_class((u8)r_cur_member);
         } else {
             say((u8)r_cur_member, s_high_ac);
+            r_play(0x4F);                       /* (SayAndPlaySound, 082C:0B8F: the refuse sound) */
         }
         break;
     case 0x0F99:                                /* CastBurningHands */
@@ -318,6 +319,7 @@ static void apply(void)
     case 0x131A:                                /* CastDispelMagic */
         k_msg(s_dispel_pre);
         say((u8)r_cur_member, s_dispelled);
+        r_play(0x4F);
         for (i = 0; i < 10; i++) {
             if (rec->mD5[i] < 0) {
                 r_spell_remove((s8)-rec->mD5[i], rec);
@@ -389,6 +391,7 @@ static void apply(void)
             redraw_all();
         } else {
             k_msg(s_blessed);
+            r_play(0x4F);
         }
         break;
     case 0x1B20:                                /* CastCureLightWounds */
@@ -412,6 +415,7 @@ static void apply(void)
             timed(1, 0x222, 1);
         } else {
             k_msg(s_aid_fails);
+            r_play(0x4F);
         }
         break;
     case 0x1C75:                                /* CastSlowPoison */
@@ -470,6 +474,7 @@ static void apply(void)
             r_clear_poison((u8)r_cur_member);
         } else {
             k_msg(s_noeffect);
+            r_play(0x4F);
         }
         break;
     case 0x1F33:                                /* CastProtFromEvil10 */
@@ -494,6 +499,7 @@ static void apply(void)
             r_redraw((u8)r_cur_member);
         } else {
             k_msg(s_noeffect);
+            r_play(0x4F);
         }
         break;
     case 0x21BC:                                /* CastLayOnHands */
@@ -578,6 +584,7 @@ void r_expire_spell(s8 spell, u8 who)
     spell_name(spell, buf);
     k_msg(buf);
     k_msg(s_expires);
+    r_play(0x4F);
     r_expiring = (s8)who;
     r_spell_remove(spell, &G->chars[who]);
     if (g_spell_flags[(u8)spell] & 7) {
@@ -604,6 +611,7 @@ static void end_item_cast(void)
 /* the cast's tail on a member: the spell's sound, the member or the party flashed, "ok", the handler */
 static void cast_tail(void)
 {
+    r_play(g_spell_sound[(u8)r_cur_spell]);
     if (g_spell_flags[(u8)r_cur_spell] & 6) {
         k_flash(r_cur_member);
         r_now();
@@ -641,10 +649,12 @@ void r_cast_spell(s16 action, u8 kind)
     if (g_spell_flags[(u8)action] & 2) {
         if (pm->items[0] != 0 && pm->items[1] != 0) {
             k_msg(s_free_hand);
+            r_play(0x4F);
             return;
         }
         if ((pm->items[0] >= 0x0B && pm->items[0] <= 0x11) || (pm->items[1] >= 0x0B && pm->items[1] <= 0x11)) {
             k_msg(s_two_active);
+            r_play(0x4F);
             return;
         }
     }
@@ -666,6 +676,8 @@ void r_cast_spell(s16 action, u8 kind)
     k_msg(s_dot);
     if (g_spell_flags[(u8)action] & 1) {
         k_msg(s_which);
+        r_play(0x4F);                           /* (PromptSpellTarget: SayAndPlaySound, then the sound again) */
+        r_play(0x4F);
         k_spell_ui(5);                          /* (PromptSpellTarget: BuildList5, the portraits' nodes) */
         return;
     }
@@ -687,12 +699,14 @@ void r_cast_on_target(s8 who)
             return;
         }
         r_name_msg((u8)who, s_target_ok);
+        r_play(g_spell_sound[(u8)r_cur_spell]);
         k_flash(who);
         r_now();
         apply();
         r_redraw((u8)who);
     } else {
         k_msg(s_aborted);
+        r_play(0x4F);
     }
     if (r_item_cast_hand != 0) {
         end_item_cast();

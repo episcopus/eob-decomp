@@ -20,6 +20,10 @@ static const s8 dir_right[8] = {7, -6, 5, -4, 3, -2, 1, 0};
 static const s8 dir_left[8] = {-7, 6, -5, 4, -3, 2, -1, 0};
 static const s8 seq_modes[9] = {0, 0, 0, 0, 0, 2, 2, 5, 6};
 static const s8 boss_modes[3] = {2, 10, 11};
+static const u8 boss_sounds[3] = {98, 83, 64};  /* (step N8a) gBossSpellSounds (ds:3223) */
+/* (step N8a) gSpellSequenceSounds (ds:322F) by actionsLeft, past its five bytes into gTurnForMode5To6 and
+   gTurnForMode1To3 as the PC reads them; the tenth, actionsLeft -1's, gSpellSequenceModes' last (ds:322E) */
+static const u8 seq_sounds[10] = {0, 85, 85, 85, 85, 98, 98, 31, 98, 6};
 /* gTurnForMode5To6 (ds:3234) and gTurnForMode1To3 (ds:3237) as one: modes 1 to 3 read the second at 1 to 3, modes 5
    and 6 the first at 5 and 6, past its three bytes, so in the second's (-1 and 1) */
 static const s8 turns[7] = {98, 98, 31, 98, 2, -1, 1};
@@ -35,6 +39,7 @@ const s8 g_mpos[8] = {2, 3, 0, 2, 0, 1, 1, 3};   /* gNearPosPair (ds:32BB): the 
 static const s8 near_side[4] = {2, 3, 0, 1};
 
 static u8 search_left;                          /* gDirSearchLeftFirst */
+u8 r_quiet;                                     /* (step N8a) gQuietMonsterUpdate: no move's sound (AreMonstersNear) */
 struct Monster r_mons[30];                      /* gMonsters */
 s16 r_party_cell;                               /* gPartyCell as the monsters see it (MoveParty's first alerts) */
 
@@ -270,7 +275,8 @@ void r_move_to(struct Monster *obj, s16 id, s8 orient)
 }
 
 /* TryMoveMonster (08E6:0309): into cell `id` facing `orient`, or only turned (`id` its own cell or -1). Refused: a
-   side facing back with no monster's way (flag bit 2), the party's cell, a full cell. The type's sound: N8 */
+   side facing back with no monster's way (flag bit 2), the party's cell, a full cell. The type's sound (m17) at its
+   cell, unless the update is a quiet one */
 static u8 try_move(struct Monster *obj, s16 id, s8 orient)
 {
     s8 frame;
@@ -301,6 +307,9 @@ static u8 try_move(struct Monster *obj, s16 id, s8 orient)
         obj->orient = orient;
     }
     r_in_view(old);
+    if (!r_quiet) {
+        r_play_at(MT(obj, 0x17), obj->cell);
+    }
     return 1;
 }
 
@@ -518,12 +527,20 @@ static u8 try_melee(struct Monster *obj, s16 handle)
         if (obj->flags & 4) {
             found = r_in_view(obj->cell);
             if (found != 0) {
+                if (obj->typeIndex == 4) {
+                    r_play_def(MT(obj, 0x16));  /* (the type's attack sound, m16: type 4's before its swing) */
+                }
                 obj->attackFrame = 0xFE;
                 r_mpost();
                 k_view(0);
                 obj->attackFrame = 0xFF;
+                if (obj->typeIndex != 4) {
+                    r_play_def(MT(obj, 0x16));
+                }
                 r_mpost();
                 k_view(SWING_FRAMES);
+            } else {
+                r_play_def(MT(obj, 0x16));
             }
             resolve_melee(obj);
             if (found != 0) {
@@ -579,6 +596,7 @@ static u8 try_ranged(struct Monster *obj)
         roll = (s8)r_roll(1, 4, -1);
         if (roll < 3) {
             r_monster_spell(obj, boss_modes[roll]);
+            r_play_at(boss_sounds[roll], obj->cell);
         } else {
             for (i = 0; i < 6; i++) {
                 if (r_member_is((s8)i, 3)) {
@@ -587,18 +605,22 @@ static u8 try_ranged(struct Monster *obj)
                     break;
                 }
             }
+            r_play_at(0x6C, obj->cell);
         }
         break;
     case 4:
         r_monster_spell(obj, 9);
+        r_play_at(0x1F, obj->cell);
         break;
     case 14:
+        r_play_at(seq_sounds[(u8)obj->actionsLeft < 9 ? (u8)obj->actionsLeft : 9], obj->cell);
         r_monster_spell(obj, seq_modes[(u8)obj->actionsLeft < 9 ? (u8)obj->actionsLeft : 0]);
         break;
     case 15:
         r_monster_throw(obj);
         break;
     case 17:
+        r_play_at(0x53, obj->cell);
         k_msg(s_blast);
         for (i = 0; i < 6; i++) {
             if (r_member_is((s8)i, 3)) {
@@ -609,6 +631,7 @@ static u8 try_ranged(struct Monster *obj)
         break;
     case 16:
         r_monster_spell(obj, 0);
+        r_play_at(0x55, obj->cell);
         break;
     }
     r_mpost();

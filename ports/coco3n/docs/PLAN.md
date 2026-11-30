@@ -1726,6 +1726,98 @@ its start whatever the save said (`n1.asm arrive`), so a saved game anywhere els
 takes the level, the cell and the facing from the state's header, as EnterMapScreen does (the new game's header is
 level 1's start, so N7d3 did not show it). The first view on level 4 is up 13.8 s after the LOADM (4.9 s after the pick).
 
+### 4.8 Sound, the intro and the ending (N8)
+
+The plan is the sound study's (`../coco3/docs/SOUND-STUDY.md`) as the host decided it (2026-11-15) and accepted it again
+for N8 (2026-11-30): in the dungeon the game's own one-voice sounds, the PC speaker's (`PCGAMESN.DAT`), on the CoCo's
+6-bit DAC, with a level the PC speaker had no means for and the pitch capped; in the two musical scenes (the intro and
+character creation) the DOS port's Tandy design (`ports/dos/sound`: the AdLib's music arranged for three tones, the
+effects designed for the chip) mixed in software at 5,233 Hz; no Games Master Cartridge.
+
+| Step | What |
+|---|---|
+| N8a | the dungeon's sound: the timer shared by the split and the sound, the speaker driver's player, the game's calls (done 2026-11-30) |
+| N8b | character creation's music and the clicks: the Tandy design's streams and the mixer, while the start runs (done 2026-11-30) |
+| N8c | the intro: INTRO.EXE's scenes, pictures and sounds, cold, from the card, before the title |
+
+**N8a, the dungeon's sound, done (2026-11-30).** Three parts.
+
+The timer (`src/kern/snd.asm`, the constant page $FE00 to $FEED: always seen whatever the MMU holds). The split and
+the sound share the GIME's one timer on one timeline. The timer counts lines and reloads itself at each expiry, so its
+FIRQs never write $FF94: a write there starts the count again from the write (MAME's `gime.cpp reset_timer`), which
+lengthened every interval by the time a FIRQ took and made the first design, an interrupt at each edge of the tone,
+drift by a line in tens; each FIRQ writes only $FF95, the count the next reload takes. The boot measures the timer
+(`src/rules/rcom.asm calib`, polled with the interrupts masked, 8 frames at counts of 1 and 6): the lines it counts
+beyond its count (MAME: 2) and the frame (MAME: 262 lines). A frame's expiries are at line 2, the split at line 182
+(as before N8, 180 counted from the border's interrupt and 2 more: it lands one line later than before, 122, still
+in the guard lines 120 to 123) and line 260; while the tone sounds, every 3 lines from 2 to 260 (87 samples a frame),
+the last interval F - 258. The vertical border's interrupt checks a mark set at the frame's last expiry and cleared at
+the next frame's first; if the border was not between them the timeline starts again from the border (in MAME it
+started once, at the boot, in every session). The player writes each frame's list a frame ahead (records: the next
+expiry with work, a count for $FF95, the split, the marks, a tone change, the frame's end).
+
+The tone is the PC speaker's square wave from a 16-bit phase stepped at each sample (5,213 a second), its top bit the
+high or the low half: exact in pitch on average, as an edge timed for each half period would be. Edges were the
+study's plan (43 cycles each); scheduled around the split they cost 110 to 190 cycles each (on average 6 to 10 % of
+the CPU, near the cap 30 to 50 %), and the samples cost about 20 % while a sound plays and nothing while none does.
+A pitch over 2.6 kHz plays an octave down, as often as needed (the study's cap; made so in the data). The level is the
+distance's, 2.95 dB a cell, as the DOS port's Tandy player gives the AdLib's fade (177D:01AF); from 11 cells a sound is
+not asked for; of two asked for in a frame the louder wins, the later of two the same.
+
+The player (`src/kern/sndp.asm`, physical block $19, the levels' pool's last, from $0D44: level 11 fills the page to
+there, the most of any level; `tools/nbake.py` keeps every level below and the kernel's `loadlvl` reads 7 sectors of
+the page, so a pack that fills it carries the player's first 188 bytes, its code, which are read again as they were).
+At the vertical border it runs the ticks of the PC's driver (291 Hz) that fall in the next frame, each one
+`_SoundTick` (1948:0050) for voice 0: the songs as PCGAMESN.DAT has them, every word big-endian and an E6's frequency
+word made its phase step, so the 6809 never divides (`tools/nsound.py`); the 63 songs a game sound can reach (3,783
+bytes; four are not) and the note table's steps. The rules (`src/rules/sound.c`, bank 1) are the PC's front end on the
+speaker card (src/E177D.C): PlaySound, PlaySoundAtCell one call late as its QUIRK has it, PlaySoundDefault; the calls
+are where the PC makes them (the monsters' moves, unless the update is AreMonstersNear's quiet one, swings and spells;
+the party's blows, throws, shots, potions, wands, damage, levels, food; the spells, their refusals and Turn Undead; the
+doors, the scripts' sound op, the floor's put-downs, the portals, the ending; LoadLevel's silence), with
+DrawViewFrame's and the map loop's PlaySoundDefault(0) that start the sound the last call recorded, the map loop's
+sound near the party on levels 1 to 3 every 4 to 13 seconds (with its dice, which the CoCo had not rolled) and
+MoveBlocked's (the kernel's, through `K_BLOCKED`).
+
+Proof. `tools/nsound.py check`: every reachable song in the CoCo's form gives the PC's tones, tick for tick. In MAME
+(`scripts/n1.sh sound`, in `check`): from the boot, each of the 62 sounding songs asked for at a level in turn; every
+tone change the FIRQ made is the model's, in order and timed as its ticks within 2 samples, and between two changes
+the samples' halves are the step's, within 2 (across a gap the stick's reads of the DAC leave, the halves the step gives there, of the parity the samples either side show), with no new start of the timeline;
+a WAV of each (`build/n1/snd/`) is there for listening. Level D compares the sound calls too: each W record's calls
+(PlaySound or PlaySoundAtCell, the sound, the cell) are the PC's, in order (the probe's Z records): 811,801 checkpoints, none different (the probe also records gQuietMonsterUpdate with an
+UpdateMonsters, so AreMonstersNear's quiet updates replay quiet).
+Memory: the constant page has 38 bytes free, the program 107, the player's page 140, bank 1 190, the common bank 255.
+
+**N8b, character creation's sound, done (2026-11-30).** The Tandy design's music (game sound 14h) and the click of a
+flashed icon (4Ch, FlashPanelIcon's), as the DOS port plays them on the chip's three tones, mixed in software on the
+DAC (`src/kern/sndm.asm`). The start runs before the dungeon's interrupts, so the mixer has the GIME's timer to itself:
+a FIRQ every 3 lines (5,233 a second), each one the three tones' 16-bit phases stepped and their top bits an index
+into the sums of the amplitudes, to the DAC. A sample costs about 143 cycles of 342, so the start runs at a bit more
+than half its speed while the music plays; it waits on the player's keys, so it is felt only in the draws.
+
+The sounds are streams, not a player: `tools/nsound.py start` runs the DOS port's player (`ports/dos/sound/sndat.py`,
+SNPLAY.ASM call for call) and writes, for each of its ticks (72.8 a second), the tones it wrote as the mixer's phase
+steps and amplitudes (a tick with no write is counted, not stored): the music 14,951 bytes, the click 35. The tones
+are shared as the DOS player shares the chip's channels: each has an owner, nobody, the music or the click; a click's
+tones go to the free ones first, then the music's, the lowest first; at a sound's end each tone it held goes to the
+other sound if that one sounds there, else to nobody. At the music's end a flag is set, as the DOS player sets the
+AdLib driver's script flag, and WaitKeyOrPause starts the music again, as on the PC.
+
+Memory: none of the start's. The streams and the tick's code fill physical blocks $14 and $15 (the levels' pool, which
+the start leaves alone: 345 bytes free), mapped in slots 3 and 4 for a tick and given back; the sample's code (146
+bytes) runs from low RAM $0200, the dungeon's draw list's room, where the start (`src/rules/cptr.c c_snd_on`) copies it
+from the card's file `SNDM.BIN` (16 KB, the card's twenty-first) with the blocks. The start asks through the direct
+page: A1h the music, A2h the click, A3h silence, values that no stray write of the start's makes (one of its writes
+puts E4h at $30; not chased, since the values avoid it). The stick's reads take the DAC as in the dungeon. The GIME's
+$FF90 cannot be read: the start writes its value whole (a read, changed and written back, crashed MAME).
+
+Proof. `tools/nsound.py mixcheck`: the character creation session (`scripts/n1.sh check`, from the boot) logs the
+mixer's operands at every tick it writes them, and the DOS port's player, given the same requests at the same ticks,
+must write the same tones: 48,519 ticks (666 s), the music asked for 6 times and the click 28, every tone the same.
+The session's 45 screens are still the model's, and the new game's state. The harness gives a tick budget at the
+program's next look, as the model does, rather than while the program still draws: with the mixer's share of the CPU
+the race picker was still drawing after a press, and its first frame took a tick the model gives after its first look.
+
 ## 5. How each piece is proven
 
 The project's rule holds here: evidence or it did not happen, and tools write the verdicts.
@@ -1750,7 +1842,7 @@ The project's rule holds here: evidence or it did not happen, and tools write th
 | N5 | the rules: characters, items, combat, spells, monsters' turns, in native C, with the host build beside the decomp's port | level D passes on the goldens and playtests. First N5.0, the compiler bake-off (section 4.5): CMOC chosen, with its GPLv3 runtime. N5a: the banks (common and switched, farcall), the game state's pages, the kernel's services from C, the page budget; the dice and the first party rules; level D's tool (`tools/nlevd.py`), every checkpoint the same. N5a is done. N5b (section 4.5's table): N5b1 done, the saved game as the state and the kernel's tables from it; N5b2 done, the carried item; N5b3 done, the hands; N5b4 and N5b5 done, the inventory's places and the eat box; N5b6 done, the floor. N5c done: the clock and the timed effects. N5d done: the monsters' turns. N5e's rules done: the party's blows, things in flight (not yet drawn while they fly). N5f's rules done: the spells; the spell panel done. N5g done: the camp's memorizing, praying and resting. N5h done: things in flight, bursts, the cone, the flashes and the flames drawn. Lists 2a and 3a done: the spell panel with the inventory or the information up. N5b7a and N5b7b done: the keys through the nodes, the camp's keys. Deferred: the mouse off (N5b7c), until M3's overlay |
 | N6 | the level scripts (Westwood's bytecode, 26 opcodes), timers, level state | the scripts' effects equal the decomp's on every level. Done (2026-11-28): N6a to N6d (section 4.6) |
 | N7 | camp, rest, saves (native; a host tool imports a PC `EOBDATA.SAV`), character generation | a save from the PC loads and plays the same. Section 4.7's steps: N7a done, the camp's Game Options (Save Game, Load Game, Drop Character, Quit Game); N7b done, Scribe Scrolls; N7c0 done, the harness's checks to a card overlay; N7c1 done, the event panels' rules; N7c2 done, the NPC pictures; N7c3 done, the faces from the card; N7c4a done, the portals' animation; N7c4b done, the ending; N7d1 done, the title; N7d2a done, character creation's pickers; N7d2b done, a member made; N7d3 done, the new game; N7d4 done, the pointer on the start's screens; N7e done, the exit test (a PC save loads and plays the same on the CoCo, the CoCo's save loads in the PC's game: `tools/nexit.py`). N7 is done (2026-11-30) |
-| N8 | sound (the speaker effects on the DAC, `../coco3/docs/SOUND-STUDY.md`), the intro and the ending (cold, packed) | listened to by the host |
+| N8 | sound (the speaker effects on the DAC, `../coco3/docs/SOUND-STUDY.md`), the intro and the ending (cold, packed) | listened to by the host. Section 4.8's steps: N8a done, the dungeon's sound (the speaker's songs, the timer shared with the split, the game's calls); N8b done, character creation's music and clicks (the Tandy design mixed on the DAC) |
 | N9 | real hardware: HDB-DOS on the SuperIDE, XRoar's and the CoCo's GIME revisions | played on the host's CoCo 3 |
 
 ## 7. What carries over from ports/coco3, and what does not

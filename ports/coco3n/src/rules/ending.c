@@ -46,6 +46,7 @@ void r_winner(void)
     u8 i, j, d;
 
     *K_CON = 1;
+    r_play(0x14);                               /* (step N8a: the speaker's silence) */
     p_lba = file_lba(13);
     p_cur = 0xFFFFFFFFUL;
     c_panel(0, 0, 0xAF, 0xAE, HILITE, SHADE, FILL);
@@ -108,8 +109,19 @@ void r_ending(void)
         at[i] = c_word(base, (u16)i * 2);
     }
     k_pointer_off();
+    r_play_def(0);                              /* (step N8a: CharOverlay's DrawViewFrame before the animation) */
     for (i = 0; i < 10; i++) {
         t0 = *K_FRAMES;
+        if (i == 2) {                           /* (step N8a) its sounds as the PC plays them */
+            r_play(0x48);
+        }
+        if (i == 4 || i == 6) {
+            r_play(0x36);
+        }
+        r_play(0x22);
+        if (i >= 6) {
+            r_play(0x2A);
+        }
         draw_rows(base + at[i], 0);
         wait_ticks(t0, 4);
     }
@@ -117,9 +129,11 @@ void r_ending(void)
     k_pointer_off();                            /* (menu.asm mcopy puts it on again) */
     for (i = 10; i < N_PICS; i++) {
         t0 = *K_FRAMES;
+        r_play(0x77);
         draw_rows(base + at[i], 0);
         wait_ticks(t0, 2);
     }
+    r_play(5);
     wait_ticks(*K_FRAMES, 0x3C);
     k_pointer_on();
     r_winner();

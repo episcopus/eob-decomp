@@ -301,8 +301,7 @@ static const u8 *nth(const u8 *p, s8 n)
    for (1d4 + 4) times 30 s, a timer of kind 7: N5c), 2 healing (2d4+2), 3 extra healing (3d8+3), 4 poison (a
    poisoning with a saving throw, not slowed: ApplyStatusEffect), 5 food to 100, 6 nothing but the flash, 7 effect
    flag 4, 8 cure poison (ClearPoisonEffect); then "<name> feels <the kind's word>!", but not for poison once the
-   member is poisoned. The PC flashes the member's block (FlashPartyMembers) and plays sound 0Ah: not drawn or played
-   yet (N5e, N8): k_flash is the place it will be drawn, and the clock is counted after it, as the PC's runs through
+   member is poisoned. The PC flashes the member's block (FlashPartyMembers) and plays sound 0Ah (step N8a): k_flash is the place it is drawn, and the clock is counted after it, as the PC's runs through
    it (16 ticks). The strength is only kept (k_info): the PC draws nothing for it. 0 (1 was for a potion of a later
    step: none now) */
 static const char s_poisoned[] = "poisoned";
@@ -314,6 +313,7 @@ u8 r_apply_item(u8 who, u8 slot)
 
     rec = &G->chars[who];
     kind = take_item(who, (s8)slot);
+    r_play(0x0A);
     if (kind != 4 && kind > 0 && kind < 9) {
         k_flash((s8)who);
         r_clock();

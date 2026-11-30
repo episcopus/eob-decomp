@@ -221,6 +221,7 @@ static void animate(struct Flight *rec)
     r_now();                                    /* (the PC's clock runs through that frame; the burst stops it) */
     rec->active = 2;
     row = (u8)g_slot_row[slot];
+    r_play(0x23);
     r_animate(slot, row, (u8)rec->item);        /* (step N5h) the burst drawn: src/rules/burst.c */
 }
 
@@ -377,9 +378,11 @@ void r_sp_touch(s8 count, s8 sides, s8 bonus)
             }
         } else {
             say((u8)r_panel_member, s_missed);
+            r_play(0x4F);
         }
     } else {
         say((u8)r_panel_member, s_front);
+        r_play(0x4F);
     }
 }
 
@@ -516,6 +519,7 @@ void r_turn_undead(void)
     if (turned) {
         k_msg(s_turn_pre);
         r_name_msg((u8)member, s_turn);
+        r_play(0x5F);
         k_spell_draw(2);                        /* (FlashViewDamage) */
         finish_deferred();
     }
@@ -544,6 +548,7 @@ void r_use_wand(u8 who, u8 slot)
     page = (u8)(*K_DIR & 3);
     x = r_step_cell(r_party_cell, page);
     y = r_step_cell(x, page);
+    r_play(0x62);
     k_spell_draw(2);
     if ((K_FLAGS[K_MAZE[(u16)y * 4 + (page ^ 2)]] & 4) && r_count(y) == 0 && r_count(x) != 0) {
         for (i = 0; i < 30; i++) {

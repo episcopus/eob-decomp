@@ -1141,3 +1141,77 @@ Also fixed in the test harness: a screenshot could catch the box animation half 
 now waits for a full idle pass first.
 
 Next is N8, sound and the intro.
+
+## N8a: the dungeon's sound (2026-11-30)
+
+The dungeon has sound. It's the game's native PC speaker sounds (PCGAMESN.DAT), one voice, played on the CoCo's 6-bit
+DAC, as the sound study concluded. Next is the music in character creation, then the intro (N8b, N8c).
+
+The DAC can do something the PC speaker could not: a volume. Each sound plays quieter with distance, 3 dB per square,
+and is not played from 11 squares away. When two sounds start in the same frame, the louder one wins. Pitches above
+2.6 kHz play an octave lower.
+
+This was hard because of the GIME's single timer, which was already used for the palette change below the view. Now
+the palette change and the sound share one timeline: the timer interrupts at the palette change, at the ends of the
+frame, and every 3 lines while a sound plays.
+
+I originally wanted to interrupt at each edge of the square wave, as the study proposed. This drifted in MAME: writing
+the high register of the timer restarts the count from the moment of the write, so each interrupt made the next
+interval a little longer. Now the interrupts only write the low register, which the timer picks up at its next reload,
+so the timeline stays exact.
+
+The boot measures the timer (how many lines it adds to the count it is given, and how many lines a frame has), so this
+should work the same in XRoar and on my real CoCo.
+
+Timing each edge around the palette change cost much more than the study's 43 cycles, so the tone is now a phase
+accumulator sampled every 3 lines while a sound plays, 5,213 samples a second. The pitch is exact on average. It takes
+about a fifth of the CPU while a sound plays and nothing when it is silent.
+
+The palette change now happens one line later than before, on line 122, still inside the guard lines 120 to 123.
+
+The player that runs the PC's sound driver lives at the top of the last page of the level pool, which no level fills
+that far. It holds the 63 songs the game can reach, 3.8 KB.
+
+All the game's sound calls are in where the PC makes them: monsters moving, attacking and casting, the party's blows,
+throws, potions, wands, damage and level gains, spells and refusals, doors, level scripts, the portals and the ending.
+Also the random sound near the party on levels 1 to 3, whose dice rolls the CoCo had been skipping.
+
+Proof: in the emulator every song is played and each tone change matches the model of the PC's driver, in order and
+in time, and the output's frequency matches between changes. Level D now also compares every sound call with the PC's,
+811,801 checkpoints, none different.
+
+Also fixed in the test harness: the first title screenshot was taken before the screen showed the pointer, so title
+shots now wait two frames.
+
+Nobody has heard the sounds yet. There are WAV files of each one from the emulator for listening.
+
+## N8b: character creation's music (2026-11-30)
+
+Character creation now has music, and the click when an icon flashes, mixed in software on the CoCo's 6-bit DAC, as the
+DOS port plays them in the Tandy design (three tones).
+
+The character creation scene doesn't run the dungeon's interrupts yet, so the mixer has the GIME timer to itself: an
+interrupt every 3 lines, 5,233 samples a second. Each one updates the three 16-bit phases and looks up the sum of the
+tones in their high half. This is 143 cycles out of 342, so character creation goes a little more than half speed, but
+since it spends most of its time waiting for keys, you only really see it in the drawing.
+
+There's no music player on the CoCo. A tool runs the DOS port's player and records which tones it writes for each tick
+(72.8 a second), and that is what the CoCo replays. The music is about 15 KB, the click 35 bytes. The three tones are
+shared between the two as the DOS player shares the chip's channels, and when the music ends it starts again, like on
+the PC.
+
+This doesn't cost extra memory: the streams are in two pages of the level pool, which character creation doesn't use,
+and the sample code is in the dungeon's draw list room in low RAM. Both load from a new file on the card.
+
+Two bugs on the way: reading the GIME register $FF90 to change one bit crashed MAME (the register is write-only), and a
+stray write in the start code kept landing on the request byte, so requests now use values that write never makes.
+
+Proof: the emulator logs what the mixer was given at every tick of an 11-minute session (the music asked for 6 times,
+the click 28) and every tone matches the DOS port's player given the same requests.
+
+The test harness changed: it was giving the frozen clock its tick budget while the program was still drawing the race
+picker (slower now with the mixer running), so the CoCo's box animation was one step behind the model on six screens. It
+now gives the budget at the program's next key check, like the model does, and all 45 character creation screens match
+the model again.
+
+Next is the intro (N8c). Nobody has heard the music on the CoCo yet.

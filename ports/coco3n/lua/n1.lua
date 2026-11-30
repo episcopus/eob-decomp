@@ -45,6 +45,57 @@ local function logw(line)
 end
 -- the mouse: the right joystick port (step N4c). A reading j (0 to 63) is the stick at 16 * j + 8 of
 -- MAME's 0 to 1023; the stick parked at (63, 63) until the clicks, the pointer at (315, 196)
+-- (step N8b) N1_SNDM "AMP2 INC0 INC1 INC2 AMP0 AMP1": character creation's mixer (src/kern/sndm.asm), while the start runs
+-- (until the dungeon's "N1"): each tick's tones ("M step0 step1 step2 amp0 amp1 amp2", logged as amp2, the tick's last
+-- operand, is written) and each request of the start's C ("R kind", S_RQ $30), to sndm.txt
+do
+  local a2, i0, i1, i2, a0, a1 = string.match(os.getenv("N1_SNDM") or "", "(%x+) (%x+) (%x+) (%x+) (%x+) (%x+)")
+  if a2 then
+    a2, i0, i1, i2, a0, a1 = tonumber(a2, 16), tonumber(i0, 16), tonumber(i1, 16), tonumber(i2, 16), tonumber(a0, 16),
+      tonumber(a1, 16)
+    local ml = assert(io.open(out .. "/sndm.txt", "w"))
+    local function started() return sp:read_u8(0xFE) == 0x4E and sp:read_u8(0xFF) == 0x31 end
+    local function w16(a) return (sp:read_u8(a) << 8) | sp:read_u8(a + 1) end
+    sndm_taps = {
+      sp:install_write_tap(a2, a2, "sndmtick", function(o, d, mk)
+        if not started() then
+          ml:write(string.format("M %d %d %d %d %d %d\n", w16(i0), w16(i1), w16(i2), sp:read_u8(a0), sp:read_u8(a1), d))
+          ml:flush()
+        end
+      end),
+      sp:install_write_tap(0x30, 0x3F, "sndmreq", function(o, d, mk)
+        if os.getenv("N1_SNDMDBG") and o ~= 0x30 and not started() then
+          ml:write(string.format("W %04X %02X pc %04X\n", o, d, m.devices[":maincpu"].state["PC"].value)); ml:flush()
+        end
+        if o == 0x30 and (d == 0xA1 or d == 0xA2) and not started() then
+          ml:write(string.format("R %d\n", d - 0xA0)); ml:flush()
+        end
+      end)}
+  end
+end
+if os.getenv("N1_SNDMDBG") then              -- (debug) the mixer's code watched, the CPU's place logged
+  local img = io.open("/work/build/n1/SNDM.BIN", "rb"):read("*a")
+  local dl = assert(io.open(out .. "/sndmdbg.txt", "w"))
+  local live, bad = false, false
+  emu.register_periodic(function()
+    if bad then return end
+    local pc = m.devices[":maincpu"].state["PC"].value
+    if sp:read_u8(0x33) == 1 then live = true end
+    if live then
+      for a = 0x0200, 0x03FF do
+        if sp:read_u8(a) ~= img:byte(0x3E00 + a - 0x0200 + 1) then
+          dl:write(string.format("t %.3f: $%04X is %02X, not %02X; pc %04X s %04X mmu %02X %02X %02X %02X ff91 %02X\n",
+            m.time:as_double(), a, sp:read_u8(a), img:byte(0x3E00 + a - 0x0200 + 1), pc,
+            m.devices[":maincpu"].state["S"].value, sp:read_u8(0xFFA3), sp:read_u8(0xFFA4), sp:read_u8(0xFFA5),
+            sp:read_u8(0xFFA6), sp:read_u8(0xFF91)))
+          dl:flush()
+          bad = true
+          return
+        end
+      end
+    end
+  end)
+end
 local stx = m.ioport.ports[":joystick_rx"].fields["AD Stick X"]
 local sty = m.ioport.ports[":joystick_ry"].fields["AD Stick Y"]
 local function stick(jx, jy) stx:set_value(16 * jx + 8); sty:set_value(16 * jy + 8) end
@@ -72,7 +123,9 @@ local function splittap(name)
           if type(tu) ~= "number" then tu = tu:as_double() end
           v = string.format("t%.3f", 1000 * tu); h = -1
         end
-        splitlog:write(string.format("%s frame %d line %s x %s\n", name, scr:frame_number(), tostring(v), tostring(h)))
+        local pc = ""
+        if os.getenv("N1_SPLITPC") then pc = string.format(" pc %04X", m.devices[":maincpu"].state["PC"].value) end
+        splitlog:write(string.format("%s frame %d line %s x %s%s\n", name, scr:frame_number(), tostring(v), tostring(h), pc))
       end)
       if not ok then splitlog:write("tap error: " .. tostring(err) .. "\n") end
     end
@@ -203,6 +256,7 @@ local function tclick()
 end
 local function tshot(tn, k, sel)
   local name = string.format("T%02d-%s.png", tn, k)
+  emu.wait(0.04)                              -- (step N8a) two frames: what the last look drew is on the screen
   m.screens[":screen"]:snapshot(out .. "/" .. name)
   local x, y = ppos()
   log:write(string.format("%s 0 0 0 TS=%s PT=%d,%d\n", name, sel, x, y))
@@ -253,11 +307,15 @@ if os.getenv("N1_TITLE0") then
       local function act(line) acts:write(line .. "\n"); acts:flush() end
       local function budget(n)
         act("B " .. n)
-        sp:write_u8(0x2005, n)
+        sp:write_u8(0xFE, 0)                  -- (step N8b) given at the program's next look, as the model gives it
+        sp:write_u8(0xFF, 0)                  -- (tools/nchargen.py run: at a key wait), not while it still draws
         local w0 = m.time:as_double()
+        while tmagic() == 0 and m.time:as_double() - w0 < 10 do emu.wait(0.02) end
+        sp:write_u8(0x2005, n)
+        w0 = m.time:as_double()
         while sp:read_u8(0x2005) ~= 0 and m.time:as_double() - w0 < 10 do emu.wait(0.02) end
-        emu.wait(0.15)
-      end
+        emu.wait(0.4)                         -- (the pass the last tick began finished: step N8b, the mixer's share
+      end                                     -- of the CPU makes it slower; the clock stopped meanwhile)
       local function key(k) act("K " .. k); tpress(k) end
       local function shot(name)
         local mg = tmagic()                   -- (step N7d4) a whole look after the last tick: nothing drawing
@@ -274,6 +332,10 @@ if os.getenv("N1_TITLE0") then
         if os.getenv("N1_DEBUG") then
           local x, y = ppos()
           act(string.format("D %d %d %d mmu %02x %02x", x, y, sp:read_u8(0x2009), sp:read_u8(0xFFA5), sp:read_u8(0xFFA6)))
+        end
+        if os.getenv("N1_ANIMDBG") then
+          act(string.format("D T %d F %d N %d", (sp:read_u8(0x2000) << 8) | sp:read_u8(0x2001), sp:read_u8(0x24F7),
+            (sp:read_u8(0x24F9) << 8) | sp:read_u8(0x24FA)))
         end
         act("S " .. name)
         m.screens[":screen"]:snapshot(out .. "/" .. name)
@@ -438,6 +500,46 @@ end
 times = {}                                    -- Disk BASIC writes $F0 and $F1 too: only the program's draws count
 splitlog = assert(io.open(out .. "/n1-split.txt", "w"))
 print(string.format("n1: the screen is %d by %d", scr.width, scr.height))
+-- (step N8a) N1_SND "LEVEL:ADDR ...": the dungeon's sound (src/kern/snd.asm, sndp.asm). The timer's measure (s_k, F)
+-- and the timeline's starts to snd.txt; each song asked for as the rules' k_snd asks (S_LEV $6E its level, S_REQ $69
+-- its address in the player's page), every write of the DAC ($FF20) from then logged with its time ("W t value") for
+-- N1_SNDWAIT seconds, "R addr level t" the request, "S n t" when the player took it up (s_nst, $6F)
+if os.getenv("N1_SND") then
+  local sl = assert(io.open(out .. "/snd.txt", "w"))
+  local function w16(a) return (sp:read_u8(a) << 8) | sp:read_u8(a + 1) end
+  sl:write(string.format("K %d F %d SYNCS %d FRAMES %d\n", sp:read_u8(0x67), w16(0x72) // 16, sp:read_u8(0x68), sp:read_u8(0x6D)))
+  local on = false
+  local dtap = sp:install_write_tap(0xFF20, 0xFF20, "snddac", function(o, d, mk)
+    if on then sl:write(string.format("W %.7f %d\n", m.time:as_double(), d)) end
+  end)
+  local stap = sp:install_write_tap(0x6F, 0x6F, "sndnst", function(o, d, mk)
+    sl:write(string.format("S %d %.7f\n", d, m.time:as_double()))
+  end)
+  -- N1_SNDT "LO INC HI": the FIRQ's patched operands (src/kern/snd.asm T: dlo, dinc, dhi), each T record logged
+  -- when it writes the low half's, the last ("T t step high")
+  local ttap
+  local lo, inc, hi = string.match(os.getenv("N1_SNDT") or "", "(%x+) (%x+) (%x+)")
+  if lo then
+    lo, inc, hi = tonumber(lo, 16), tonumber(inc, 16), tonumber(hi, 16)
+    ttap = sp:install_write_tap(lo, lo, "sndt", function(o, d, mk)
+      if on then sl:write(string.format("T %.7f %d %d\n", m.time:as_double(), w16(inc), sp:read_u8(hi))) end
+    end)
+  end
+  local wait = tonumber(os.getenv("N1_SNDWAIT") or "2")
+  for lev, addr, ms in string.gmatch(os.getenv("N1_SND"), "(%d+):(%x+):?(%d*)") do
+    on = true
+    local a = tonumber(addr, 16)
+    sl:write(string.format("R %04X %d %.7f\n", a, tonumber(lev), m.time:as_double()))
+    sp:write_u8(0x6E, tonumber(lev)); sp:write_u8(0x6A, a & 0xFF); sp:write_u8(0x69, a >> 8)
+    emu.wait(ms ~= "" and tonumber(ms) / 1000 or wait)
+    on = false
+  end
+  sl:write(string.format("END SYNCS %d FRAMES %d\n", sp:read_u8(0x68), sp:read_u8(0x6D)))
+  sl:close()
+  dtap:remove(); stap:remove()
+  if ttap then ttap:remove() end
+  if os.getenv("N1_SNDONLY") then splitlog:close(); m:exit(); return end
+end
 emu.wait(0.2)
 local n = 0
 local c, d, lv = state()
@@ -502,9 +604,12 @@ end
 local texts = {}
 local function press(row, mask)
   local drawn = sp:read_u8(0xF1)
+  local started = sp:read_u8(0xF0)
   local f = field(row, mask)
   f:set_value(1)
   emu.wait(0.05)
+  local h0 = m.time:as_double()               -- (step N8a) held until a draw starts, 8 frames at most (the program
+  while sp:read_u8(0xF0) == started and m.time:as_double() - h0 < 0.085 do emu.wait(0.005) end   -- may be busy)
   f:clear_value()
   local w0 = m.time:as_double()
   while sp:read_u8(0xF1) == drawn and m.time:as_double() - w0 < 5 do emu.wait(0.01) end

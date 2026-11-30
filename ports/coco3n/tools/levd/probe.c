@@ -1060,6 +1060,7 @@ void UpdateMonsters(s16 kind)
     s16 a[11] = {0};
 
     a[0] = kind;
+    a[1] = peek(TC_MKFP(tc_ds, 0xF442));        /* (step N8a) gQuietMonsterUpdate: AreMonstersNear's, no moves' sounds */
     W_PROBE('U', REAL_UpdateMonsters(kind), a);
 }
 
@@ -1650,25 +1651,28 @@ void LoadLevel(s16 level)
 
 /* (step N6d) every sound the game plays, and the clock after it (the clock runs while the driver works): "Z sound
    TICKS", before the W line of every recorded call open then (the host build's r_sound_now) */
-static void sound_rec(s16 sound)
+static void sound_rec(s16 sound, int kind, s16 cell)
 {
-    char line[40];
+    char line[48];
 
     if (file() != 0) {
-        w_pend(line, (size_t)sprintf(line, "Z %d %lu\n", sound, (unsigned long)peek32(TC_MKFP(tc_ds, 0x8492))));
+        w_pend(line, (size_t)sprintf(line, "Z %d %lu %d %d\n", sound, (unsigned long)peek32(TC_MKFP(tc_ds, 0x8492)),
+                                     kind, cell));
     }
 }
 
+/* (step N8a) and which: 0 PlaySound, 1 PlaySoundAtCell (PlaySoundDefault's too, at gPartyCell), and its cell: "Z sound
+   TICKS kind cell", the calls the host build's rules make compared with them (src/rules/sound.c) */
 void PlaySound(s16 sound)
 {
     REAL_PlaySound(sound);
-    sound_rec(sound);
+    sound_rec(sound, 0, 0);
 }
 
 void PlaySoundAtCell(s16 sound, s16 cell)
 {
     REAL_PlaySoundAtCell(sound, cell);
-    sound_rec(sound);
+    sound_rec(sound, 1, cell);
 }
 
 /* (step N7a) the camp's Game Options: W records J SaveGame (ovl3:1368) and L LoadGame (ovl3:15B9, a[0] gGameLoadState

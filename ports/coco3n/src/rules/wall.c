@@ -144,7 +144,7 @@ u8 r_wall(s16 cell, u8 slot)
     if (h == 1) {
         if (clicked(k)) {
             r_toggle_door(cell, (s8)slot);
-            r_sound_now(6);                     /* (its sound, 6: N8's) */
+            r_play(6);
             r = 1;
         } else {
             r = unpry(cell, slot);
