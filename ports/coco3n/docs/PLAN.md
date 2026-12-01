@@ -1738,7 +1738,7 @@ effects designed for the chip) mixed in software at 5,233 Hz; no Games Master Ca
 |---|---|
 | N8a | the dungeon's sound: the timer shared by the split and the sound, the speaker driver's player, the game's calls (done 2026-11-30) |
 | N8b | character creation's music and the clicks: the Tandy design's streams and the mixer, while the start runs (done 2026-11-30) |
-| N8c | the intro: INTRO.EXE's scenes, pictures and sounds, cold, from the card, before the title |
+| N8c | the intro: INTRO.EXE's scenes, pictures and sounds, cold, from the card, before the title (done 2026-11-30) |
 
 **N8a, the dungeon's sound, done (2026-11-30).** Three parts.
 
@@ -1818,6 +1818,57 @@ The session's 45 screens are still the model's, and the new game's state. The ha
 program's next look, as the model does, rather than while the program still draws: with the mixer's share of the CPU
 the race picker was still drawing after a press, and its first frame took a tick the model gives after its first look.
 
+**N8c, the intro, done (2026-11-30).** The intro (whitepaper 5.15) is code, not data: seven scene functions whose
+loops draw and wait. Its screen changes by 2.5 MB over the 147 s, more than the card and the 6809 can move beside the
+sound, so the CoCo replays the calls the scenes make rather than their pixels. `tools/nintro.py record` runs
+INTRO.EXE in the oracle (VGA, AdLib) and records every call of the graphics driver (MCGA.OVL's exports: CopyPage,
+CopyRegion, ClearPage, DrawLine, FillRect, the shapes' cut and draws, GetPixel and PutPixel, SetPalette), BlitImage
+(ovl0:09AD, which writes page memory itself: hooked in the overlay), the pages each time a call finds one changed by
+something else (the 21 pictures' loads, matched by name, and the load buffer's), the 51 PlaySound calls (their read of
+the sound map), and the screen at every tick: 394,541 calls, 195,000 of them the five dissolves' pixels.
+`nintro.py model` replays the calls on four pages from the pictures alone and gets the oracle's screen at all 2,722
+ticks (a call caught drawing by a frame: each pixel the screen before it or after it), with one quirk of the driver
+modelled: a copy that passes the bottom ends at line 198 (`sub cx, SCREEN_HEIGHT - 1`, MCGA.OVL 05D4).
+
+The CoCo's form (`nintro.py pack`, INTRO.DAT, 1,088 KB on the card): an op stream (57 KB, 15 ops: WAIT, LOAD, PAL,
+the copies, fills and whole lines, CUT and SHAPE, DISSOLVE with its row and column orders and each row's tick, BLIT,
+MARK) and the pictures in the CoCo's colours (31 pages of 32 KB). Each palette's time has its own sixteen GIME
+colours (npal's choice over the screens it shows; slot 0 black for index 0 alone, the shapes' transparent colour,
+and slot 15 an opaque black); the pictures, fills and lines are dithered in 2x2 patterns. The PC recolours what its
+pages hold when it sets a palette; the CoCo's nibbles cannot be, so at each palette change every page whose content is
+still used is loaded afresh in the new colours. Shapes are cut into an arena whose places are planned on the host
+(each shape from its cut to its last draw, first fit; with a copy a pixel right for those drawn at an odd x, so every
+unflipped draw takes the byte path). `nintro.py ops` runs the stream as the 6809 will and holds it to the replay at
+21 marks (screens where nothing changes for 6 PC ticks).
+
+The player (`src/kern/intro.asm`, 3.5 KB of a block at $2000): the rules' r_title reads it from INTRO.DAT and calls
+it before the title, with the level's pool free. A page is a set of four blocks; a load reads into the spare set and
+swaps it in, the screen's at the next PAL's vertical sync. The source and destination are two 16 KB windows; rows are
+walked by pointer and a window moves a block on only when a row passes into the next. The clock is the mixer's tick.
+A key, or the harness's "SK" at $FE, ends it; every session but the intro's own skips it that way.
+
+The sound: the DOS port's Tandy player (SNSOUND.DAT) given the 51 calls at their ticks, as one stream (20 KB) of the
+chip's writes, the noise channel included; the mixer is N8b's with the noise (the renderer's: a 15-bit register, taps
+on bits 0 and 4 for white noise, shifted at tone 2's pitch or at a fixed rate) and skips a silent tone or noise. It
+takes about a third of the CPU.
+
+The time. The first version took 382 s; rows walked by pointer, two columns a turn, the dissolve walked in y's order
+within each of its step-rows (the same screen at each step-row's end), the shifted shapes and the lines unrolled
+brought it to 167 s. The rest is drawing the 6809 does more slowly than the PC (the kings' shapes, the avalanche's
+copies): there the player runs late and the waits after give the time back, as they would on a slow PC. So the CoCo's
+timeline is measured (`scripts/n1.sh introtime`, `tools/intro_timing.txt`: each WAIT where a run without holds let it
+go) and the sound's calls are placed on it, so that each piece starts with its scene: the CoCo's intro is 166 s
+against the PC's 149 s in the oracle.
+
+Proof (`scripts/n1.sh intro`, in `check`): from the boot, at each of the 21 marks the player waits for the harness's
+shot; every shot is the op stream's model pixel for pixel; the player at most 2.7 s behind its timeline at a mark
+(the holds); the mixer's tones and noise at each of its 12,130 ticks are the DOS port's player's given the same calls
+on the CoCo's timeline.
+Memory: none of the game's. Before the title the pool holds the five page sets ($00 to $13), the sound ($14 to $16),
+the player ($18), the shape arena ($20 to $26), and the op stream in the dungeon's screens ($30 to $37), which
+START.IMG filled at the boot with the interface: as it ends, or is skipped, the player reads those eight blocks back
+from START.IMG (a first full check found 408 of the main session's screens changed without it).
+
 ## 5. How each piece is proven
 
 The project's rule holds here: evidence or it did not happen, and tools write the verdicts.
@@ -1842,7 +1893,7 @@ The project's rule holds here: evidence or it did not happen, and tools write th
 | N5 | the rules: characters, items, combat, spells, monsters' turns, in native C, with the host build beside the decomp's port | level D passes on the goldens and playtests. First N5.0, the compiler bake-off (section 4.5): CMOC chosen, with its GPLv3 runtime. N5a: the banks (common and switched, farcall), the game state's pages, the kernel's services from C, the page budget; the dice and the first party rules; level D's tool (`tools/nlevd.py`), every checkpoint the same. N5a is done. N5b (section 4.5's table): N5b1 done, the saved game as the state and the kernel's tables from it; N5b2 done, the carried item; N5b3 done, the hands; N5b4 and N5b5 done, the inventory's places and the eat box; N5b6 done, the floor. N5c done: the clock and the timed effects. N5d done: the monsters' turns. N5e's rules done: the party's blows, things in flight (not yet drawn while they fly). N5f's rules done: the spells; the spell panel done. N5g done: the camp's memorizing, praying and resting. N5h done: things in flight, bursts, the cone, the flashes and the flames drawn. Lists 2a and 3a done: the spell panel with the inventory or the information up. N5b7a and N5b7b done: the keys through the nodes, the camp's keys. Deferred: the mouse off (N5b7c), until M3's overlay |
 | N6 | the level scripts (Westwood's bytecode, 26 opcodes), timers, level state | the scripts' effects equal the decomp's on every level. Done (2026-11-28): N6a to N6d (section 4.6) |
 | N7 | camp, rest, saves (native; a host tool imports a PC `EOBDATA.SAV`), character generation | a save from the PC loads and plays the same. Section 4.7's steps: N7a done, the camp's Game Options (Save Game, Load Game, Drop Character, Quit Game); N7b done, Scribe Scrolls; N7c0 done, the harness's checks to a card overlay; N7c1 done, the event panels' rules; N7c2 done, the NPC pictures; N7c3 done, the faces from the card; N7c4a done, the portals' animation; N7c4b done, the ending; N7d1 done, the title; N7d2a done, character creation's pickers; N7d2b done, a member made; N7d3 done, the new game; N7d4 done, the pointer on the start's screens; N7e done, the exit test (a PC save loads and plays the same on the CoCo, the CoCo's save loads in the PC's game: `tools/nexit.py`). N7 is done (2026-11-30) |
-| N8 | sound (the speaker effects on the DAC, `../coco3/docs/SOUND-STUDY.md`), the intro and the ending (cold, packed) | listened to by the host. Section 4.8's steps: N8a done, the dungeon's sound (the speaker's songs, the timer shared with the split, the game's calls); N8b done, character creation's music and clicks (the Tandy design mixed on the DAC) |
+| N8 | sound (the speaker effects on the DAC, `../coco3/docs/SOUND-STUDY.md`), the intro and the ending (cold, packed) | listened to by the host. Section 4.8's steps: N8a done, the dungeon's sound (the speaker's songs, the timer shared with the split, the game's calls); N8b done, character creation's music and clicks (the Tandy design mixed on the DAC); N8c done, the intro (INTRO.EXE's calls replayed, its Tandy sound with the noise). N8 is done (2026-11-30) but for the host's listening |
 | N9 | real hardware: HDB-DOS on the SuperIDE, XRoar's and the CoCo's GIME revisions | played on the host's CoCo 3 |
 
 ## 7. What carries over from ports/coco3, and what does not

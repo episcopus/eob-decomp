@@ -201,7 +201,13 @@ local t0 = m.time:as_double()
 local function tmagic() return (sp:read_u8(0xFE) << 8) | sp:read_u8(0xFF) end
 local function twait(want)
   local w0 = m.time:as_double()
-  while tmagic() ~= want and m.time:as_double() - w0 < 30 do emu.wait(0.02) end
+  while tmagic() ~= want and m.time:as_double() - w0 < 30 do
+    if tmagic() == 0x494E and want ~= 0x494E and not os.getenv("N1_INTRO") then
+      sp:write_u8(0xFE, 0x53)                 -- (step N8c) "IN": the intro plays (src/kern/intro.asm); "SK" skips it
+      sp:write_u8(0xFF, 0x4B)
+    end
+    emu.wait(0.02)
+  end
   return tmagic() == want
 end
 local function tpress(k)
@@ -261,6 +267,66 @@ local function tshot(tn, k, sel)
   local x, y = ppos()
   log:write(string.format("%s 0 0 0 TS=%s PT=%d,%d\n", name, sel, x, y))
   log:flush()
+end
+-- (step N8c) N1_INTRO: the intro played whole (src/kern/intro.asm, "IN" at $FE while it runs): at each of its marks
+-- (the mark's number at $2008, the marks passed at $2009) it waits for the shot (hhold $200A, hack $200B), IMM.png;
+-- intro.txt: "M n clock seconds" (the mixer's clock at $000A, the machine's seconds from the intro's start), "END s"
+if os.getenv("N1_INTRO") then
+  if not twait(0x494E) then
+    print("n1: the intro did not start"); m.screens[":screen"]:snapshot(out .. "/fail.png"); m:exit(); return
+  end
+  local il = assert(io.open(out .. "/intro.txt", "w"))
+  local t1 = m.time:as_double()
+  if os.getenv("N1_INTROTIME") then            -- (the timing run: no holds; "R n clock" as each WAIT is reached)
+    intro_wt = sp:install_write_tap(0x2015, 0x2015, "introwait", function(o, d, mk)
+      il:write(string.format("R %d %d\n", (sp:read_u8(0x2014) << 8) | d, (sp:read_u8(0x2012) << 8) | sp:read_u8(0x2013)))
+    end)
+  else
+    sp:write_u8(0x200A, 1)
+  end
+  -- N1_INTROSND "INC0 INC1 INC2 NINC TAPM": the mixer's operands (src/kern/intro.asm's sample code at $0200), logged
+  -- at each tick as the clock ($000B) is written: "S clock step0 step1 step2 nstep taps amp0 amp1 amp2 ampn" (the
+  -- amplitudes in the direct page, $15 to $18), to intsnd.txt
+  local i0, i1, i2, ni, tm = string.match(os.getenv("N1_INTROSND") or "", "(%x+) (%x+) (%x+) (%x+) (%x+)")
+  if i0 then
+    i0, i1, i2, ni, tm = tonumber(i0, 16), tonumber(i1, 16), tonumber(i2, 16), tonumber(ni, 16), tonumber(tm, 16)
+    local sl = assert(io.open(out .. "/intsnd.txt", "w"))
+    local function w16(a) return (sp:read_u8(a) << 8) | sp:read_u8(a + 1) end
+    intro_tap = sp:install_write_tap(0x0B, 0x0B, "introclk", function(o, d, mk)
+      if tmagic() == 0x494E then
+        sl:write(string.format("S %d %d %d %d %d %d %d %d %d %d\n", (sp:read_u8(0x0A) << 8) | d, w16(i0), w16(i1), w16(i2),
+          w16(ni), sp:read_u8(tm), sp:read_u8(0x15), sp:read_u8(0x16), sp:read_u8(0x17), sp:read_u8(0x18)))
+      end
+    end)
+  end
+  local n0 = sp:read_u8(0x2009)
+  while tmagic() == 0x494E and m.time:as_double() - t1 < 600 do
+    local n = sp:read_u8(0x2009)
+    if n ~= n0 then
+      n0 = n
+      emu.wait(0.04)
+      local k = sp:read_u8(0x2008)
+      m.screens[":screen"]:snapshot(out .. "/" .. string.format("I%02d.png", k))
+      il:write(string.format("M %d %d %.3f\n", k, (sp:read_u8(0x0A) << 8) | sp:read_u8(0x0B), m.time:as_double() - t1))
+      il:flush()
+      sp:write_u8(0x200B, n)
+    end
+    if os.getenv("N1_INTROPROF") then
+      il:write(string.format("P %04X %d\n", m.devices[":maincpu"].state["PC"].value, (sp:read_u8(0x0A) << 8) | sp:read_u8(0x0B)))
+    end
+    if os.getenv("N1_INTRODBG") and math.floor((m.time:as_double() - t1) * 2) ~= math.floor((m.time:as_double() - t1 - 0.01) * 2) then
+      il:write(string.format("D pc %04X clk %d mmu %02X %02X %02X %02X %02X %02X\n", m.devices[":maincpu"].state["PC"].value,
+        (sp:read_u8(0x0A) << 8) | sp:read_u8(0x0B), sp:read_u8(0xFFA1), sp:read_u8(0xFFA2), sp:read_u8(0xFFA3),
+        sp:read_u8(0xFFA4), sp:read_u8(0xFFA5), sp:read_u8(0xFFA6)))
+      il:flush()
+    end
+    emu.wait(0.01)
+  end
+  il:write(string.format("END %.3f why %d\n", m.time:as_double() - t1, sp:read_u8(0x200C)))
+  il:close()
+  print(string.format("n1: the intro played in %.1f s", m.time:as_double() - t1))
+  m:exit()
+  return
 end
 if not twait(0x5431) then
   print("n1: the title did not come"); m.screens[":screen"]:snapshot(out .. "/fail.png"); m:exit(); return

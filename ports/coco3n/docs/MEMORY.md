@@ -506,3 +506,13 @@ $0200 to $03FF, the dungeon's draw list's room (no view while the start runs). B
 `SNDM.BIN` (16 KB: the blocks' image, the low code in its last 512 bytes). The mixer's variables are the direct page
 $00 to $36, the dungeon sound's lists' room before the dungeon starts. The FIRQ's jump in the constant page ($FEF4)
 points at $0203 while the start runs and at the dungeon's FIRQ after.
+
+## 27. N8c: the intro (2026-11-30)
+
+The intro runs before the title, cold, with the level's pool free, and leaves nothing resident. INTRO.DAT (1,088 KB on
+the card) holds the player, the op stream, the sound and 31 pictures. While it runs: the five page sets (four pages
+and the spare a load reads into) in blocks $00 to $13, the sound stream in $14 to $16, the player in $18 (at $2000),
+the shape arena in $20 to $26 (the shapes alive at once, with their shifted copies, planned on the host to fit), the
+op stream in $30 to $37 (the dungeon's two screens, which START.IMG fills at the boot with the interface: the
+player reads them back from START.IMG, the card's second file, as it ends). The mixer's sample code is copied to
+$0200 as in N8b; its variables are the direct page $00 to $41, the player's hot ones $48 to $4A.

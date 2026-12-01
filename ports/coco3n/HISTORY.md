@@ -1215,3 +1215,45 @@ now gives the budget at the program's next key check, like the model does, and a
 the model again.
 
 Next is the intro (N8c). Nobody has heard the music on the CoCo yet.
+
+## N8c: the intro (2026-11-30)
+
+INTRO.EXE's scenes, pictures and sound now play on the CoCo from the card before the title. This completes N8, except
+for listening to it.
+
+The intro on the PC changes the screen by 2.5 MB. This is too much to stream from the card along with the sound. So the
+CoCo does not play back pixels, but the drawing calls the scenes make.
+
+I made a tool to run INTRO.EXE in the oracle and save all calls to the graphics driver, all 21 picture loads, all 8
+palettes, all 51 sound calls and the screen at each tick. I could then replay all the calls to get the oracle's screen
+at all 2,722 ticks. One quirk of the driver needed to be modelled: a copy going beyond the bottom of the screen stops at
+line 198, so line 199 is never copied at that point. I also had to hook one routine (BlitImage) that writes directly to
+page memory rather than calling the driver.
+
+The CoCo version is a 57 KB stream of ops, plus 31 pictures which I converted to the CoCo's colours (1 MB on the card).
+Each palette gets its own 16 colours, dithered. When the PC changes palettes, the pages change colour on their own. The
+CoCo cannot do that with 16-colour pixels, so at each palette change I load fresh copies of the pages still in use.
+
+The player is 3.5 KB of 6809 code, runs before the title and leaves nothing resident.
+
+The sound is the DOS port's Tandy player given the 51 calls, pre-rendered as one stream. This time it includes the noise
+channel, which the intro's effects use. The mixer takes about a third of the CPU.
+
+The first version took 382 seconds for a 147-second intro. Optimizing the copies, the shapes, the dissolves and the
+lines got it to 167 seconds.
+
+The rest is drawing the 6809 is just slower at than the PC, like the kings' sprites. The intro also runs slower on a
+slow PC, and there the music starts when each scene calls for it. So I measure the CoCo's own timeline once and place
+the sound calls on it, so each piece of music starts with its scene. The CoCo's intro is 166 seconds against the PC's
+149 in the oracle.
+
+Two bugs on the way: a fast copy loop used the 6809 instruction that pulls four bytes at once, which also overwrote its
+own loop counter; and the mixer lost its place in the sound stream because a routine it called reused the register
+holding it.
+
+Proof: at 21 points in the intro, the emulator's screen matches the model pixel for pixel, and every one of the 12,130
+sound ticks matches the DOS player's.
+
+Pressing a key skips the intro. Every other test session skips it automatically.
+
+Nobody has seen or heard it on the CoCo yet. Next is N9, real hardware.

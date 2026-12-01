@@ -72,12 +72,22 @@ build() {
     lwlink --format=decb --script=$O/rules/rules.link --map=$O/rules.map -o $O/RULES.BIN -L/usr/local/share/cmoc/lib \
       $O/rules/rtab.o $O/rules/rcom.o $O/rules/pblit.o $(for c in $RULES_C; do printf '%s ' $O/rules/$c.o; done)-lcmoc-crt-void"
   "$PY" tools/nrules.py map $O
+  # (step N8c) the intro: INTRO.EXE recorded in the oracle (once: tools/nintro.py record), packed (the op stream, the
+  # pictures in the CoCo's colours, the sound), its player assembled with the kernel's ide_read, INTRO.DAT
+  mkdir -p $O/intro
+  [ -f $O/intro/rec.pkl ] || "$PY" tools/nintro.py record $O/intro/rec.pkl
+  "$PY" tools/nintro.py pack $O/intro/rec.pkl $O/intro/x tools/intro_timing.txt
+  "$PY" tools/nintro.py ops $O/intro
+  "$PY" tools/nintro.py inc $O/intro/intro.inc
+  docker_run lwasm --6809 -fdecb -I$O/intro -Isrc/kern --define=IDE_READ=$((16#$(awk '/Symbol: ide_read /{print $NF}' $O/n1.map))) \
+    -o $O/intro/intro.decb --list=$O/intro/intro.lst --symbols src/kern/intro.asm
+  "$PY" tools/nintro.py dat $O/intro/intro.decb $O/intro $O/INTRO.DAT
   "$PY" tools/bank.py $O/GAME.BIN $O/START.IMG $("$PY" tools/nrules.py banks $O) 19:6000=$O/SOUND.BIN
   cat $O/PANELS.IMG $O/ENDING.IMG > $O/PANELS.BIN   # (step N7c4b) bank 12, then bank 13 (menu.asm movl 26)
   cat $O/TITLE.IMG $O/CHARGEN.IMG $O/CHARGEN2.IMG > $O/TITLE.BIN    # (step N7d2) banks 14, 15, 16 (startc.c r_title)
-  "$PY" tools/card.py image $O/CARD.IMG --file GAME.BIN=$O/GAME.BIN --file START.IMG=$O/START.IMG --file LEVELS.PAK=$O/LEVELS.PAK --file SAVE.DAT=$O/SAVE.DAT --file RULES3B.BIN=$O/RULES3B.IMG --file RULES3C.BIN=$O/RULES3C.IMG --file RULES3D.BIN=$O/RULES3D.IMG --file LEVMON.BIN=$O/LEVMON.BIN --file LEVELS.TMP=$O/LEVELS.TMP --file RULES3E.BIN=$O/RULES3E.IMG --file SAVELV.DAT=$O/LEVELS.TMP --file TESTS.BIN=$O/TESTS.IMG --file PANELS.BIN=$O/PANELS.BIN --file PANELS.DAT=$O/PANELS.DAT --file NPCS.BIN=$O/NPCS.BIN --file PARTY.BIN=$O/PARTY.BIN --file TITLE.BIN=$O/TITLE.BIN --file TITLE.DAT=$O/TITLE.DAT --file CHARGEN.DAT=$O/CHARGEN.DAT --file NEW.DAT=$O/NEW.DAT --file SNDM.BIN=$O/SNDM.BIN --chs $O/chs.txt
+  "$PY" tools/card.py image $O/CARD.IMG --file GAME.BIN=$O/GAME.BIN --file START.IMG=$O/START.IMG --file LEVELS.PAK=$O/LEVELS.PAK --file SAVE.DAT=$O/SAVE.DAT --file RULES3B.BIN=$O/RULES3B.IMG --file RULES3C.BIN=$O/RULES3C.IMG --file RULES3D.BIN=$O/RULES3D.IMG --file LEVMON.BIN=$O/LEVMON.BIN --file LEVELS.TMP=$O/LEVELS.TMP --file RULES3E.BIN=$O/RULES3E.IMG --file SAVELV.DAT=$O/LEVELS.TMP --file TESTS.BIN=$O/TESTS.IMG --file PANELS.BIN=$O/PANELS.BIN --file PANELS.DAT=$O/PANELS.DAT --file NPCS.BIN=$O/NPCS.BIN --file PARTY.BIN=$O/PARTY.BIN --file TITLE.BIN=$O/TITLE.BIN --file TITLE.DAT=$O/TITLE.DAT --file CHARGEN.DAT=$O/CHARGEN.DAT --file NEW.DAT=$O/NEW.DAT --file SNDM.BIN=$O/SNDM.BIN --file INTRO.DAT=$O/INTRO.DAT --chs $O/chs.txt
   # (step N7d1) the same card with no saved game: SAVE.DAT's room, not there (the title's message, lua/n1.lua N1_TITLE0)
-  "$PY" tools/card.py image $O/CARD0.IMG --file GAME.BIN=$O/GAME.BIN --file START.IMG=$O/START.IMG --file LEVELS.PAK=$O/LEVELS.PAK --file SAVE.DAT=:10 --file RULES3B.BIN=$O/RULES3B.IMG --file RULES3C.BIN=$O/RULES3C.IMG --file RULES3D.BIN=$O/RULES3D.IMG --file LEVMON.BIN=$O/LEVMON.BIN --file LEVELS.TMP=$O/LEVELS.TMP --file RULES3E.BIN=$O/RULES3E.IMG --file SAVELV.DAT=$O/LEVELS.TMP --file TESTS.BIN=$O/TESTS.IMG --file PANELS.BIN=$O/PANELS.BIN --file PANELS.DAT=$O/PANELS.DAT --file NPCS.BIN=$O/NPCS.BIN --file PARTY.BIN=$O/PARTY.BIN --file TITLE.BIN=$O/TITLE.BIN --file TITLE.DAT=$O/TITLE.DAT --file CHARGEN.DAT=$O/CHARGEN.DAT --file NEW.DAT=$O/NEW.DAT --file SNDM.BIN=$O/SNDM.BIN --chs $O/chs0.txt > /dev/null
+  "$PY" tools/card.py image $O/CARD0.IMG --file GAME.BIN=$O/GAME.BIN --file START.IMG=$O/START.IMG --file LEVELS.PAK=$O/LEVELS.PAK --file SAVE.DAT=:10 --file RULES3B.BIN=$O/RULES3B.IMG --file RULES3C.BIN=$O/RULES3C.IMG --file RULES3D.BIN=$O/RULES3D.IMG --file LEVMON.BIN=$O/LEVMON.BIN --file LEVELS.TMP=$O/LEVELS.TMP --file RULES3E.BIN=$O/RULES3E.IMG --file SAVELV.DAT=$O/LEVELS.TMP --file TESTS.BIN=$O/TESTS.IMG --file PANELS.BIN=$O/PANELS.BIN --file PANELS.DAT=$O/PANELS.DAT --file NPCS.BIN=$O/NPCS.BIN --file PARTY.BIN=$O/PARTY.BIN --file TITLE.BIN=$O/TITLE.BIN --file TITLE.DAT=$O/TITLE.DAT --file CHARGEN.DAT=$O/CHARGEN.DAT --file NEW.DAT=$O/NEW.DAT --file SNDM.BIN=$O/SNDM.BIN --file INTRO.DAT=$O/INTRO.DAT --chs $O/chs0.txt > /dev/null
   echo "n1: $(cat $O/bake.log)"
   echo "n1: GAME.BIN $(wc -c < $O/GAME.BIN) bytes, START.IMG $(wc -c < $O/START.IMG) bytes"
 }
@@ -95,7 +105,7 @@ exitleg() {   # name input Wa Wb
   "$PY" tools/nsave.py lcw $L/a/EOBDATA.SAV $L/b/EOBDATA.SAV || return 1   # (the original's own packing)
   "$PY" tools/nsave.py import $L/a/EOBDATA.SAV $L/SAVE.DAT
   "$PY" tools/nsave.py levels $L/a/EOBDATA.SAV $L/LEVELS.TMP
-  "$PY" tools/card.py image $L/CARD.IMG --file GAME.BIN=$O/GAME.BIN --file START.IMG=$O/START.IMG --file LEVELS.PAK=$O/LEVELS.PAK --file SAVE.DAT=$L/SAVE.DAT --file RULES3B.BIN=$O/RULES3B.IMG --file RULES3C.BIN=$O/RULES3C.IMG --file RULES3D.BIN=$O/RULES3D.IMG --file LEVMON.BIN=$O/LEVMON.BIN --file LEVELS.TMP=$L/LEVELS.TMP --file RULES3E.BIN=$O/RULES3E.IMG --file SAVELV.DAT=$L/LEVELS.TMP --file TESTS.BIN=$O/TESTS.IMG --file PANELS.BIN=$O/PANELS.BIN --file PANELS.DAT=$O/PANELS.DAT --file NPCS.BIN=$O/NPCS.BIN --file PARTY.BIN=$O/PARTY.BIN --file TITLE.BIN=$O/TITLE.BIN --file TITLE.DAT=$O/TITLE.DAT --file CHARGEN.DAT=$O/CHARGEN.DAT --file NEW.DAT=$O/NEW.DAT --file SNDM.BIN=$O/SNDM.BIN --chs $L/chs.txt > /dev/null
+  "$PY" tools/card.py image $L/CARD.IMG --file GAME.BIN=$O/GAME.BIN --file START.IMG=$O/START.IMG --file LEVELS.PAK=$O/LEVELS.PAK --file SAVE.DAT=$L/SAVE.DAT --file RULES3B.BIN=$O/RULES3B.IMG --file RULES3C.BIN=$O/RULES3C.IMG --file RULES3D.BIN=$O/RULES3D.IMG --file LEVMON.BIN=$O/LEVMON.BIN --file LEVELS.TMP=$L/LEVELS.TMP --file RULES3E.BIN=$O/RULES3E.IMG --file SAVELV.DAT=$L/LEVELS.TMP --file TESTS.BIN=$O/TESTS.IMG --file PANELS.BIN=$O/PANELS.BIN --file PANELS.DAT=$O/PANELS.DAT --file NPCS.BIN=$O/NPCS.BIN --file PARTY.BIN=$O/PARTY.BIN --file TITLE.BIN=$O/TITLE.BIN --file TITLE.DAT=$O/TITLE.DAT --file CHARGEN.DAT=$O/CHARGEN.DAT --file NEW.DAT=$O/NEW.DAT --file SNDM.BIN=$O/SNDM.BIN --file INTRO.DAT=$O/INTRO.DAT --chs $L/chs.txt > /dev/null
   docker_run sh -c "chdman createhd -f -c none -i $L/CARD.IMG -o $L/CARD.chd -chs \$(cat $L/chs.txt) -ss 512 > /dev/null"
   docker_run env N1_OUT=/work/$L/shots N1_KEYS="$4" N1_EXIT="$("$PY" tools/n1check.py saves)" \
     mame coco3 -rompath /work/roms -ramsize 512K -ext multi -ext:multi:slot1 ide -ext:multi:slot4 fdc \
@@ -143,10 +153,32 @@ soundcheck() {
   "$PY" tools/nsound.py dac $O/snd
 }
 
+# (step N8c) the intro played whole from the boot (lua/n1.lua N1_INTRO), each mark's screen against the op stream
+introcheck() {
+  docker_run sh -c "chdman createhd -f -c none -i $O/CARD.IMG -o $O/CARD.chd -chs \$(cat $O/chs.txt) -ss 512 > /dev/null"
+  rm -rf $O/intro/s && mkdir -p $O/intro/s
+  docker_run env N1_OUT=/work/$O/intro/s N1_INTRO=1 ${N1_INTRODBG:+N1_INTRODBG=1} ${N1_INTROPROF:+N1_INTROPROF=1} ${N1_INTROTIME:+N1_INTROTIME=1} N1_INTROSND="$("$PY" tools/nintro.py taps $O/intro/intro.lst)" \
+    mame coco3 -rompath /work/roms -ramsize 512K -ext multi -ext:multi:slot1 ide -ext:multi:slot4 fdc \
+      -flop1 /work/$O/BOOT.DSK -hard3 /work/$O/CARD.chd -video none -sound none -nothrottle -skip_gameinfo -window \
+      -nvram_directory /tmp/mame -cfg_directory /tmp/mame -homepath /tmp/mame -diff_directory /tmp/mamediff \
+      -seconds_to_run ${INTRO_SECS:-700} -autoboot_script /work/lua/n1.lua 2>&1 | grep -v -E "^Average|^ALSA" > $O/intro.log
+  grep "^n1:" $O/intro.log
+  local rc=0
+  if [ -n "${N1_INTROTIME:-}" ]; then return 0; fi
+  "$PY" tools/nintro.py check $O/intro $O/intro/s || rc=1
+  "$PY" tools/nintro.py sndcheck $O/intro/rec.pkl $O/intro/s tools/intro_timing.txt || rc=1
+  return $rc
+}
+
 case $what in
   build) build ;;
   exit) exitcheck ;;
   sound) soundcheck ;;
+  intro) introcheck ;;
+  introtime)   # (step N8c) the intro's timing measured on the CoCo (tools/intro_timing.txt), then the build again
+    N1_INTROTIME=1 introcheck
+    "$PY" tools/nintro.py timing $O/intro $O/intro/s tools/intro_timing.txt
+    build ;;
   check)
     build
     docker_run sh -c "chdman createhd -f -c none -i $O/CARD.IMG -o $O/CARD.chd -chs \$(cat $O/chs.txt) -ss 512 > /dev/null"
@@ -214,6 +246,7 @@ case $what in
     "$PY" tools/nsound.py mixcheck $O/title0 || rc=1    # (step N8b) its sound against the DOS port's player
     exitcheck || rc=1                                  # (step N7e) N7's exit test
     soundcheck || rc=1                                 # (step N8a) the dungeon's sound
+    introcheck || rc=1                                 # (step N8c) the intro, its marks and its sound
     exit $rc
     ;;
   play)
