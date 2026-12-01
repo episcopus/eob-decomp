@@ -55,6 +55,10 @@
         INCLUDE rules.inc               the rules' banks and state (CMOC's C, step N5a)
 SND_PAGE        EQU     $19             (step N8a) the sound's player: src/kern/snd.inc
 SND_BORDER      EQU     $6D44
+p_btn           EQU     $1B03           ptr.inc's: the buttons down at the last look (ptick's or the irq's)
+p_lat           EQU     $1ED3           and the presses the irq saw since ptick's last look
+c_ptr           EQU     $1EEE           fx.asm's: the floor pictures' cache's bytes used (mfit)
+mi_ent          EQU     $1EF1           and the picture's entries in I_PICS
 K_BLOCKED       EQU     $1FAD           MoveBlocked's sound asked for (src/rules/kern.c r_press)
 SND_ROOMS       EQU     7               the sectors of SND_PAGE a level's pack fills (tools/nbake.py SND_ROOM)
 
@@ -65,6 +69,7 @@ SND_ROOMS       EQU     7               the sectors of SND_PAGE a level's pack f
         IMPORT  pinit,ptick,pnew,pold,pshoff,pshon,pcut,mitems,mlsave
         IMPORT  mcamp,spanel,sclose,mserv,mlrd
         EXPORT  mrules
+        EXPORT  pbtn,mfit
         EXPORT  rcall,slots,monst,span,kfxj,slotsb,bmap,ovl,spr,kkey
         IMPORT  pkey
         EXPORT  mpanel
@@ -632,7 +637,55 @@ irq     lda     $FF92                   acknowledge
         jsr     SND_BORDER
         puls    a
         sta     BWINREG
+        bsr     pbtn                    the buttons (after the host's second play): a press kept in p_lat for ptick,
+        orb     p_lat                   so that a press made and let go while the rules run (a monster's attack)
+        stb     p_lat                   is not lost; after the sound's work (before it, its timeline slipped)
         rti
+
+* mfit (fx.asm mload, in its bank, which has no room for it): U = the picture's record in I_PSRC (its count at 2,u),
+* mi_ent its entries in I_PICS: carry clear when the picture fits in the cache after c_ptr. A picture past I_PICS's 51,
+* or with no sectors or more than the cache's 16, is refused as one that does not fit (the item not drawn). (After
+* the host's second play: a stray icon's picture, I_PICS + 115 * 20, read its count from past I_PSRC as 0, which the
+* card takes as 256 sectors: 128 KB read from $A000 over the state, the rules and the kernel. The check's level 5
+* panel and the levels after it crashed so, now and then, by the timing.)
+mfit    ldd     mi_ent
+        subd    #I_PICS
+        cmpd    #I_PSRC-I_PICS
+        bhs     @no
+        ldb     2,u                     the sectors, 512 bytes each: the cache's bytes after them (step N5h: B *
+        beq     @no                     512, not B * 2, which put a second picture over the first)
+        cmpb    #16
+        bhi     @no
+        lslb
+        tfr     b,a
+        clrb
+        addd    c_ptr
+        cmpd    #$2000
+        bls     @ok
+@no     orcc    #1
+        rts
+@ok     andcc   #$FE
+        rts
+
+* pbtn: B = the presses, the buttons newly down since the last look (ptick's, src/kern/ptr.asm, or irq's), which
+* p_btn keeps (bit 0 button 1, PA0; bit 1 button 2, PA2: low when down, every column high); the keyboard's column
+* given back (the main code may be between its write and its read)
+pbtn    lda     $FF02
+        ldb     #$FF
+        stb     $FF02
+        ldb     $FF00
+        sta     $FF02
+        comb
+        andb    #$05
+        bitb    #$04
+        beq     @b1
+        eorb    #$06                    PA2 to bit 1
+@b1     lda     p_btn
+        stb     p_btn
+        coma
+        pshs    a
+        andb    ,s+
+        rts
 
 * rcall: X = an entry of the rules (rules.inc R_), the arguments on the stack as CMOC takes them (words, the first
 * on top, popped by the caller); D is the answer. The rules' map (rules.inc): the level's tables in slots 1 and 2,

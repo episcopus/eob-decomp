@@ -2004,15 +2004,21 @@ screens shot), and what came of them:
   ask the kernel's P_PREFS now, which Preferences toggles (as the PC's PlaySound and PlaySoundAtCell ask gSoundOn).
 - Throwing: the view's upper half (ThrowMouseItem, 0ACD:0494, list 1b's last two nodes) was a later step's; now the
   carried item is thrown by gInventoryMember from gViewToCellPos[slot + dir * 4] (wall.c r_click_view). Seen flying.
-- The attack's lag, found, not fixed: the buttons are read once a pass of the main loop (ptr.asm ptick), and a press
-  made and let go while the rules run is lost; the PC's mouse driver keeps it. The check shows how long such a gap
-  is: a scroll scribed keeps the camp from looking at the buttons for about 2.6 s. Tried: the vertical border's
-  interrupt latching the buttons for ptick's next look. The full check failed with it (the camp's Exit after Scribe
-  Scrolls; on the 6309 a click on the camp from the inventory), and it was taken out; the cause turned out to be at
-  least partly the harness's own: its camp presses lasted 0.05 s and fell in such gaps (now held until the program
-  takes them, lua/n1.lua spress), and its camp wait took the camp for idle before its first menu was built (now
-  waits for c_cur and c_next). To do: the latch again, on this harness, with its presses logged against the
-  program's looks.
+- The attack's lag: the buttons were read once a pass of the main loop (ptr.asm ptick), and a press made and let go
+  while the rules ran was lost; the PC's mouse driver keeps it. Now the vertical border's interrupt reads them each
+  frame after the sound's work (n1.asm irq, pbtn) and keeps a press newly down in p_lat; ptick takes those with its
+  own look (the interrupt kept out meanwhile, p_btn shared: a press is seen once, by the first look to find it down),
+  where the pointer was drawn then (the stick read at the next look). The repro: test code 135 keeps the loop busy for
+  21 s, a tap of 0.05 s in it; before, p_clk stayed 0; now 1 once the test ends. The first try failed the full check
+  partly from the harness's own short presses (now held until the program takes them, lua/n1.lua spress) and the camp
+  wait's race (now waits for c_cur and c_next).
+- A crash the latch's timing exposed: mload (fx.asm) took a picture's sectors from its I_PSRC record unchecked. A
+  stray icon (an item record past g_icon_pic's 100, or a picture of -1) named picture 115, whose record, past the
+  table, held 0 sectors, which the card reads as 256: 128 KB from $A000 over the state, the rules and the kernel. The
+  check's level 5 panel then crashed now and then on a level change (traced in MAME: the irq's jump into overwritten
+  code). mfit (n1.asm, the fx bank has no room) refuses a picture past I_PICS's 51, or with no sectors or more than
+  16; the item is not drawn. Not found yet: which step first wrote the stray icon (the garbage was the card's data,
+  so it may itself be such a read).
 - The alcove's scrolls drawn after both were taken: WallNicheAction changed the cell's list without the post the
   kernel draws the floor and the niches from (r_post); it posts now, as the floor's pickup does. (A post asked by any
   change of a cell's list, made by the kernel's loop between the rules' passes, was tried first: it ran in the middle

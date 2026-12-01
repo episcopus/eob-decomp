@@ -13,7 +13,7 @@
 
         SECTION fxcode
         EXPORT  mitems,mlsave,mlrd,fxserv
-        IMPORT  ide_read,start,uion,pshoff,pshon,ushape,spr
+        IMPORT  ide_read,start,uion,pshoff,pshon,ushape,spr,mfit
 
 * ---- the floor's items (step N5b6) and the saved game: code the program calls rarely, kept here out of its room
 * at $E000 (n1.asm kitems and the boot map this page at $4000 for it)
@@ -119,14 +119,8 @@ mload   ldd     mi_ent                  p = (the entries - I_PICS) / 20
         mul
         addd    #I_PSRC
         tfr     d,u
-        ldb     2,u                     the sectors
-        lslb                            (512 each: the cache's bytes after them; step N5h: B * 512, not B * 2,
-        tfr     b,a                     which put a second picture over the first)
-        clrb
-        addd    c_ptr
-        cmpd    #$2000
-        bls     @fit
-        orcc    #1
+        jsr     mfit                    it fits, a picture the pack has (n1.asm mfit)
+        bcc     @fit
         rts
 @fit    pshs    u
         clr     <ide_lba                the directory, then LEVELS.PAK's index

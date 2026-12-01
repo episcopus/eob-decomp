@@ -42,7 +42,7 @@
 
         SECTION uitext
         EXPORT  pinit,ptick,pnew,pold,pshoff,pshon
-        IMPORT  kkey
+        IMPORT  kkey,pbtn
         IMPORT  sbusy,sfree
         IMPORT  uion,uband,pcut
 
@@ -59,6 +59,7 @@ level           EQU     $91             and the level
 pinit   clr     p_ra
         clr     p_rb
         clr     p_btn
+        clr     p_lat
         clr     p_sel
         clr     p_clk
         clr     p_n
@@ -139,8 +140,11 @@ place   lda     p_jy
         rts
 
 * ptick: a frame: the pointer moved to where the stick is, a press offered to the nodes. A = the move's
-* key bits (0 none)
-ptick   bsr     stick
+* key bits (0 none). A press the irq kept (p_lat: made while the rules ran) is taken where the pointer was drawn
+* then, the stick read at the next look
+ptick   tst     p_lat
+        bne     @bt
+        bsr     stick
         bsr     place
         cmpb    p_y
         bne     @mv
@@ -156,20 +160,12 @@ ptick   bsr     stick
         ldd     p_nx
         std     p_x
         lbsr    pshon
-@bt     lda     #$FF                    the buttons: every column high, button 1 PA0, button 2 PA2 (low)
-        sta     $FF02
-        lda     $FF00
-        coma
-        anda    #$05
-        bita    #$04
-        beq     @b1
-        eora    #$06                    PA2 to bit 1
-@b1     tfr     a,b
-        lda     p_btn
-        stb     p_btn
-        coma
-        pshs    a
-        andb    ,s+                     the presses: down now, not before
+@bt     pshs    cc                      the presses: newly down (src/kern/n1.asm pbtn), and those the irq saw
+        orcc    #$10                    (its look kept out meanwhile: a press is seen once, by the first look to
+        jsr     pbtn                    find it down)
+        orb     p_lat
+        clr     p_lat
+        puls    cc
         bitb    #1
         bne     @l
         bitb    #2

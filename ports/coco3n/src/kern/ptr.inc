@@ -2,6 +2,7 @@
 p_x             EQU     $1B00           word: the pointer (its hot spot, the shape's corner)
 p_y             EQU     $1B02
 p_btn           EQU     $1B03           the buttons down at the last look: bit 0 the left, bit 1 the right
+p_lat           EQU     $1ED3           the presses the irq saw since ptick's last look (n1.asm irq; bits as p_btn)
 p_rx            EQU     $1B04           the axes' last readings, and the values taken
 p_ry            EQU     $1B05
 p_jx            EQU     $1B06

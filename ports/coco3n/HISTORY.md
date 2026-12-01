@@ -1380,3 +1380,26 @@ I also built a little harness for playing: it places the party or monsters somew
 the game clock running, and takes snapshots of both screens.
 
 All the checks pass again, on the 6809 and the 6309. Next is another play in XRoar, including on the 6309.
+
+## The attack lag fixed (2026-12-01)
+
+My second play had a lag when attacking. The game was only looking at the mouse buttons once each time through the
+main loop, so a click that happened and was released while the game was busy with a monster's attack was lost.
+
+I fixed that by having the vertical blank interrupt look at the buttons every frame (60 times a second) and latch any
+new press for the main loop, which then acts on it where the pointer was drawn at the time. Each press is counted
+once, by whichever of the two looks sees the button go down first.
+
+I tested this by having the rules run a self test that keeps the game busy for 21 seconds while the harness taps the
+button for a twentieth of a second. Without the fix the tap is lost; with it, the tap is acted on once, right after
+the self test completes.
+
+The first time I ran the full checks with this in place, the game crashed right after the level 5 panel, on the next
+level change. That turned out not to be the latch. An item with a stray icon asked for a floor picture past the end of
+the level's table, whose record said 0 sectors. The card takes 0 as 256 sectors, so 128 KB poured into memory over the
+game state, the rules and the kernel. It depended on timing, which is why it only came up now and then, and the latch
+shifted the timing enough to expose it.
+
+I fixed this by making the picture loader refuse a picture past the table or with no sectors; the item just isn't
+drawn. The full checks pass again on the 6809 and the 6309. Next up is another play in XRoar, to see how it feels in
+the heat of battle.
