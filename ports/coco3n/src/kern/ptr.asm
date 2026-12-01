@@ -185,21 +185,30 @@ stick   jsr     sbusy                   (step N8a: the sound's DAC held, the sou
         anda    #$F7
         sta     $FF01
         bsr     adc
-        cmpa    p_rx
-        beq     @x1
-        sta     p_rx
-        bra     @y
-@x1     sta     p_jx
-@y      lda     $FF01                   SEL1 = 1: Y
+        ldx     #p_rx
+        bsr     pfilt
+        lda     $FF01                   SEL1 = 1: Y
         ora     #$08
         sta     $FF01
         bsr     adc
-        cmpa    p_ry
-        beq     @y1
-        sta     p_ry
-        jmp     sfree
-@y1     sta     p_jy
+        ldx     #p_ry
+        bsr     pfilt
         jmp     sfree                   (the sound's DAC back, the mux to it, the sound on)
+* pfilt: A = an axis's reading, X its last reading (p_rx or p_ry; the value taken 2 on): taken when it is the last
+* reading again (it stays) or 2 or more from the value taken (it moves: the host's playing found the pointer stopped
+* while the stick moved, when every reading had to be read twice), never a step of 1 back and forth (the comparator's
+* noise at an edge)
+pfilt   cmpa    ,x
+        beq     @t
+        sta     ,x
+        suba    2,x
+        bpl     @p
+        nega
+@p      cmpa    #2
+        blo     @x
+        lda     ,x
+@t      sta     2,x
+@x      rts
 
 * adc: A = the selected axis, 0 to 63, by successive approximation on the 6-bit DAC ($FF20 bits 7 to 2,
 * the comparator in $FF00 bit 7)

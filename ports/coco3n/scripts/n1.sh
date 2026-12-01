@@ -69,8 +69,9 @@ build() {
     for f in $RULES_C rtab; do lwasm --6809 -fobj -Isrc/rules -o $O/rules/\$f.o $O/rules/\$f.asm; done
     lwasm --6809 -fobj -Isrc/rules -Isrc/kern -I$O/rules -I$O -o $O/rules/rcom.o src/rules/rcom.asm
     lwasm --6809 -fobj -Isrc/rules -I$O/rules -I$O -o $O/rules/pblit.o src/rules/pblit.asm
+    lwasm --6809 -fobj -Isrc/rules -I$O/rules -I$O -o $O/rules/ttext.o src/rules/ttext.asm
     lwlink --format=decb --script=$O/rules/rules.link --map=$O/rules.map -o $O/RULES.BIN -L/usr/local/share/cmoc/lib \
-      $O/rules/rtab.o $O/rules/rcom.o $O/rules/pblit.o $(for c in $RULES_C; do printf '%s ' $O/rules/$c.o; done)-lcmoc-crt-void"
+      $O/rules/rtab.o $O/rules/rcom.o $O/rules/pblit.o $O/rules/ttext.o $(for c in $RULES_C; do printf '%s ' $O/rules/$c.o; done)-lcmoc-crt-void"
   "$PY" tools/nrules.py map $O
   # (step N8c) the intro: INTRO.EXE recorded in the oracle (once: tools/nintro.py record), packed (the op stream, the
   # pictures in the CoCo's colours, the sound), its player assembled with the kernel's ide_read, INTRO.DAT

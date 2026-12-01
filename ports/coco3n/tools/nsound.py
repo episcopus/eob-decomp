@@ -354,9 +354,9 @@ def model_changes(addr: int, lev: int):
     data, at = coco_songs(m, b)
     base = TOP - len(data)
     sp = Speaker(data, coco=True)
-    out, last = [], (0, 0x82)
+    out, last = [], (0, SND_LOW)
     for t, h in enumerate(run(sp, addr - base)):
-        cur = (h, lev) if h else (0, 0x82)
+        cur = (h, lev) if h else (0, SND_LOW)
         if cur != last:
             out.append((t, cur[0], cur[1]))
             last = cur
@@ -400,12 +400,12 @@ def cmd_dac(d: str, wav: bool = True) -> int:
                 # (the FIRQ's samples, in runs of one every 3 lines: while the stick reads, src/kern/ptr.asm adc, the
                 # DAC is its, and the FIRQ writes none)
                 import bisect
-                trial = [t for t, v in r["W"] if v not in (hi, (4 - hi) & 0xFF)]
+                trial = [t for t, v in r["W"] if v not in (hi, SND_LOW)]
 
                 def near(t):
                     k = bisect.bisect_left(trial, t - 4 * LINE)
                     return k < len(trial) and trial[k] < t + 4 * LINE
-                ws = [(t, v) for t, v in r["W"] if a + 0.001 < t < b - 0.001 and v in (hi, (4 - hi) & 0xFF)
+                ws = [(t, v) for t, v in r["W"] if a + 0.001 < t < b - 0.001 and v in (hi, SND_LOW)
                       and not near(t)]
                 # (across a gap the stick left, n samples, the halves the step gives in n, of the parity the two
                 # samples show: the stick's reads, about one a frame, would otherwise take flips and not samples)
@@ -452,7 +452,8 @@ def dac_wav(ws, path, rate=44100):
         w.writeframes(struct.pack("<%dh" % len(out), *out))
 
 
-LEVELS = [0x82 + 4 * a for a in (28, 28, 20, 14, 10, 7, 5, 4, 3, 2, 1)]   # src/rules/sound.c g_snd_lev
+SND_LOW = 2                                                         # src/kern/snd.inc: the low half, silence
+LEVELS = [SND_LOW + 8 * a for a in (28, 28, 20, 14, 10, 7, 5, 4, 3, 2, 1)]   # src/rules/sound.c g_snd_lev
 
 
 def cmd_specs() -> int:

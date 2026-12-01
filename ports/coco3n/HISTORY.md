@@ -1257,3 +1257,41 @@ sound ticks matches the DOS player's.
 Pressing a key skips the intro. Every other test session skips it automatically.
 
 Nobody has seen or heard it on the CoCo yet. Next is N9, real hardware.
+
+## N8: after the first play (2026-11-30)
+
+After the first play in XRoar I wrote down what was wrong with the port. This entry covers the fixes.
+
+The buzzing in the dungeon and the noise under the character creation music had one cause: the joystick read. The CoCo
+reads the stick through the DAC, trying values on it with the sound muted, once a frame. After the read the DAC kept the
+last trial value until the sound wrote to it again, which in a quiet frame of the dungeon could be up to 80 lines later.
+And the dungeon's silence sat in the middle of the DAC, so each mute was a large step. In the MAME recording that is a
+60 Hz buzz at around -19 dBFS.
+
+Now the sound's last sample is written back to the DAC as soon as the read is done, and the dungeon's tones run from the
+bottom of the DAC, which is where a muted sound sits, with the same loudness as before. The buzz is gone from the
+recording, and the noise under the character creation music is down by a factor of five, about 45 dB under the music.
+
+The jerky pointer was partly the hardware (64 steps across 320 pixels) and mostly our filter: it only took a reading
+when two reads in a row agreed, so while the mouse kept moving the pointer stood still and then jumped. Now it follows a
+moving stick and only ignores one-step jitter.
+
+The flashing in the intro was the player loading the next page into the one still on screen at a palette change. The
+screen's page now loads last, right before the palette switch. This also fixes the wrong colours at the title.
+
+The intro was choppy in the tower, orb, kings and hands scenes. The packer now trims every drawing operation to what it
+actually changes on the CoCo (about a third of them change nothing), and sprites are stored as runs of transparent,
+opaque and partial bytes, which makes them much faster to draw. The CoCo's intro now takes 150.1 seconds against the
+PC's 149.4. The kings scene is as fast as the PC's; the tower and orb are still about 1.4 times slower.
+
+Character creation spent a quarter of its time drawing text in C with variable shifts, and a sixth in a byte-by-byte
+copy. Text is now drawn from tables in assembly, the copy moves two bytes at a time, and a few other paths are faster.
+The whole flow takes about a third of the time.
+
+The speedup revealed a race in the test harness: it pressed keys while character creation was still drawing, and the
+game flushed them, as it does on the PC. The harness now waits until the game is actually asking for a key.
+
+All the checks pass again: the intro's 21 points pixel for pixel and its sound, the 45 character creation screens, the
+dungeon sounds, and the rest of the full check.
+
+Next is to play it again in XRoar to hear and see the difference.

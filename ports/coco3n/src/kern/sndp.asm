@@ -261,7 +261,7 @@ rest    ldd     v_dur                   checkRestart: the note held while the co
         sta     v_rn
 * out: the tone after the tick; a change into EV, at the first sample at or after the tick (sample i at line 2 + 3i:
 * i = line / 3, as (line * 171) >> 9, at most 86)
-out     ldb     #$82
+out     ldb     #SND_LOW
         pshs    b
         ldd     #0
         tst     v_on
@@ -318,9 +318,9 @@ v_r2    FCB     0
 v_dur   FDB     0                       gVoiceDuration
 v_on    FCB     0                       the speaker's gate (port 61h's bits)
 v_inc   FDB     0                       its pitch (channel 2's divisor, as the phase's step)
-v_hi    FCB     $82                     the song's level
+v_hi    FCB     SND_LOW                 the song's level
 o_inc   FDB     0                       the tone the last record gave (0 off)
-o_hi    FCB     $82
+o_hi    FCB     SND_LOW
 ev_p    FDB     0                       the next event in EV
 o_on0   FCB     0                       the tone sounded at the frame's start
 EV      RMB     4*6+1                   the frame's changes: the sample, the step, the level; $FF after the last

@@ -99,13 +99,15 @@ void r_now(void)
 #endif
 
 /* (step N5d) bytes copied and cleared */
-void r_copy(u8 *d, const u8 *s, u16 n)
+#ifdef RULES_HOST
+void r_copy(u8 *d, const u8 *s, u16 n)          /* (on the CoCo src/rules/rcom.asm's, two bytes a turn) */
 {
     while (n != 0) {
         *d++ = *s++;
         n--;
     }
 }
+#endif
 
 void r_zero(u8 *d, u16 n)
 {

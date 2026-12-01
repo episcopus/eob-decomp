@@ -54,7 +54,7 @@ BANKS = (
     ("b11", 0x3E, 0x6000, ("tests", "stest"), ()),     # (step N7c0) the harness's checks: TESTS.BIN, read into $3E
     ("b12", 0x3E, 0x6000, ("panels", "gpanel"), ()),          # (step N7c1) the event panels: PANELS.BIN, into $3E
     ("b13", 0x3E, 0x6000, ("ending", "gending"), ()),         # (step N7c4b) the ending: after bank 12 in PANELS.BIN
-    ("b14", 0x00, 0x6000, ("title", "gtitle"), ()),           # (step N7d1) the start: TITLE.BIN, read at the boot into
+    ("b14", 0x00, 0x6000, ("title", "gtitle"), ("ttext",)),           # (step N7d1) the start: TITLE.BIN, read at the boot into
     ("b15", 0x01, 0x6000, ("chargen", "gchargen", "cptr"), ()),   # the level's pool (startc.c r_title); (step N7d2) its
     ("b16", 0x02, 0x6000, ("chargen2", "gchargen2"), ()),     # character creation, TITLE.BIN's second and third pages
 )

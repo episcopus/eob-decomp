@@ -28,5 +28,9 @@ s_wrap          EQU     $74             the count from the frame's last expiry t
 s_c3            EQU     $75             the counts of 3 lines, of 78 (the split to the last), of 180 (the first to the
 s_c78           EQU     $76             split)
 s_c180          EQU     $77
+s_dac           EQU     $7C             the DAC's last sample (sfree gives it back after the stick's reads)
+SND_LOW         EQU     $02             the tone's low half and silence: the DAC's bottom, the level a muted sound
+*                                       has, so that muting it for the stick (sbusy) is no step (step N8, the host's
+*                                       listening: a 60 Hz buzz from silence at the DAC's middle)
 CAL1            EQU     $40             calib's measures, for the harness (words: the expiries in 8 frames at counts
 CAL6            EQU     $42             1 and 6), in list B's room until it is first filled

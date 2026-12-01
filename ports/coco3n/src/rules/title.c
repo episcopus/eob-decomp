@@ -14,6 +14,8 @@
 extern const u8 g_tstr[];
 extern const u16 g_tstr_at[];
 extern const u8 g_font8[];
+void t_gtab(void);
+void t_glyphs(u8 *q, const char *s, u8 n, const u8 *frow, u8 gw, u8 odd, u8 pat, u8 bpat, u8 setm, u8 backm);
 extern const u8 g_font6[];
 extern const u8 g_tkeys[];
 extern const u8 g_tpanels[];
@@ -48,7 +50,7 @@ u8 *t_line(u8 y)
     u16 off;
     u8 pg;
 
-    off = (u16)y * 160;
+    off = ((u16)y << 7) + ((u16)y << 5);        /* (y * 160 without CMOC's MUL16) */
     pg = (u8)((TV->dpage ? S_P2 : S_SCR) + (off >> 13));
     MMU5 = pg;
     MMU6 = (u8)(pg + 1);
@@ -220,15 +222,13 @@ void t_rect(s16 x1, u8 y1, s16 x2, u8 y2, u8 c)
 
 /* gDrawText (MCGA.OVL 2543) in the font TV->font names (the 8 by 8 one, or the 6 by 6: DrawCharName's), colour c over
    what is there, a glyph's unset pixels in TV->back unless it is 0; CR back to x and a line down, the string's end or a
-   0 ends it (no string here reaches x 320). A glyph's line at a time: each line mapped once for the string */
+   0 ends it (no string here reaches x 320). A glyph's line at a time: each line mapped once for the string, its glyphs
+   drawn by ttext.asm t_glyphs */
 void t_text(const char *s, s16 x, u8 y, u8 c)
 {
-    const char *t;
     const u8 *font;
-    u8 *p, *q;
-    u8 slot, pat, bpat, r, k, v, u, n, gw, sh;
-    u16 w, m;
-    s16 cx;
+    u8 *p;
+    u8 slot, pat, bpat, r, n, gw;
 
     font = TV->font ? g_font6 : g_font8;
     gw = TV->font ? 6 : 8;
@@ -241,27 +241,8 @@ void t_text(const char *s, s16 x, u8 y, u8 c)
         }
         for (r = 0; r < gw; r++) {
             p = t_line((u8)(y + r));
-            cx = x;
-            for (t = s; t < s + n; t++) {
-                sh = (cx & 1) ? 7 : 8;
-                w = (u16)font[(u16)((u8)*t & 0x7F) * gw + r] << sh;
-                m = (u16)(u8)(0xFF << (8 - gw)) << sh;
-                q = p + (cx >> 1);
-                for (k = 0; k < 5; k++) {
-                    v = (u8)((w >> 14) & 3);
-                    u = (u8)((m >> 14) & 3 & ~v);
-                    if (c != 0 && v != 0) {
-                        *q = (u8)((*q & t_keep[v]) | (pat & (u8)~t_keep[v]));
-                    }
-                    if (TV->back != 0 && u != 0) {
-                        *q = (u8)((*q & t_keep[u]) | (bpat & (u8)~t_keep[u]));
-                    }
-                    w <<= 2;
-                    m <<= 2;
-                    q++;
-                }
-                cx += gw;
-            }
+            t_glyphs(p + (x >> 1), s, n, font + r, gw, (u8)(x & 1), pat, bpat, (u8)(c != 0 ? 0xFF : 0),
+                  (u8)(TV->back != 0 ? 0xFF : 0));
         }
         s += n;
         if (*s == 0x0D) {
@@ -313,16 +294,24 @@ u8 t_lenk(u8 k)
 void t_copy(u8 sp, u8 scol, u8 sy, u8 dp, u8 dcol, u8 dy, u8 cols, u8 rows)
 {
     u8 r, save;
-    u16 n;
+    u16 n, so;
 
     save = TV->dpage;
     n = (u16)cols * 4;
     for (r = 0; r < rows; r++) {
+        so = (((u16)(sy + r) << 7) + ((u16)(sy + r) << 5)) + (u16)scol * 4;
+        TV->dpage = dp;
+        if ((so & 0x1FFF) + n <= 0x2000) {     /* (the source's line in one block: slot 2, copied once) */
+            MMU2 = (u8)((sp ? S_P2 : S_SCR) + (so >> 13));
+            r_copy(t_line((u8)(dy + r)) + (u16)dcol * 4, (u8 *)(0x4000 + (so & 0x1FFF)), n);
+            continue;
+        }
         TV->dpage = sp;
         r_copy(TV->cbuf, t_line((u8)(sy + r)) + (u16)scol * 4, n);
         TV->dpage = dp;
         r_copy(t_line((u8)(dy + r)) + (u16)dcol * 4, TV->cbuf, n);
     }
+    MMU2 = S_TABLES;
     TV->dpage = save;
     t_state();
 }
@@ -704,6 +693,7 @@ u8 t_title(void)
     u8 i;
 
     r_zero((u8 *)TV, sizeof(struct tvars));     /* (the level's tables' page: what the last program left) */
+    t_gtab();                                   /* (the text's tables, past the variables: ttext.asm) */
     r_copy((u8 *)TV->pnl, g_tpanels, sizeof(TV->pnl));
     for (;;) {
         if (!t_screen()) {

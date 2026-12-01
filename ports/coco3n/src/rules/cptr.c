@@ -74,19 +74,20 @@ static void p_stick(void)
     *(u8 *)0xFF03 &= 0xF7;                      /* SEL2 = 0: the right port */
     *(u8 *)0xFF01 &= 0xF7;                      /* SEL1 = 0: X */
     v = p_adc();
-    if (v == TV->rx) {
-        TV->jx = v;
-    } else {
-        TV->rx = v;
+    if (v == TV->rx || (u8)(v - TV->jx + 1) > 2) {  /* (as src/kern/ptr.asm pfilt: the last reading again, or 2 or */
+        TV->jx = v;                                 /* more from the value taken) */
     }
+    TV->rx = v;
     *(u8 *)0xFF01 |= 0x08;                      /* SEL1 = 1: Y */
     v = p_adc();
-    if (v == TV->ry) {
+    if (v == TV->ry || (u8)(v - TV->jy + 1) > 2) {
         TV->jy = v;
-    } else {
-        TV->ry = v;
     }
+    TV->ry = v;
     *(u8 *)0xFF01 &= 0xF7;
+    if (S_LIVE) {
+        *(u8 *)0xFF20 = *(u8 *)0x0037;          /* (step N8) the mixer's last sample back, not the stick's last trial */
+    }
     *(u8 *)0xFF23 |= 0x08;
     S_BUSY = 0;
 }
@@ -251,7 +252,7 @@ void c_snd_on(void)
         ((u8 *)0x0200)[k] = s[k];
     }
     MMU5 = m5;
-    for (k = 0; k < 0x37; k++) {                /* the mixer's state from nothing (src/kern/sndm.asm) */
+    for (k = 0; k < 0x38; k++) {                /* the mixer's state from nothing (src/kern/sndm.asm) */
         ((u8 *)0)[k] = 0;
     }
     *(u8 *)0x0006 = 71;                         /* (tk: the first tick's samples) */

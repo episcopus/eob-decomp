@@ -1869,6 +1869,36 @@ the player ($18), the shape arena ($20 to $26), and the op stream in the dungeon
 START.IMG filled at the boot with the interface: as it ends, or is skipped, the player reads those eight blocks back
 from START.IMG (a first full check found 408 of the main session's screens changed without it).
 
+**After the host's first play in XRoar (2026-11-30).** His notes and what came of them:
+
+- The stick and the sound. The joystick is read through the DAC with the sound muted (src/kern/ptr.asm, cptr.c
+  p_stick), once a frame while the pointer is live. Two things made that a noise. The DAC kept the read's last trial
+  value after it, until the sound's next write: in the dungeon's silent frames up to 80 lines. And the dungeon's
+  silence sat at the DAC's middle, so each mute was a step of half the range. In MAME's audio of a quiet stretch of the
+  dungeon: a 60 Hz buzz at about -19 dBFS. Now the sound's last sample goes back on the DAC as the read ends (snd.asm
+  sfree, s_dac; the mixer's m_dac for cptr.c), and the dungeon's tone runs from the DAC's bottom (2 + 8A over 2,
+  snd.inc SND_LOW: the same swing), the muted level. The same stretch now measures at the floor; in character
+  creation the frame-locked part of the audio fell from 600 to 750 peak to peak to 90 to 150, under the music by 45
+  dB.
+- The pointer. A reading was taken only when two reads in a row agreed, so a stick that kept moving left the pointer
+  standing, then jumping. Now a reading is taken when it is the last again or two or more steps from the value taken
+  (ptr.asm pfilt, cptr.c). The 64 steps of the stick's 6-bit reading remain: 5 pixels across, about 3 down.
+- The intro's flashes. At a palette change every live page is loaded afresh into the spare set; once the screen's
+  page had been swapped, the old screen was the spare, so the next page loaded into what was still shown (the
+  captions' page, on black). The screen's page now loads last, right before PAL; and a picture loaded just before a
+  palette change is no longer loaded twice.
+- The intro's speed. The packer now cuts every drawing op to what it changes on the CoCo's model (nintro.py prune: a
+  third of them change nothing; the copies split into groups of rows with their columns), and shapes drawn unflipped at
+  an even x inside the width are cut as runs (OP_CUTR, OP_SHAPER: skips, opaque runs copied two bytes a turn, merged
+  bytes); fills walk their rows. The CoCo's intro is now 150.1 s against the PC's 149.4 s: the kings' scene as fast as
+  the PC's, the tower's and the orb's still about 1.4 times slower.
+- Character creation. A profile (per frame: the CPU's place and the banks) put a quarter of its drawing in t_text's C
+  (shifts by a variable, CMOC's runtime) and a sixth in r_copy's byte loop. The glyphs are now drawn from tables built
+  at the title (ttext.asm, $3000 to $3FFF of the level's tables' page, past the start's variables), r_copy moves two
+  bytes a turn (rcom.asm), t_copy copies a line once where it fits a block, t_line no longer multiplies. The faster
+  start found a race in the harness: a key pressed while the start still drew went to FlushKeyBuffer, as on the PC.
+  The harness now presses a key only after a look the start begins after it asks (lua/n1.lua tpress).
+
 ## 5. How each piece is proven
 
 The project's rule holds here: evidence or it did not happen, and tools write the verdicts.

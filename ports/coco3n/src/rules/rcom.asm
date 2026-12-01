@@ -10,7 +10,7 @@
 
         SECTION com_code
         EXPORT  farcall,_k_msg,_k_pointer,_k_items,_k_end,_k_view_now,_r_boot,_r_calib,_k_spell_panel,_k_spell_unpanel,MUL168
-        EXPORT  _k_camp,_k_blocks,_k_mread,_k_fx,_k_clrview,_k_mask,_k_pointer_off,_k_pointer_on,_k_rsec,_k_wsec,_k_pcopy
+        EXPORT  _k_camp,_k_blocks,_k_mread,_k_fx,_k_clrview,_k_mask,_k_pointer_off,_k_pointer_on,_k_rsec,_k_wsec,_k_pcopy,_r_copy
 
 * farcall: X = an entry of a switched bank's head, B = that bank (its physical block). On the stack, the caller's
 * return, then its arguments. The caller's bank and return go to farcall's own stack (R_BSTK), so the callee
@@ -474,6 +474,26 @@ _k_mread ldx    2,s
 
 * k_rsec(buf, lba), k_wsec(buf, lba) (step N7a): one sector from or to the card, the kernel's card_read and card_write
 * (src/kern/ide.asm), whose arguments are these; 0, or the card's status
+* r_copy(d, s, n): n bytes from s to d, two a turn (src/kern.c's on the host; character creation's copies took a sixth of
+* its time in CMOC's loop of one)
+_r_copy pshs    u,y
+        ldx     6,s
+        ldu     8,s
+        ldd     10,s
+        lsra
+        rorb
+        tfr     d,y
+        bcc     @e
+        lda     ,u+
+        sta     ,x+
+@e      leay    ,y
+        beq     @x
+@l      ldd     ,u++
+        std     ,x++
+        leay    -1,y
+        bne     @l
+@x      puls    u,y,pc
+
 _k_rsec jmp     _card_read
 _k_wsec jmp     _card_write
 

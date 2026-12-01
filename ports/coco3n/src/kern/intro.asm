@@ -147,7 +147,7 @@ run     lda     ,u+
         ldx     #optab
         jmp     [a,x]
 optab   FDB     o_end,o_wait,o_load,o_pal,o_cpage,o_rect,o_clear,o_fill,o_cut,o_shape,o_diss,o_blit
-        FDB     o_mark,o_hline,o_vline
+        FDB     o_mark,o_hline,o_vline,o_cutr,o_shaper
 
 o_next  inc     opblk                   (NEXT, FFh: the next block)
         lda     opblk
@@ -342,8 +342,17 @@ o_clear lda     ,u+
         lbsr    clrset
         lbra    run
 
-* FILL p, x1, y1, x2, y2, pe, po (x words): each row in its pattern (pe on even rows, po odd; the left pixel high)
-o_fill  lda     3,u                     y1
+* FILL p, x1, y1, x2, y2, pe, po (x words): each row in its pattern (pe on even rows, po odd; the left pixel high), the
+* rows walked from the first (160 bytes on, the window a block on as a row passes into the next)
+o_fill  ldd     1,u                     x1's byte, row y1
+        lsra
+        rorb
+        tfr     d,x
+        lda     ,u
+        ldb     3,u
+        lbsr    mapd
+        stx     dp0
+        lda     3,u
         sta     fy
 @r      ldb     fy
         lda     7,u                     the row's pattern
@@ -351,20 +360,23 @@ o_fill  lda     3,u                     y1
         beq     @e
         lda     8,u
 @e      sta     pat
-        ldd     1,u                     x1's byte
-        lsra
-        rorb
-        tfr     d,x
-        lda     ,u
-        ldb     fy
-        lbsr    mapd
         ldd     4,u                     the pixels: x2 - x1 + 1
         subd    1,u
         addd    #1
         std     cnt
+        ldx     dp0
         ldb     2,u
         lbsr    fillrow
-        inc     fy
+        ldd     dp0
+        addd    #160
+        cmpd    #$A000
+        blo     @k
+        subd    #$2000
+        std     dp0
+        lbsr    dnxt
+        bra     @n
+@k      std     dp0
+@n      inc     fy
         lda     fy
         cmpa    6,u
         bls     @r
@@ -972,6 +984,155 @@ bmap    lda     ,u
         sta     n2
         rts
 
+* CUTR p, col, y, cols, rows, at: the rows into the arena at `at` as runs (tools/nintro.py rle_row, which plans the
+* arena with the same rule): each run at most 63 bytes of one class, transparent (n: passed), opaque (80h + n and the
+* bytes) or with a transparent nibble (C0h + n and the bytes); 0 ends the row. (U after the code: p 0, col 1, y 2,
+* cols 3, rows 4, at 5)
+o_cutr  stu     curop
+        ldd     5,u
+        lbsr    mapa                    the arena: Y (slots 4 and 5)
+        lda     3,u
+        lsla
+        lsla
+        sta     n2                      bytes a row
+@r      ldu     curop
+        lda     1,u
+        lsla
+        lsla
+        tfr     a,b
+        clra
+        tfr     d,x
+        lda     ,u
+        ldb     2,u
+        lbsr    maps                    the row: X
+        lda     n2
+        sta     <zn                     its bytes left
+@run    ldb     ,x
+        lbsr    rcls
+        sta     <zt                     the run's class
+        stx     sp0                     its first byte
+        clr     <zr                     its length
+@cnt    inc     <zr
+        leax    1,x
+        dec     <zn
+        beq     @emit
+        lda     <zr
+        cmpa    #63
+        beq     @emit
+        ldb     ,x
+        lbsr    rcls
+        cmpa    <zt
+        beq     @cnt
+@emit   lda     <zt
+        bne     @d
+        lda     <zr                     passed: n
+        sta     ,y+
+        bra     @nx
+@d      ldb     <zr
+        cmpa    #1
+        bne     @m
+        orb     #$80                    copied: 80h + n
+        bra     @w
+@m      orb     #$C0                    merged: C0h + n
+@w      stb     ,y+
+        ldu     sp0
+        ldb     <zr
+@c      lda     ,u+
+        sta     ,y+
+        decb
+        bne     @c
+@nx     tst     <zn
+        bne     @run
+        clr     ,y+                     the row's end
+        cmpy    #$A000                  (the arena's window a block on)
+        blo     @k
+        leay    -$2000,y
+        lbsr    dnxt
+@k      ldu     curop
+        inc     2,u
+        dec     4,u
+        bne     @r
+        leau    7,u
+        lbra    run
+* rcls: B = a shape's byte: A = its class (0 transparent, 1 opaque, 2 a transparent nibble)
+rcls    clra
+        tstb
+        beq     @x
+        inca
+        bitb    #$F0
+        beq     @c2
+        bitb    #$0F
+        bne     @x
+@c2     lda     #2
+@x      rts
+
+* SHAPER p, at, rows, dy, xb: the run-length shape's rows from `at` (CUTR's) to the row dy and the byte xb on: a pass
+* moves on, a copy is stored two bytes a turn, a merge keeps the nibbles its bytes leave (keep). (U after the code: p 0,
+* at 1, rows 3, dy 4, xb 5)
+o_shaper stu    curop
+        ldb     5,u
+        clra
+        tfr     d,x
+        lda     ,u
+        ldb     4,u
+        lbsr    mapd                    the first row's place
+        stx     dp0
+        ldd     1,u
+        lbsr    maparc                  the runs: X ($4000 window, acur)
+        lda     3,u
+        sta     <zr
+        ldu     #keep+128
+@r      ldy     dp0
+@c      ldb     ,x+
+        beq     @e
+        bmi     @cm
+        leay    b,y                     passed
+        bra     @c
+@cm     cmpb    #$C0
+        bhs     @mg
+        andb    #$3F                    copied: two bytes a turn
+        lsrb
+        bcc     @p
+        lda     ,x+
+        sta     ,y+
+        tstb
+        beq     @c
+@p      stb     <zn
+@pp     ldd     ,x++
+        std     ,y++
+        dec     <zn
+        bne     @pp
+        bra     @c
+@mg     andb    #$3F                    merged
+        stb     <zn
+@mm     ldb     ,x+
+        lda     b,u
+        anda    ,y
+        stb     <zt
+        ora     <zt
+        sta     ,y+
+        dec     <zn
+        bne     @mm
+        bra     @c
+@e      cmpx    #$6000                  the row's end: the runs' window a block on
+        blo     @q
+        leax    -$2000,x
+        lbsr    anxt
+@q      ldd     dp0                     the next row's place
+        addd    #160
+        cmpd    #$A000
+        blo     @k
+        subd    #$2000
+        std     dp0
+        lbsr    dnxt
+        bra     @n
+@k      std     dp0
+@n      dec     <zr
+        bne     @r
+        ldu     curop
+        leau    6,u
+        lbra    run
+
 * MARK n: for the harness (H_MARK); the screen stays as it is a while after
 o_mark  lda     ,u+
         sta     hmark
@@ -1069,6 +1230,7 @@ mapa    pshs    d
         lsra
         lsra
         adda    #ARENA_BLK
+        sta     dcur2
         sta     $FFA4
         inca
         sta     $FFA5

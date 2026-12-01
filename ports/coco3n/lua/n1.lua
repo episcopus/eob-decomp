@@ -73,6 +73,13 @@ do
       end)}
   end
 end
+if os.getenv("N1_PROF") then                 -- (a profile) the CPU's place and slots 3 and 4 each frame: prof.txt
+  local pf = assert(io.open(out .. "/prof.txt", "w"))
+  emu.register_periodic(function()
+    pf:write(string.format("%04X %02X %02X %02X%02X\n", m.devices[":maincpu"].state["PC"].value, sp:read_u8(0xFFA3) & 0x3F,
+      sp:read_u8(0xFFA4) & 0x3F, sp:read_u8(0xFE), sp:read_u8(0xFF)))
+  end)
+end
 if os.getenv("N1_SNDMDBG") then              -- (debug) the mixer's code watched, the CPU's place logged
   local img = io.open("/work/build/n1/SNDM.BIN", "rb"):read("*a")
   local dl = assert(io.open(out .. "/sndmdbg.txt", "w"))
@@ -211,6 +218,14 @@ local function twait(want)
   return tmagic() == want
 end
 local function tpress(k)
+  local w1 = m.time:as_double()                -- (step N8, the start made faster: a key pressed while it still draws
+  if tmagic() == 0x5431 or tmagic() == 0x5432 then   -- is FlushKeyBuffer's, as on the PC; the model gives a key at a
+    sp:write_u8(0xFE, 0)                       -- wait for one: so here, a look begun after this one, the magic it
+    sp:write_u8(0xFF, 0)                       -- sets new, not the last wait's left)
+  end
+  while tmagic() ~= 0x5431 and tmagic() ~= 0x5432 and m.time:as_double() - w1 < 10 do
+    emu.wait(0.02)
+  end
   local n0 = sp:read_u8(0xFA)
   local f = field(fields[k][1], fields[k][2])
   f:set_value(1)
@@ -382,7 +397,15 @@ if os.getenv("N1_TITLE0") then
         while sp:read_u8(0x2005) ~= 0 and m.time:as_double() - w0 < 10 do emu.wait(0.02) end
         emu.wait(0.4)                         -- (the pass the last tick began finished: step N8b, the mixer's share
       end                                     -- of the CPU makes it slower; the clock stopped meanwhile)
-      local function key(k) act("K " .. k); tpress(k) end
+      local nks = 0
+      local function key(k)
+        act("K " .. k); tpress(k)
+        if os.getenv("N1_KEYSHOT") then           -- (debug) the screen after each key
+          nks = nks + 1
+          emu.wait(tonumber(os.getenv("N1_KEYSHOT")) or 0.5)
+          m.screens[":screen"]:snapshot(out .. "/" .. string.format("K%03d-%s.png", nks, k))
+        end
+      end
       local function shot(name)
         local mg = tmagic()                   -- (step N7d4) a whole look after the last tick: nothing drawing
         if mg == 0x5431 or mg == 0x5432 then
@@ -582,13 +605,14 @@ if os.getenv("N1_SND") then
     sl:write(string.format("S %d %.7f\n", d, m.time:as_double()))
   end)
   -- N1_SNDT "LO INC HI": the FIRQ's patched operands (src/kern/snd.asm T: dlo, dinc, dhi), each T record logged
-  -- when it writes the low half's, the last ("T t step high")
+  -- when it writes the high half's, the last (step N8: the low half a constant since the host's listening) ("T t step
+  -- high")
   local ttap
   local lo, inc, hi = string.match(os.getenv("N1_SNDT") or "", "(%x+) (%x+) (%x+)")
   if lo then
     lo, inc, hi = tonumber(lo, 16), tonumber(inc, 16), tonumber(hi, 16)
-    ttap = sp:install_write_tap(lo, lo, "sndt", function(o, d, mk)
-      if on then sl:write(string.format("T %.7f %d %d\n", m.time:as_double(), w16(inc), sp:read_u8(hi))) end
+    ttap = sp:install_write_tap(hi, hi, "sndt", function(o, d, mk)
+      if on then sl:write(string.format("T %.7f %d %d\n", m.time:as_double(), w16(inc), d)) end
     end)
   end
   local wait = tonumber(os.getenv("N1_SNDWAIT") or "2")

@@ -473,7 +473,7 @@ def look(rec: str, out: str) -> int:
 # set of four consecutive blocks; a load reads into the spare set and swaps it in. Times are the mixer's ticks
 # (72.8 a second, four to the PC's): an op runs at WAIT's tick or later.
 OP_END, OP_WAIT, OP_LOAD, OP_PAL, OP_COPYPAGE, OP_RECT, OP_CLEAR, OP_FILL, OP_CUT, OP_SHAPE, OP_DISSOLVE, OP_BLIT, \
-    OP_MARK, OP_HLINE, OP_VLINE = range(15)
+    OP_MARK, OP_HLINE, OP_VLINE, OP_CUTR, OP_SHAPER = range(17)
 OP_NEXT = 0xFF                      # the stream goes on at the next block's start
 BLK = 8192
 SETS = 5                            # page sets: four pages and the spare (blocks SET_BLK + 4 n)
@@ -481,6 +481,29 @@ SET_BLK, SND_BLK, CODE_BLK, ARENA_BLK, OPS_BLK = 0x00, 0x14, 0x18, 0x20, 0x30
 SND_BLKS, ARENA_BLKS, OPS_BLKS = 3, 7, 8
 HDR_SECTORS, CODE_SECTORS = 1, 16
 MARK_GAP = 24                       # a mark where the screen stays as it is this many mixer ticks (the harness looks)
+
+
+def rle_class(b: int) -> int:
+    """a shape's byte: 0 transparent, 1 opaque, 2 one nibble transparent"""
+    return 0 if b == 0 else 1 if b & 0xF0 and b & 0x0F else 2
+
+
+def rle_row(row: bytes) -> bytes:
+    """a shape's row as src/kern/intro.asm o_cutr writes it: runs of one class, at most 63 bytes: n (1 to 63) n bytes
+    passed, 80h + n and n bytes copied, C0h + n and n bytes merged; 0 the row's end"""
+    out, i = bytearray(), 0
+    while i < len(row):
+        c, n = rle_class(row[i]), 1
+        while i + n < len(row) and n < 63 and rle_class(row[i + n]) == c:
+            n += 1
+        if c == 0:
+            out.append(n)
+        else:
+            out.append((0x80 if c == 1 else 0xC0) | n)
+            out += row[i:i + n]
+        i += n
+    out.append(0)
+    return bytes(out)
 
 
 def pack_page(nib) -> bytes:
@@ -617,7 +640,7 @@ def pack(rec: str, out: str, timing: str | None = None) -> int:
     pk = Packer()
     pk.warp = warp
     # the shapes' places in the arena: each from its cut to its last draw, first fit
-    cuts, draws, odd = {}, {}, set()
+    cuts, draws, odd, plain = {}, {}, set(), set()
     for i, (t, n, dp, a) in enumerate(ev):
         if n == "Cut":
             cuts[i] = (a[8], a[9], a[2] * 4 * a[3], a[2] * 4 + 1, a[3])
@@ -625,8 +648,11 @@ def pack(rec: str, out: str, timing: str | None = None) -> int:
             key = (a[2], a[1])
             c = max(k for k, v in cuts.items() if (v[0], v[1]) == key and k < i)
             draws[c] = i
+            x = a[3] - 65536 if a[3] > 32767 else a[3]
             if n == "DrawShape" and a[3] & 1:          # (an odd x unflipped: the shifted copy)
                 odd.add(c)
+            if n == "DrawShapeFlipped" or x & 1 or x < 0 or x + cuts[c][2] // cuts[c][4] * 2 > W:
+                plain.add(c)                            # (else run-length rows: OP_CUTR, OP_SHAPER)
     place, place2, live = {}, {}, []
 
     def fit(size, c):
@@ -640,15 +666,10 @@ def pack(rec: str, out: str, timing: str | None = None) -> int:
         live.append((c, draws[c], lo, lo + size))
         return lo
 
-    for c in sorted(cuts):
-        live = [(s, e, lo, hi) for s, e, lo, hi in live if e >= c]
-        place[c] = fit(cuts[c][2], c)
-        if c in odd:
-            place2[c] = fit(cuts[c][3] * cuts[c][4], c)
     shape_at = {}                                       # a far pointer: (its place, its width, height)
     last_page0, last_mark = 0.0, -1e9
     k = 0
-    snaps = []
+    snaps, held = [], []
     while k < len(ev):
         t, n, dp, a = ev[k]
         if n == "mem":
@@ -657,15 +678,19 @@ def pack(rec: str, out: str, timing: str | None = None) -> int:
                 mdl.pg[dp][:] = b
                 if cc.ep:
                     cc.load(dp, b, cc.ep)
-                    pk.at(t)
-                    pk.op(bytes([OP_LOAD, dp // 2]) + pk.image(pack_page(cc.pg[dp])).to_bytes(2, "big"))
+                    held.append((t, dp, pack_page(cc.pg[dp])))
             k += 1
             continue
+        if n != "SetPalette":                   # (a picture's load just before a palette change: the change loads it)
+            for ht, hp, img in held:
+                pk.at(ht)
+                pk.op(bytes([OP_LOAD, hp // 2]) + pk.image(img).to_bytes(2, "big"))
+        held = []
         pk.at(t)
         if n == "SetPalette":
             cc.ep = next(x for x in eps if x.t == t)
-            for p in (0, 2, 4, 6):
-                if not live_after(ev, k, p):
+            for p in (2, 4, 6, 0):              # (the screen's last: a load reads into the spare set, which after
+                if not live_after(ev, k, p):   # the screen's swap is the set still shown until PAL)
                     continue
                 cc.load(p, bytes(mdl.pg[p]), cc.ep)
                 if not any(mdl.pg[p]):
@@ -717,16 +742,32 @@ def pack(rec: str, out: str, timing: str | None = None) -> int:
                           + bytes([yhi, pe, po]))
         elif n == "Cut":
             col, y, cols, rows = a[:4]
-            shape_at[(a[8], a[9])] = (place[k], cols * 8, rows, place2.get(k))
-            pk.op(bytes([OP_CUT, ((dp + 1) & 6) // 2, col, y, cols, rows]) + place[k].to_bytes(2, "big")
-                  + place2.get(k, 0xFFFF).to_bytes(2, "big"))
+            live[:] = [v for v in live if v[1] >= k]    # (the shapes whose last draw is past)
+            src = cc.page(dp + 1)
+            if k in plain:
+                place[k] = fit(cuts[k][2], k)
+                if k in odd:
+                    place2[k] = fit(cuts[k][3] * cuts[k][4], k)
+                shape_at[(a[8], a[9])] = (place[k], cols * 8, rows, place2.get(k), None)
+                pk.op(bytes([OP_CUT, ((dp + 1) & 6) // 2, col, y, cols, rows]) + place[k].to_bytes(2, "big")
+                      + place2.get(k, 0xFFFF).to_bytes(2, "big"))
+            else:
+                rle = [rle_row(bytes((src[(y + r) * W + col * 8 + 2 * b] << 4) | src[(y + r) * W + col * 8 + 2 * b + 1]
+                                     for b in range(cols * 4))) for r in range(rows)]
+                offs = [sum(len(v) for v in rle[:r]) for r in range(rows)]
+                place[k] = fit(sum(len(v) for v in rle), k)
+                shape_at[(a[8], a[9])] = (place[k], cols * 8, rows, None, offs)
+                pk.op(bytes([OP_CUTR, ((dp + 1) & 6) // 2, col, y, cols, rows]) + place[k].to_bytes(2, "big"))
         elif n in ("DrawShape", "DrawShapeFlipped"):
             slot, off, seg, x, y = a[:5]
             x, y = (v - 65536 if v > 32767 else v for v in (x, y))
-            base, w, h, base2 = shape_at[(seg, off)]
+            base, w, h, base2, offs = shape_at[(seg, off)]
             r0, r1 = max(0, -y), min(h, H - y)
             c0, c1 = max(0, -x), min(w, W - x)
-            if r0 < r1 and c0 < c1:
+            if offs is not None and r0 < r1:            # (run-length rows: unflipped, x even, inside the width)
+                pk.op(bytes([OP_SHAPER, (slot & 6) // 2]) + (base + offs[r0]).to_bytes(2, "big")
+                      + bytes([r1 - r0, y + r0, x // 2]))
+            elif r0 < r1 and c0 < c1:
                 flip = n == "DrawShapeFlipped"
                 sx, stride = ((w - 1 - c0) if flip else c0), w // 2
                 if not flip and x & 1:                      # (the copy a pixel right: pixel j is its j + 1)
@@ -763,11 +804,11 @@ def pack(rec: str, out: str, timing: str | None = None) -> int:
             snaps.append((t, pk.marks, pack_page(cc.pg[0]), list(cc.ep.gime)))
             pk.marks += 1
     pk.op(bytes([OP_END]))
-    if len(pk.ops) > OPS_BLKS * BLK:
-        raise SystemExit("nintro: the op stream is %d bytes, more than %d blocks" % (len(pk.ops), OPS_BLKS))
+
     o = Path(out)
     o.parent.mkdir(parents=True, exist_ok=True)
-    (o.parent / "ops.bin").write_bytes(bytes(pk.ops))
+    ops = prune(bytes(pk.ops), b"".join(im + bytes(512 * 64 - len(im)) for im in pk.images))
+    (o.parent / "ops.bin").write_bytes(ops)
     (o.parent / "images.bin").write_bytes(b"".join(im + bytes(512 * 64 - len(im)) for im in pk.images))
     (o.parent / "marks.pkl").write_bytes(pickle.dumps(snaps))
     snd = sound_stream(sound_rows(r, warp))
@@ -776,8 +817,117 @@ def pack(rec: str, out: str, timing: str | None = None) -> int:
     (o.parent / "snd.bin").write_bytes(snd)
     print("nintro: the sound: %d bytes" % len(snd))
     print("nintro: %d bytes of ops (%d blocks), %d pictures (%d KB), %d marks, %d dissolves" % (
-        len(pk.ops), (len(pk.ops) + BLK - 1) // BLK, len(pk.images), 32 * len(pk.images), pk.marks, len(dis)))
+        len(ops), (len(ops) + BLK - 1) // BLK, len(pk.images), 32 * len(pk.images), pk.marks, len(dis)))
     return 0
+
+
+def split_ops(raw: bytes) -> list[bytes]:
+    """the stream's ops in order (NEXT and the block's rest left out), END last"""
+    out, i = [], 0
+    while True:
+        c = raw[i]
+        if c == OP_NEXT:
+            i = (i // BLK + 1) * BLK
+            continue
+        n = op_len(raw, i)
+        out.append(raw[i:i + n])
+        if c == OP_END:
+            return out
+        i += n
+
+
+DRAWS = (OP_RECT, OP_SHAPE, OP_FILL, OP_HLINE, OP_VLINE, OP_COPYPAGE, OP_CLEAR, OP_SHAPER)
+
+
+def prune(raw: bytes, images: bytes) -> bytes:
+    """(the host's playing: the kings' and the hands' scenes chugged) the stream with each drawing op cut to the rows and
+    columns it changes, and the ops that change nothing left out: the PC draws its frames whole (a background put back,
+    the sprites again) where most of the bytes stay as they were. Each op is run on the CoCo's model (Ops) and its
+    page compared before and after; the cut op writes the same values where they change, so the state after every op is
+    the stream's as it was (nintro.py ops holds the marks to it)"""
+    m = Ops(images)
+    pk = Packer()
+    before = after = 0
+    for op in split_ops(raw):
+        c = op[0]
+        if c not in DRAWS:
+            m.run(op + bytes([OP_END]))
+            if c == OP_END:
+                break
+            pk.op(op)
+            continue
+        dst = {OP_RECT: op[8] if c == OP_RECT else 0, OP_COPYPAGE: op[2] if c == OP_COPYPAGE else 0}.get(c, op[1])
+        old = bytes(m.pg[dst])
+        m.run(op + bytes([OP_END]))
+        new = m.pg[dst]
+        rows = [y for y in range(H) if old[y * W:(y + 1) * W] != new[y * W:(y + 1) * W]]
+        before += 1
+        if not rows:
+            continue
+        after += 1
+        y0, y1 = rows[0], rows[-1]
+        if c in (OP_HLINE, OP_VLINE):                   # (a whole line: its own op is the fastest)
+            pk.op(op)
+            continue
+        if c == OP_SHAPER:                              # (its rows: the first changed one's place in the arena)
+            at, dy = (op[2] << 8) | op[3], op[5]
+            for _ in range(y0 - dy):
+                while m.arena[at]:
+                    code = m.arena[at]
+                    at += 1 + (code & 0x3F if code & 0x80 else 0)
+                at += 1
+            pk.op(bytes([OP_SHAPER, op[1]]) + at.to_bytes(2, "big") + bytes([y1 - y0 + 1, y0, op[6]]))
+            continue
+        if c in (OP_RECT, OP_COPYPAGE):                 # (in groups of rows, each its columns, where that is cheaper)
+            if c == OP_RECT:
+                sc, sy, dc, dy, cols, nrows, sp, dp_ = op[1:9]
+            else:
+                sc, sy, dc, dy, cols, nrows, sp, dp_ = 0, 0, 0, 0, 40, H, op[1], op[2]
+            groups = []
+            for y in rows:
+                xs = [x for x in range(W) if old[y * W + x] != new[y * W + x]]
+                a, b = xs[0] // 8, xs[-1] // 8
+                if groups:
+                    g0, g1, ga, gb = groups[-1]
+                    join = (y - g0 + 1) * (max(gb, b) - min(ga, a) + 1) * 28
+                    split = (g1 - g0 + 1) * (gb - ga + 1) * 28 + 300 + (b - a + 1) * 28
+                    if join <= split:
+                        groups[-1] = (g0, y, min(ga, a), max(gb, b))
+                        continue
+                groups.append((y, y, a, b))
+            for g0, g1, a, b in groups:
+                pk.op(bytes([OP_RECT, sc + a - dc, sy + g0 - dy, a, g0, b - a + 1, g1 - g0 + 1, sp, dp_]))
+            continue
+        xs = [x for y in rows for x in range(W) if old[y * W + x] != new[y * W + x]]
+        x0, x1 = min(xs), max(xs)
+        if c in (OP_RECT, OP_COPYPAGE):
+            if c == OP_RECT:
+                sc, sy, dc, dy, cols, nrows, sp, dp_ = op[1:9]
+            else:
+                sc, sy, dc, dy, cols, nrows, sp, dp_ = 0, 0, 0, 0, 40, H, op[1], op[2]
+            c0, c1 = x0 // 8, x1 // 8
+            pk.op(bytes([OP_RECT, sc + c0 - dc, sy + y0 - dy, c0, y0, c1 - c0 + 1, y1 - y0 + 1, sp, dp_]))
+        elif c == OP_SHAPE:
+            at, stride, dy = (op[2] << 8) | op[3], op[4], op[6]
+            sx, dx, flip = (op[7] << 8) | op[8], (op[11] << 8) | op[12], op[13]
+            sx = sx - (x0 - dx) if flip else sx + (x0 - dx)
+            pk.op(bytes([OP_SHAPE, op[1]]) + (at + (y0 - dy) * stride).to_bytes(2, "big") + bytes([stride, y1 - y0 + 1, y0])
+                  + sx.to_bytes(2, "big") + (x1 - x0 + 1).to_bytes(2, "big") + x0.to_bytes(2, "big") + bytes([flip]))
+        else:
+            if c == OP_FILL:
+                pe, po = op[8], op[9]
+            elif c == OP_HLINE:
+                pe = po = op[3]
+            elif c == OP_VLINE:
+                pe, po = op[4], op[5]
+            else:
+                pe = po = 0
+            pk.op(bytes([OP_FILL, dst]) + x0.to_bytes(2, "big") + bytes([y0]) + x1.to_bytes(2, "big") + bytes([y1, pe, po]))
+    pk.op(bytes([OP_END]))
+    if len(pk.ops) > OPS_BLKS * BLK:
+        raise SystemExit("nintro: the op stream is %d bytes, more than %d blocks" % (len(pk.ops), OPS_BLKS))
+    print("nintro: the drawing ops cut to what they change: %d of %d kept" % (after, before))
+    return bytes(pk.ops)
 
 
 class Ops:
@@ -867,6 +1017,36 @@ class Ops:
                         if v:
                             self.pg[p][(dy + r) * W + dx + j] = v
                 i += 14
+            elif c == OP_CUTR:
+                p, col, y, cols, rows, at = ops[i + 1], ops[i + 2], ops[i + 3], ops[i + 4], ops[i + 5], u16(i + 6)
+                for r in range(rows):
+                    row = rle_row(bytes((self.nib(p, col * 8 + 2 * b, y + r) << 4) | self.nib(p, col * 8 + 2 * b + 1, y + r)
+                                        for b in range(cols * 4)))
+                    self.arena[at:at + len(row)] = row
+                    at += len(row)
+                i += 8
+            elif c == OP_SHAPER:
+                p, at, rows, dy, xb = ops[i + 1], u16(i + 2), ops[i + 4], ops[i + 5], ops[i + 6]
+                for r in range(rows):
+                    x = xb
+                    while True:
+                        code = self.arena[at]
+                        at += 1
+                        if code == 0:
+                            break
+                        n = code & 0x3F if code & 0x80 else code
+                        if code & 0x80:
+                            for b in self.arena[at:at + n]:
+                                q = (dy + r) * W + 2 * x
+                                if b >> 4:
+                                    self.pg[p][q] = b >> 4
+                                if b & 15:
+                                    self.pg[p][q + 1] = b & 15
+                                x += 1
+                            at += n
+                        else:
+                            x += n
+                i += 7
             elif c == OP_DISSOLVE:
                 src, dst, w, h, y0 = ops[i + 1], ops[i + 2], u16(i + 3), ops[i + 5], ops[i + 6]
                 X = [((v & 0x7FFF) << 1) | (v >> 15) for v in (u16(i + 7 + 2 * j) for j in range(w))]
@@ -1003,7 +1183,8 @@ def sound_stream(rows) -> bytes:
 def inc(out: str) -> int:
     """src/kern/intro.asm's include: the ops' codes and the blocks"""
     names = ["OP_END", "OP_WAIT", "OP_LOAD", "OP_PAL", "OP_COPYPAGE", "OP_RECT", "OP_CLEAR", "OP_FILL", "OP_CUT",
-             "OP_SHAPE", "OP_DISSOLVE", "OP_BLIT", "OP_MARK", "OP_HLINE", "OP_VLINE", "SET_BLK", "SND_BLK",
+             "OP_SHAPE", "OP_DISSOLVE", "OP_BLIT", "OP_MARK", "OP_HLINE", "OP_VLINE", "OP_CUTR", "OP_SHAPER", "SET_BLK",
+             "SND_BLK",
              "CODE_BLK", "ARENA_BLK", "OPS_BLK"]
     g = globals()
     lines = ["* intro.inc (tools/nintro.py inc; do not edit)"]
@@ -1110,7 +1291,7 @@ def op_len(raw: bytes, i: int) -> int:
     """an op's bytes, its code included"""
     c = raw[i]
     fixed = {OP_END: 1, OP_WAIT: 3, OP_LOAD: 4, OP_PAL: 17, OP_COPYPAGE: 3, OP_RECT: 9, OP_CLEAR: 2, OP_FILL: 10,
-             OP_CUT: 10, OP_SHAPE: 14, OP_MARK: 2, OP_HLINE: 4, OP_VLINE: 6}
+             OP_CUT: 10, OP_SHAPE: 14, OP_CUTR: 8, OP_SHAPER: 7, OP_MARK: 2, OP_HLINE: 4, OP_VLINE: 6}
     if c in fixed:
         return fixed[c]
     if c == OP_DISSOLVE:

@@ -14,9 +14,10 @@
 extern const u8 g_snd_map[120];
 extern const u16 g_snd_song[67];
 
-/* the DAC's value for the high half at each distance, 0 to 10 cells: $82 + 4A, A 28 at 0 and 1 cell */
-static const u8 g_snd_lev[11] = {0x82 + 4 * 28, 0x82 + 4 * 28, 0x82 + 4 * 20, 0x82 + 4 * 14, 0x82 + 4 * 10,
-                                 0x82 + 4 * 7, 0x82 + 4 * 5, 0x82 + 4 * 4, 0x82 + 4 * 3, 0x82 + 4 * 2, 0x82 + 4 * 1};
+/* the DAC's value for the high half at each distance, 0 to 10 cells: 2 + 8A (the low half 2, src/kern/snd.inc
+   SND_LOW), A 28 at 0 and 1 cell */
+static const u8 g_snd_lev[11] = {2 + 8 * 28, 2 + 8 * 28, 2 + 8 * 20, 2 + 8 * 14, 2 + 8 * 10,
+                                 2 + 8 * 7, 2 + 8 * 5, 2 + 8 * 4, 2 + 8 * 3, 2 + 8 * 2, 2 + 8 * 1};
 
 u8 r_snd_cur;                                   /* gCurSound (ds:5E22): the driver sound recorded */
 u8 r_snd_att;                                   /* gCurAttenuation (ds:5E24): its distance */

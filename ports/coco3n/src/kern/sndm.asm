@@ -39,6 +39,7 @@ S_RQ            EQU     $30             a request from the start's C: A1h the mu
 S_MFLAG         EQU     $31             the music ended (WaitKeyOrPause's script flag)
 S_BUSY          EQU     $32             the start's stick has the DAC
 cmap            EQU     $34             the click's tones: the chip tone of each (3 bytes)
+m_dac           EQU     $37             the DAC's last sample
 MIX_PAGE        EQU     $14             the data's first block
 TICK_N          EQU     71              samples a tick, and a fraction (223/256: 5,233.3 / 72.82 = 71.87)
 TICK_F          EQU     223
@@ -75,6 +76,7 @@ inc2    addd    #0
         rolb
         ldx     #sumtab
         lda     b,x
+        sta     <m_dac                  (the last sample: the stick's reads give it back, src/rules/cptr.c)
         tst     <S_BUSY
         bne     fsa
         sta     $FF20

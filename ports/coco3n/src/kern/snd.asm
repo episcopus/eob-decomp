@@ -15,8 +15,8 @@
 * first count to $FF95.
 *
 * The tone: the PC speaker's square wave (the player's) from a 16-bit phase stepped at each sample, its top bit the
-* high or the low half: $82 + 4A or $82 - 4A on the DAC ($FF20 bits 7 to 2; bit 1, RS-232's output, kept 1), A the
-* level. Its pitch is exact on average, as an edge timed for each half period would be, without the edges' scheduling
+* high or the low half: 2 + 8A or 2 on the DAC ($FF20 bits 7 to 2; bit 1, RS-232's output, kept 1), A the level
+* (the swing the same as the first design's $82 +- 4A; silence at the bottom, the muted level: snd.inc SND_LOW). Its pitch is exact on average, as an edge timed for each half period would be, without the edges' scheduling
 * around the split, which here cost more than the samples (docs/PLAN.md 4.8). ptr.asm's stick sets s_busy while it
 * uses the DAC: the FIRQ then leaves it alone.
         INCLUDE snd.inc
@@ -37,10 +37,11 @@ dds     ldd     <s_ph
 dinc    addd    #0                      (the step: T's)
         std     <s_ph
         bmi     dhi
-dlo     lda     #$82                    (the low half: T's)
+dlo     lda     #SND_LOW                (the low half: the DAC's bottom)
         bra     dw
-dhi     lda     #$82                    (the high half)
-dw      tst     <s_busy
+dhi     lda     #SND_LOW                (the high half: T's)
+dw      sta     <s_dac
+        tst     <s_busy
         bne     fsa
         sta     $FF20
 fsa     lda     #0
@@ -86,9 +87,6 @@ fsx     ldx     #0
         std     dinc+1
         lda     ,x+
         sta     dhi+1
-        nega                            (the low half as far below $82: $104 - high)
-        adda    #4
-        sta     dlo+1
         bra     rec
 @s      pshs    x,u                     the split: the interface's registers
         ldu     #palb+NSHARED
@@ -113,10 +111,13 @@ sbusy   lda     #1
         anda    #$F7
         sta     $FF03
         rts
-* sfree: the mux (SEL1 0) to the DAC, the sound on (the next sample writes the DAC)
+* sfree: the mux (SEL1 0) to the DAC, its last sample back on it (not the stick's last trial, which the next sample
+* would replace only at the next expiry: up to 80 lines in a silent frame), the sound on
 sfree   lda     $FF01
         anda    #$F7
         sta     $FF01
+        lda     <s_dac
+        sta     $FF20
         clr     <s_busy
         lda     $FF23
         ora     #$08
