@@ -531,8 +531,12 @@ lfail   lda     #$24                    the card failed: a red border, stopped
 
 * compass: DrawCompass (ovl4:1EDE) on the hidden screen when it shows another facing: three rectangles of
 * the baker's (tools/nbake.py compass_bin), each its offset in the screen, width, lines and bytes; the
-* icons are in the screen's third and fourth blocks, put in slots 4 and 5
-compass ldb     <shown
+* icons are in the screen's third and fourth blocks, put in slots 4 and 5. Not while the spell panel is up
+* (K_SMODE), as DrawViewFrame (ovl4:1F51) calls it only when gFlag is 0; sclose (menu.asm) asks both screens for one
+* again
+compass tst     $1EFD
+        bne     @x
+        ldb     <shown
         eorb    #1
         ldx     #cdir
         abx

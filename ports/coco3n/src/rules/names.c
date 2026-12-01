@@ -133,12 +133,8 @@ void r_item_name(s16 item, u8 cls, char *buf)
 }
 
 /* (step N5f) a spell's name as the spell panel shows it (gNameTable: the mage's 0 to 25, the cleric's 26 to 50) */
-const u8 *r_spell_label(u8 k)
-{
-    return spell(k);
-}
-
-/* (step N5g) a spell's name as r_spell_label gives it, copied (for a bank that may not read this one's constants) */
+/* (step N5g) a spell's name as the spell panel shows it, copied (a bank that calls this one cannot read its constants
+   through a pointer: bank 2 is not mapped once the call returns) */
 void r_spell_copy(u8 k, char *buf)
 {
     const u8 *s;

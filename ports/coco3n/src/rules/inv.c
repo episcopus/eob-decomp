@@ -61,6 +61,7 @@ s16 r_remove_list(s16 *head, s8 key, s16 target)
     u8 first;
     struct ItemRecord *rec;
 
+
     item = *head;
     if (item == 0) {
         return 0;
@@ -142,6 +143,12 @@ void r_click_slot(u8 slot)
         r_set_mouse_item(saved);
         G->chars[who].items[slot] = item;
         k_inv(who);
+        if (slot < 2) {                         /* a hand: the block's icons too (k_member: the kernel draws the
+                                                   blocks from its party table when the inventory closes, as the
+                                                   PC's RestorePortraitPanel from gChars; the old hand's icon came
+                                                   back, after the host's second play) */
+            k_member(who);
+        }
         r_armour_class(who);
     } else {
         quiver = &G->chars[who].items[16];

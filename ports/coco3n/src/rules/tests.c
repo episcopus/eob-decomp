@@ -8,7 +8,7 @@
 
 /* r_test's checks that are here (lua/n1.lua, H_RUL): (step N7a) 136 a save's state; (step N7b) 137 member buf[0]'s
    place buf[1]: its item a scroll (22h) of spell buf[2] (lua/n1.lua N1_SCRIBE); 138 the six spell books, then member
-   0's two hands; (step N7c1) 139 the game flags, the members' status and names; (step N7c4) 141 an item record
+   0's two hands; 143 the spell panel's rows; (step N7c1) 139 the game flags, the members' status and names; (step N7c4) 141 an item record
    made; (step N7c4b) 142 a monster moved, game flags set; else the random state from buf's first two words, then 130 the clock, 131 the monsters, 135 the
    scripts (stest.c), 128 and the others with 80h the party, 1 to 127 that many rolls of the dice */
 u16 r_htest(u8 code, u16 *buf)
@@ -26,6 +26,33 @@ u16 r_htest(u8 code, u16 *buf)
         rec->type = 0x22;
         rec->value = (s8)buf[2];
         k_inv((u8)buf[0]);
+        return 0;
+    }
+    if (code == 143) {                          /* the spell panel's rows (spellui.c r_spell_rows) for member buf[0]'s
+                                                   book (buf[1] 1 the cleric's), level buf[2]: the book's six values,
+                                                   then the rows (lua/n1.lua N1_SCRIBE, tools/nrules.py sprows); buf[3]
+                                                   1, the book's slots spells 1 to 6 meanwhile */
+        s8 *bk, keep[6];
+        u8 fill;
+
+        fill = (u8)buf[3];                      /* 1: the slots spells 1 to 6 for the rows, the book given back */
+        r_panel_member = (s8)buf[0];
+        r_cleric_mode = (s8)buf[1];
+        r_sp_level = (s8)buf[2];
+        r_sp_slot = 0;
+        bk = (r_cleric_mode ? G->chars[(u8)r_panel_member].clericSpells
+                            : G->chars[(u8)r_panel_member].mageSpells) + r_sp_level * 6;
+        for (i = 0; i < 6; i++) {
+            keep[i] = bk[i];
+            if (fill) {
+                bk[i] = (s8)(i + 1);
+            }
+            ((u8 *)buf)[i] = (u8)bk[i];
+        }
+        r_spell_rows((u8 *)buf + 6);
+        for (i = 0; i < 6; i++) {
+            bk[i] = keep[i];
+        }
         return 0;
     }
     if (code == 141) {                          /* (step N7c4) a free item record made one of type buf[0] and value
@@ -168,7 +195,6 @@ u16 r_ptest(u16 *out)
    same (tools/nrules.py check). The four members' fields the check reads or changes are set first (alive, 30 hit
    points, strength 16, food 50, no timers or effects), so the run before it does not matter; their names, classes,
    levels, races and constitutions are the save's */
-static const char s_poisoned[] = "poisoned";
 
 u16 r_ttest(u16 *out)
 {
@@ -201,8 +227,8 @@ u16 r_ttest(u16 *out)
     G->chars[0].strength = 0x16;
     G->chars[0].strengthPct = 0;
     r_char_effect(0, 3 * 0x222UL, 7, 1);
-    r_status_effect(1, 2, s_poisoned, 0, 1, 8, 1);
-    r_status_effect(2, 2, s_poisoned, 0, 1, 8, 1);
+    r_status_effect(1, 2, 0, 0, 1, 8, 1);
+    r_status_effect(2, 2, 0, 0, 1, 8, 1);
     G->chars[2].effectFlags |= 0x80;
     r_damage(3, 3);
     k = 0;

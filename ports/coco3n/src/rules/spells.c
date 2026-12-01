@@ -137,7 +137,7 @@ void spells_saved_get(s8 *member, s8 *cleric)
 /* the member's name, then a message (sprintf "%s...") */
 static void say(u8 who, const char *s)
 {
-    r_name_msg(who, s);
+    K_NAME_MSG(who, s);
 }
 
 /* ApplyTimedCharEffect (0EF3:0302): the current member's timer of the spell (its kind negated), (count + extra) *
@@ -580,7 +580,7 @@ void r_expire_spell(s8 spell, u8 who)
 {
     char buf[40];
 
-    r_name_msg(who, s_apos);
+    say(who, s_apos);
     spell_name(spell, buf);
     k_msg(buf);
     k_msg(s_expires);
@@ -670,7 +670,7 @@ void r_cast_spell(s16 action, u8 kind)
     } else {
         r_use_item_row((u8)r_panel_member, kind);
     }
-    r_name_msg((u8)r_panel_member, s_casts);
+    say((u8)r_panel_member, s_casts);
     spell_name((s8)action, buf);
     k_msg(buf);
     k_msg(s_dot);
@@ -698,7 +698,7 @@ void r_cast_on_target(s8 who)
         if ((CUR->status & 1) == 0) {
             return;
         }
-        r_name_msg((u8)who, s_target_ok);
+        say((u8)who, s_target_ok);
         r_play(g_spell_sound[(u8)r_cur_spell]);
         k_flash(who);
         r_now();

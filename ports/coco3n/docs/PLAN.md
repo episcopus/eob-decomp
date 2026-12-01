@@ -1979,6 +1979,48 @@ Proof: the full check on both machines (every screen of the main session, the sc
 game, the exit test, the dungeon's sound, the intro's marks and sound), `scripts/n1.sh boot` on both and with 128 KB.
 Not yet run on real hardware, and XRoar's 6309 is marked unverified by XRoar itself.
 
+**After the host's second play (2026-11-30).** His notes, each reproduced in MAME where it could be (`scripts/n1.sh
+repro`, lua/n1.lua N1_PLAY: the party or the monsters placed, keys and stick presses with the clock running, both
+screens shot), and what came of them:
+
+- CPU=6309 still said Motorola 6809: XRoar's 6309 powers up with W = $FFFF, and the test read W alone (poolrad's,
+  which took W to be 0 after a reset; a real 6309 promises nothing either). boot1 now sets W (TFR D,W, which a 6809
+  ignores) and reads it back. Traced in XRoar headless (`-trap pc=0x5000 -trap-trace-n`) on both CPUs.
+- The spell book's garbled names: since N7b the panel (bank 9) took each name as a pointer from bank 2
+  (r_spell_label), and read it with bank 9 mapped. It copies them now (r_spell_copy), and the rows are checked: rules
+  test 143 (r_spell_rows) for each member's mage and cleric book at two levels, and a book of spells 1 to 6 put in
+  for the test and given back (the fixture's books hold no names), against gNameTable (`tools/nrules.py sprows`, in
+  the Scribe Scrolls part of the check).
+- The spell book blinking: spanel drew both passes on one screen, as uion maps u_scr once and the second pass only
+  changed u_scr; the view's flips then showed the panel and a compass in turn. Each pass maps its screen now. And the
+  compass is not drawn while the panel is up, as DrawViewFrame (ovl4:1F51) skips DrawCompass while gFlag.
+- The stray blue "KIMILOFIMMAROF": the level-up message, "<name> has gained a level of experience." The name went
+  through, the rest was read in the wrong bank: r_name_msg (bank 3) printed a string its caller (banks 4, 6, 7, 8)
+  passed. The same in r_status_effect's "is poisoned" and "is paralyzed". The name is now printed by k_name (the
+  common bank) and the caller's string by the caller (K_NAME_MSG); r_status_effect takes a number. `tools/nrules.py
+  split` now refuses a far call that pushes the address of its own bank's code or constants (the old code: twelve
+  such calls found; `plant` plants one); a string passed through a wrapper's parameter it cannot see.
+- The sound preference: the rules asked the state's copy of gSoundOn, which changes only when the game is saved; they
+  ask the kernel's P_PREFS now, which Preferences toggles (as the PC's PlaySound and PlaySoundAtCell ask gSoundOn).
+- Throwing: the view's upper half (ThrowMouseItem, 0ACD:0494, list 1b's last two nodes) was a later step's; now the
+  carried item is thrown by gInventoryMember from gViewToCellPos[slot + dir * 4] (wall.c r_click_view). Seen flying.
+- The attack's lag, found, not fixed: the buttons are read once a pass of the main loop (ptr.asm ptick), and a press
+  made and let go while the rules run is lost; the PC's mouse driver keeps it. The check shows how long such a gap
+  is: a scroll scribed keeps the camp from looking at the buttons for about 2.6 s. Tried: the vertical border's
+  interrupt latching the buttons for ptick's next look. The full check failed with it (the camp's Exit after Scribe
+  Scrolls; on the 6309 a click on the camp from the inventory), and it was taken out; the cause turned out to be at
+  least partly the harness's own: its camp presses lasted 0.05 s and fell in such gaps (now held until the program
+  takes them, lua/n1.lua spress), and its camp wait took the camp for idle before its first menu was built (now
+  waits for c_cur and c_next). To do: the latch again, on this harness, with its presses logged against the
+  program's looks.
+- The alcove's scrolls drawn after both were taken: WallNicheAction changed the cell's list without the post the
+  kernel draws the floor and the niches from (r_post); it posts now, as the floor's pickup does. (A post asked by any
+  change of a cell's list, made by the kernel's loop between the rules' passes, was tried first: it ran in the middle
+  of a portal's sequence and the check's portal sent the party to "level 79". The scripts' moves of items still post
+  only where they did.) From the code: the repro's clicks did not reach a second take.
+- The dagger shown as the rock: an inventory click on a hand updated the inventory's table, not the block's (the
+  hands' icons), which the kernel draws the blocks from when the inventory closes; k_member now too. Seen in MAME.
+
 ## 5. How each piece is proven
 
 The project's rule holds here: evidence or it did not happen, and tools write the verdicts.

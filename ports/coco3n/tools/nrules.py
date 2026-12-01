@@ -169,6 +169,14 @@ def cmd_split(o: str) -> int:
     for bank, name, text, cmoc, imp in parsed:
         if not cmoc:
             continue
+        local, cur = {}, None                   # the file's own labels and their sections
+        for ln in text.splitlines():
+            m = re.match(r"\s+SECTION\s+(\w+)", ln)
+            if m:
+                cur = m.group(1)
+            m = re.match(r"([A-Za-z_]\w*)\s+(EQU|FCB|FDB|FCC|RMB)\b", ln)
+            if m:
+                local[m.group(1)] = cur
         out = []
         for ln in text.splitlines():
             m = re.match(r"(\s+SECTION\s+)(\w+)(.*)", ln)
@@ -187,6 +195,10 @@ def cmd_split(o: str) -> int:
                     if m2:
                         ln = "%sLBSR%sfar%s%s" % (m2.group(1), m2.group(3), s, m2.group(4) or "")
                         far[yb].add(s)
+                        own = own_pointer(out, local, where, bank)
+                        if own:
+                            bad.append("%s.c (bank %s) passes %s, its own bank's, to %s in bank %s, which would read it "
+                                       "with its own bank mapped: %s" % (name, bank, own, s, yb, ln.strip()))
                     else:
                         bad.append("%s.c (bank %s) names %s of bank %s other than by a call: %s"
                                    % (name, bank, s, yb, ln.strip()))
@@ -243,6 +255,36 @@ def cmd_split(o: str) -> int:
     return 1 if bad else 0
 
 
+def own_pointer(out: list[str], local: dict, where: dict, bank: str) -> str | None:
+    """(after the host's second play) the arguments a far call pushes: the address of a label of the caller's bank that is
+    not bss (its code, constants or string literals) loaded into X and pushed (CMOC: LEAX sym,PCR then PSHS X). The
+    callee runs with its own bank mapped where the caller's was, so it would read its own bytes there (the spell
+    panel's names, the level-up and status messages). Looked for back to the call or return before this one"""
+    for k in range(len(out) - 1, max(-1, len(out) - 80), -1):
+        ln = out[k].split("\t")
+        op = ln[1].strip() if len(ln) > 1 else ""
+        if op in ("LBSR", "JSR", "BSR", "RTS"):
+            return None
+        if op in ("LEAX", "LDX") and len(ln) > 2:
+            m = re.match(r"#?([A-Za-z_]\w*)(\+\d+)?(,PCR)?$", ln[2].strip())
+            pushed = False                      # X pushed before it is loaded again (CMOC merges pushes:
+            for x in [x for x in out[k + 1:k + 8] if not x.startswith("*")][:4]:   # LEAX, LDB, PSHS X,B,A)
+                f = x.split("\t")
+                xop = f[1].strip() if len(f) > 1 else ""
+                xarg = f[2].strip() if len(f) > 2 else ""
+                if xop in ("PSHS", "PSHU") and "X" in xarg.split(","):
+                    pushed = True
+                    break
+                if xop in ("LDX", "LEAX", "PULS", "EXG") or (xop == "TFR" and xarg.endswith(",X")):
+                    break
+            if m and pushed:
+                sym = m.group(1)
+                sec = local.get(sym, where.get(sym, (None, None))[1] if where.get(sym, (None,))[0] == bank else None)
+                if sec is not None and sec != "bss":
+                    return sym
+    return None
+
+
 def cmd_plant(o: str) -> int:
     import shutil
     global BANKS, rules_inc
@@ -256,6 +298,12 @@ def cmd_plant(o: str) -> int:
     shutil.copy(o / "n1.map", t)
     (t / "rules" / "plant.s").write_text("\tSECTION\tcode\n_r_x\tEXPORT\n_r_x\tEQU\t*\n\tRTS\n\tENDSECTION\n"
                                          "\tSECTION\trodata\n_r_tab\tEXPORT\n_r_tab\tEQU\t*\n\tFCB\t1\n\tENDSECTION\n\tEND\n")
+    pv = BANKS[2][3][0]                         # (and a far call that passes its own bank's string: refused)
+    s = (t / "rules" / (pv + ".s")).read_text()
+    s = s.replace("\tSECTION\tcode\n", "\tSECTION\tcode\n_r_x\tIMPORT\n"
+                  "\tLEAX\tSPLANT+0,PCR\tthe planted pointer\n\tPSHS\tX\n\tLBSR\t_r_x\n", 1)
+    s = s.replace("\tSECTION\trodata\n", "\tSECTION\trodata\nSPLANT\tFCB\t0\n", 1)
+    (t / "rules" / (pv + ".s")).write_text(s)
     victim = BANKS[1][3][0]
     s = (t / "rules" / (victim + ".s")).read_text()
     s = s.replace("\tSECTION\tcode\n", "\tSECTION\tcode\n_r_x\tIMPORT\n_r_tab\tIMPORT\n"
@@ -277,10 +325,12 @@ def cmd_plant(o: str) -> int:
     asm = (t / "rules" / (victim + ".asm")).read_text()
     called = "\tLBSR\tfar_r_x" in asm and "far_r_x\tIMPORT" in asm
     refused = rc == 1 and "names _r_tab of bank plant other than by a call" in buf.getvalue()
+    pointer = "passes SPLANT, its own bank's, to _r_x" in buf.getvalue()
     shutil.rmtree(t)
-    print("nrules: the planted call %s, the planted reference %s" % ("made far" if called else "NOT made far",
-                                                                      "refused" if refused else "NOT refused"))
-    return 0 if called and refused else 1
+    print("nrules: the planted call %s, the planted reference %s, the planted pointer %s" % (
+        "made far" if called else "NOT made far", "refused" if refused else "NOT refused",
+        "refused" if pointer else "NOT refused"))
+    return 0 if called and refused and pointer else 1
 
 
 def segments(b: bytes):
@@ -428,6 +478,19 @@ def saves(dg: bytes, nslots, lst) -> str:
             + "const s8 g_con_save[20] = {%s};\n" % lst(nslots.sbytes(0x54F6, 20)))
 
 
+def spell_names() -> list[bytes]:
+    """the mage's 26 and the cleric's 25 spell names (gMageSpellNames ds:1278, gClericSpellNames ds:12E0: far
+    pointers into DGROUP), gNameTable's order"""
+    import struct
+    sys.path.insert(0, str(ROOT / "tools"))
+    import nslots
+    dg = nslots.dg()
+    ptrs = struct.unpack_from("<102H", dg, 0x1278)
+    if len(set(ptrs[1::2])) != 1:
+        raise SystemExit("nrules: the spell names are not all in one segment")
+    return [dg[off:dg.index(b"\0", off)] for off in ptrs[0::2]]
+
+
 def gnames() -> str:
     """gnames.c (bank 2): the names DrawItemName (0BD2:05B5) reads, from the pinned files: the item names (ITEM.DAT's
     second part, a u16 count and 35 bytes a name: gItemNames, 1F28:0000), the mage and cleric spells' (the far
@@ -447,10 +510,7 @@ def gnames() -> str:
     m = struct.unpack_from("<H", it, o)[0]
     names = [it[o + 2 + 35 * k:o + 2 + 35 * (k + 1)].split(b"\0")[0] for k in range(m)]
     dg = nslots.dg()
-    ptrs = struct.unpack_from("<102H", dg, 0x1278)
-    if len(set(ptrs[1::2])) != 1:
-        raise SystemExit("nrules: the spell names are not all in one segment")
-    spells = [dg[off:dg.index(b"\0", off)] for off in ptrs[0::2]]
+    spells = spell_names()
 
     def packed(name, strs):
         blob, at = b"", []
@@ -1473,7 +1533,35 @@ def cmd_scribe(path: str, spec: str) -> int:
         print("nrules: Scribe Scrolls on the CoCo: " + b)
     print("nrules: Scribe Scrolls on the CoCo: member 3's book %x to %x, the scrolls %s" % (
         books["BEFORE"][3], books["AFTER"][3], "gone" if not bad else "NOT as the rule"))
-    return 1 if bad else 0
+    return 1 if bad or sprows(path) else 0
+
+
+def sprows(path: str) -> int:
+    """(after the host's second play) the spell panel's rows on the CoCo (src/rules/spellui.c r_spell_rows, r_htest 143;
+    lua/n1.lua SPROWS lines): for each book and level, each row the name of its slot's spell (gNameTable: the mage's
+    v, the cleric's 26 + v; a slot below 0 empty), at most 18 letters, then ABORT SPELL, as DrawSpellPanel shows them"""
+    names = spell_names()
+    n, bad, named = 0, [], 0
+    for ln in Path(path).read_text().splitlines():
+        p = ln.split()
+        if not p or p[0] != "SPROWS":
+            continue
+        who, cl, lv = int(p[1]), int(p[2]), int(p[3])
+        b = b"".join(int(x, 16).to_bytes(2, "big") for x in p[4:])
+        book = [x - 256 if x > 127 else x for x in b[:6]]
+        rows = b[8:].split(b"\0")[:7]
+        want = [(names[26 + v] if cl else names[v])[:18] if v >= 0 else b"" for v in book] + [b"ABORT SPELL"]
+        n += 1
+        named += sum(1 for r in want[:6] if r)
+        if rows != want or b[6] != lv:
+            bad.append("member %d %s level %d: %r, the rule %r" % (who, "cleric" if cl else "mage", lv + 1, rows, want))
+    for x in bad:
+        print("nrules: the spell panel's rows: " + x)
+    print("nrules: the spell panel's rows on the CoCo: %d books and levels (%d names), %d not the rule" % (
+        n, named, len(bad)))
+    if named == 0:
+        print("nrules: the spell panel's rows: no row named a spell")
+    return 1 if bad or n == 0 or named == 0 else 0
 
 
 def cmd_panels(path: str) -> int:

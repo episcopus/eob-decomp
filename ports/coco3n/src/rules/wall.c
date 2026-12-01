@@ -115,12 +115,16 @@ static u8 niche(s16 id, u8 k)
             r_script(id, 8);
             r_set_mouse_item(item);
             *K_VIEWDIRTY = 1;
+            r_post();                           /* (the kernel's lists the floor and the niches are drawn from, as
+                                                   floor.c r_click_floor posts: the taken scrolls stayed drawn,
+                                                   after the host's second play) */
         }
     } else if (r_icon_pic((u8)G->items[item].icon) > 0x0E) {
         r_insert_list(&r_heads[id], id, item, 8);
         r_script(id, 4);
         r_set_mouse_item(0);
         *K_VIEWDIRTY = 1;
+        r_post();
     } else {
         k_msg("The item is too large to fit.\r");
     }
@@ -172,8 +176,29 @@ u8 r_wall(s16 cell, u8 slot)
 
 /* ClickWallAhead (122E:0933): a press on the view (list 1b's first node, kind 18: src/kern/ptr.asm): the wall ahead's
    handler; when it answers 0, the press goes on to the nodes after it that hold the point, as DispatchNodeEvent
-   walks them: the floor's four (ClickFloorItem, which ends it), then ThrowMouseItem's two (the hands' throw: later) */
+   walks them: the floor's four (ClickFloorItem, which ends it), then ThrowMouseItem's two */
 static const u8 floor_box[4][4] = {{0, 102, 88, 18}, {89, 102, 88, 18}, {0, 72, 88, 29}, {89, 72, 88, 29}};
+static const u8 throw_box[2][4] = {{0, 8, 88, 48}, {88, 8, 88, 48}};
+
+/* ThrowMouseItem (0ACD:0494): the item on the pointer thrown by gInventoryMember from the party's cell, from the
+   quarter gViewToCellPos[slot + gPartyDir * 4], heading the party's way (AddDDEffect); thrown, the pointer empty and
+   the view drawn again (after the host's second play: the press on the view's upper half did nothing) */
+static void throw_item(u8 slot)
+{
+    s16 item;
+    u8 dir;
+
+    item = r_get_item();
+    if (item == 0) {
+        return;
+    }
+    dir = (u8)(*K_DIR & 3);
+    if (r_add_flight((s8)*K_SEL, item, r_party_cell, g_w_view_to_cell[slot + dir * 4], (s8)dir,
+                     G->items[item].type)) {
+        r_set_mouse_item(0);
+        *K_VIEWDIRTY = 1;
+    }
+}
 
 void r_click_view(u8 button)
 {
@@ -192,6 +217,13 @@ void r_click_view(u8 button)
         if (r_wclick_x >= floor_box[i][0] && r_wclick_x < floor_box[i][0] + floor_box[i][2]
             && r_wclick_y >= floor_box[i][1] && r_wclick_y < floor_box[i][1] + floor_box[i][3]) {
             r_click_floor(i);
+            return;
+        }
+    }
+    for (i = 0; i < 2; i++) {
+        if (r_wclick_x >= throw_box[i][0] && r_wclick_x < throw_box[i][0] + throw_box[i][2]
+            && r_wclick_y >= throw_box[i][1] && r_wclick_y < throw_box[i][1] + throw_box[i][3]) {
+            throw_item(i);
             return;
         }
     }

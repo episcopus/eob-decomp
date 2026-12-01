@@ -18,32 +18,42 @@ static s8 *book(void)
 }
 
 /* DrawSpellPanel's content: the level, the slot, then the seven rows (gNameTable's names, the spent nothing,
-   ABORT SPELL), each 0-ended */
-static void post(void)
+   ABORT SPELL), each 0-ended. The names are bank 2's: copied here by r_spell_copy (a pointer into bank 2 read from
+   this bank reads this bank: the garbled names after the host's second play); r_htest 143 checks the rows */
+void r_spell_rows(u8 *buf)
 {
-    u8 buf[2 + 7 * 20];
     u8 i, at, n;
     s8 v;
-    const u8 *s;
+    char nm[32];
 
     buf[0] = (u8)r_sp_level;
     buf[1] = (u8)r_sp_slot;
     at = 2;
     for (i = 0; i < 7; i++) {
-        s = 0;
+        nm[0] = 0;
         if (i < 6) {
             v = book()[r_sp_level * 6 + i];
             if (v >= 0) {
-                s = r_spell_label((u8)(r_cleric_mode ? 26 + v : v));
+                r_spell_copy((u8)(r_cleric_mode ? 26 + v : v), nm);
             }
         } else {
-            s = s_abort;
+            for (n = 0; s_abort[n] != 0; n++) {
+                nm[n] = (char)s_abort[n];
+            }
+            nm[n] = 0;
         }
-        for (n = 0; s != 0 && s[n] != 0 && n < 18; n++) {
-            buf[at++] = s[n];
+        for (n = 0; nm[n] != 0 && n < 18; n++) {
+            buf[at++] = (u8)nm[n];
         }
         buf[at++] = 0;
     }
+}
+
+static void post(void)
+{
+    u8 buf[2 + 7 * 20];
+
+    r_spell_rows(buf);
     k_spell_panel(buf);
 }
 

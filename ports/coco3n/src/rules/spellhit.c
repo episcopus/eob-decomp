@@ -16,7 +16,7 @@ static const char s_turn[] = " uses the power to turn undead!\x06\x0f\r";
 
 static void say(u8 who, const char *s)
 {
-    r_name_msg(who, s);
+    K_NAME_MSG(who, s);
 }
 
 /* GetTurnUndeadTarget (0A72:0597): gTurnUndeadTable by the type's row and the turner's level, the column at most 14
@@ -518,7 +518,7 @@ void r_turn_undead(void)
     }
     if (turned) {
         k_msg(s_turn_pre);
-        r_name_msg((u8)member, s_turn);
+        say((u8)member, s_turn);
         r_play(0x5F);
         k_spell_draw(2);                        /* (FlashViewDamage) */
         finish_deferred();

@@ -284,7 +284,7 @@ static void level_up(u8 who, u8 cls, u8 slot)
     G->chars[who].maxHp += (s8)more;
     r_redraw(who);
     k_msg(s_gained_pre);
-    r_name_msg(who, s_gained);
+    K_NAME_MSG(who, s_gained);
     r_play(0x17);
 }
 

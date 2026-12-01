@@ -875,6 +875,9 @@ spanel  stx     sp_buf
         lbsr    pshon
         lbra    uioff
 @one    sta     u_scr
+        lbsr    uion                    (the screen mapped: uion maps u_scr's pages, so without it both passes drew on
+*                                       the first screen, and the view's flips showed the panel and the compass in
+*                                       turn, after the host's second play)
         lda     #FILL                   gFillRect(46h, 7Ah, 0AFh, 0AFh, the fill)
         sta     u_col
         ldx     #70

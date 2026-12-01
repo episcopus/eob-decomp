@@ -1343,3 +1343,40 @@ Every check passes on both machines: all the screens, the sound, the intro and t
 
 None of this has run on real hardware yet, and XRoar marks its own 6309 as unverified. Next is to try it in XRoar,
 including with CPU=6309.
+
+## After the second play (2026-11-30)
+
+Here's what was behind the eight notes I left after my second play in XRoar. Seven are fixed:
+
+- CPU=6309 still reported Motorola 6809 at boot. The CPU test only looked at the W register, which XRoar's 6309 has
+  at FFFF after power-up. The test assumed the reset cleared it, as the Pool of Radiance port did. Now I set the W
+  register and read it back. A 6809 just ignores the set. I traced this in XRoar on both CPUs.
+- The spell book showed corrupted spell names. The spell panel is in one memory bank but asked another bank for the
+  names as pointers, then read them with its own bank mapped, so it printed its own code as text. Now it copies the
+  names, and a new check compares each row of the panel with the game's spell names.
+- The spell book flashed in combat. The panel was only ever drawn on one of the two screens, so every redraw of the
+  view toggled between the panel and the compass. Now it is drawn on both screens and, like the PC version, the
+  compass is not drawn while the spell book is open.
+- The weird blue line after closing an inventory, KIMILOFIMMAROF, was the level up message: Kimil and Immar had just
+  gained a level. The name printed, but the rest of the message was read from the wrong bank. The same bug was hiding
+  in the poisoned and paralyzed messages. Now the build refuses any call that passes a pointer into its own bank to
+  another bank, and on the old code it found 12 of them.
+- The sound on/off preference didn't work. The sound code read the setting from the saved game, which only updates
+  when you save. Now it reads the live one.
+- Throwing an item by clicking in the top half of the view works now. It was in the original and I had left it for
+  later.
+- The lag when attacking while being attacked is found but not fixed yet. The mouse buttons are only read once per
+  pass of the main loop, so a click made and released while the game is busy with a monster's attack is lost. I tried
+  latching the buttons in the vertical blank interrupt, but the full check kept failing with it, so I took it out.
+  Afterwards it turned out the test harness had the same problem: its own clicks were too short and fell into those
+  busy gaps (scribing a scroll keeps the camp from reading the buttons for over two seconds). The harness now holds a
+  click until the game takes it, so the latch can get another go on solid ground.
+- The scrolls still visible in the alcove: taking an item out of a wall niche didn't refresh the list the view draws
+  from. Now it does, as picking an item up from the floor always did.
+- The dagger displayed as a rock: moving an item into a hand from the inventory updated the inventory but not the
+  party block's copy of the hands, so the previous item came back when the inventory closed.
+
+I also built a little harness for playing: it places the party or monsters somewhere, clicks and presses keys with
+the game clock running, and takes snapshots of both screens.
+
+All the checks pass again, on the 6809 and the 6309. Next is another play in XRoar, including on the 6309.

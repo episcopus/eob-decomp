@@ -179,10 +179,17 @@ local camplong = {}
 local function campwait()
   if sp:read_u8(0x1FA0) == 0 and sp:read_u8(0x1FA1) == 0 then return end
   local w0 = m.time:as_double()
+  -- (idle: no camp asked for, nothing drawing, and with the camp up a menu built (c_cur $1FA3 not $FF) and none
+  -- waiting to be (c_next $1FA4 $FF): the camp sets c_on, saves the area under it and only then asks for its first
+  -- menu, with H_CMP already 0; the 6309's timing shot it before the menu)
+  local function busy()
+    return sp:read_u8(0x1FA0) ~= 0 or sp:read_u8(0x10FA) ~= 0
+      or (sp:read_u8(0x1FA1) ~= 0 and (sp:read_u8(0x1FA4) ~= 0xFF or sp:read_u8(0x1FA3) == 0xFF))
+  end
   repeat
-    while (sp:read_u8(0x1FA0) ~= 0 or sp:read_u8(0x10FA) ~= 0) and m.time:as_double() - w0 < 120 do emu.wait(0.01) end
+    while busy() and m.time:as_double() - w0 < 120 do emu.wait(0.01) end
     emu.wait(0.1)
-  until (sp:read_u8(0x1FA0) == 0 and sp:read_u8(0x10FA) == 0) or m.time:as_double() - w0 >= 120
+  until not busy() or m.time:as_double() - w0 >= 120
   if m.time:as_double() - w0 > 2 then camplong[#camplong + 1] = string.format("%.1f", m.time:as_double() - w0) end
 end
 local tap7 = sp:install_write_tap(0x10F7, 0x10F7, "n1ptr", function(o, d, mk)
@@ -783,6 +790,120 @@ local function mem(a, len)
   for i = 0, len - 1 do b[#b + 1] = string.format("%02x", sp:read_u8(a + i)) end
   return table.concat(b)
 end
+-- N1_PLAY (investigations of the host's play notes): after the first view, with the game clock running, actions in turn:
+-- "m:cell:dir:hex" level 1's 30 monsters (hex, N1_MONSAT) and the party put on cell facing dir (as N1_MONS);
+-- "c:jx,jy,b" the stick there, then button b (1 the left, 2 the right) pressed for 0.05 s, b 0 only moved;
+-- "p:cell:dir" the party put there; "k:NAME" a key (fields) pressed for 0.05 s; "f:i" the rules' monster i on the cell in front; "o:addr:hex" bytes poked; "w:s" s seconds, a snapshot every
+-- N1_PLAYSTEP (0.1) s: PNNNN.png in N1_OUT, each logged in play.txt with the time, K_SMODE and the members' hit points
+-- ($C600 on: no; the kernel's party table at $1700, 33 bytes a member, the HP word at +4: logged raw). Then MAME exits
+if os.getenv("N1_PLAY") then
+  local pl = assert(io.open(out .. "/play.txt", "w"))
+  if os.getenv("N1_WATCH") then                -- (debug) the writes to an address: PC, value, logged to play.txt
+    local wa = tonumber(os.getenv("N1_WATCH"), 16)
+    watch_tap = sp:install_write_tap(wa, wa, "n1watch", function(o, d, mk)
+      if true then
+        pl:write(string.format("W %04X=%02X pc %04X s1 %02X s2 %02X\n", o, d, m.devices[":maincpu"].state["PC"].value,
+          sp:read_u8(0xFFA1) & 0x3F, sp:read_u8(0xFFA2) & 0x3F))
+      end
+    end)
+  end
+  local np, t0p = 0, m.time:as_double()
+  sp:write_u8(0x1EFA, sp:read_u8(0x1EFA) & 0xFE)
+  local step = tonumber(os.getenv("N1_PLAYSTEP") or "0.1")
+  for a in string.gmatch(os.getenv("N1_PLAY"), "%S+") do
+    local kind, rest = a:match("^(%a):(.*)$")
+    if kind == "m" then
+      local c0, d0, hx = rest:match("(%d+):(%d+):(%x+)")
+      for i = 0, #hx / 2 - 1 do sp:write_u8(monsat + i, tonumber(hx:sub(2 * i + 1, 2 * i + 2), 16)) end
+      c0, d0 = tonumber(c0), tonumber(d0)
+      sp:write_u8(0x80, c0 >> 8)
+      sp:write_u8(0x10FC, 1)
+      sp:write_u8(0x81, c0 & 255)
+      sp:write_u8(0x82, (d0 + 1) & 3)
+      press(6, 0x20)
+    elseif kind == "p" then                   -- "p:cell:dir": the party put there (H_PLACE, as N1_POKES), drawn
+      local c0, d0 = rest:match("(%d+):(%d+)")
+      c0, d0 = tonumber(c0), tonumber(d0)
+      sp:write_u8(0x80, c0 >> 8)
+      sp:write_u8(0x10FC, 1)
+      sp:write_u8(0x81, c0 & 255)
+      sp:write_u8(0x82, (d0 + 1) & 3)
+      press(6, 0x20)
+    elseif kind == "c" then
+      local jx, jy, b = rest:match("(%d+),(%d+),(%d+)")
+      stick(tonumber(jx), tonumber(jy))
+      emu.wait(0.15)
+      if tonumber(b) > 0 then
+        local f = m.ioport.ports[":joystick_buttons"].fields["Right Button " .. b]
+        f:set_value(1); emu.wait(0.05); f:clear_value()
+      end
+    elseif kind == "k" then
+      local f = field(fields[rest][1], fields[rest][2])
+      f:set_value(1); emu.wait(0.05); f:clear_value()
+    elseif kind == "f" then                   -- "f:i": the rules' monster i on the cell in front of the party (H_RUL 142)
+      local cl, dr = (sp:read_u8(0x80) << 8) | sp:read_u8(0x81), sp:read_u8(0x82)
+      local fc = cl + ({-32, 1, 32, -1})[dr + 1]
+      local ws = {tonumber(rest), fc, 0, 0}
+      for i, v in ipairs(ws) do sp:write_u8(0x1A00 + 2 * (i - 1), v >> 8); sp:write_u8(0x1A01 + 2 * (i - 1), v & 0xFF) end
+      sp:write_u8(0x10FB, 142)
+      local w0 = m.time:as_double()
+      while sp:read_u8(0x10FB) ~= 0 and m.time:as_double() - w0 < 20 do emu.wait(0.05) end
+      pl:write(string.format("monster %s to %d (party %d facing %d)\n", rest, fc, cl, dr))
+    elseif kind == "s" then                   -- "s:name": each screen shown a moment ($FF9D: blocks $30 and $34), shot
+      for i, v in ipairs({0x30, 0x34}) do       -- as name-A.png, name-B.png; then the one the program shows again
+        local was = (sp:read_u8(0x8D) == 0) and 0x30 or 0x34
+        sp:write_u8(0xFF9D, v * 4); sp:write_u8(0xFF9E, 0)
+        emu.wait(0.04)
+        m.screens[":screen"]:snapshot(string.format("%s/%s-%s.png", out, rest, i == 1 and "A" or "B"))
+        sp:write_u8(0xFF9D, was * 4); sp:write_u8(0xFF9E, 0)
+      end
+    elseif kind == "t" then                   -- "t:name" MAME's trace on to name.tr, "t:off" off (TRACE=1: -debug)
+      if m.debugger then
+        if rest == "off" then m.debugger:command("trace off,maincpu")
+        else m.debugger.execution_state = "run"; m.debugger:command(string.format("trace %s/%s.tr,maincpu,noloop", out, rest)) end
+      end
+    elseif kind == "r" then                   -- "r:addr:n": n bytes at addr (hex) logged, read with the level's
+      local ad, nn = rest:match("(%x+):(%d+)")  -- tables mapped ($FFA1 = $20: the kernel between its draws)
+      ad = tonumber(ad, 16)
+      local w0 = m.time:as_double()
+      while (sp:read_u8(0xFFA1) & 0x3F) ~= 0x20 and m.time:as_double() - w0 < 2 do emu.wait(0.001) end
+      local b = {}
+      for i = 0, tonumber(nn) - 1 do b[#b + 1] = string.format("%02x", sp:read_u8(ad + i)) end
+      pl:write(string.format("R %04X %s\n", ad, table.concat(b)))
+    elseif kind == "h" then                   -- "h:code:w,w,...": the rules' test code (H_RUL) on those words
+      local code, ws = rest:match("(%d+):?(.*)")
+      local i = 0
+      for v in string.gmatch(ws, "(%d+)") do
+        sp:write_u8(0x1A00 + 2 * i, tonumber(v) >> 8); sp:write_u8(0x1A01 + 2 * i, tonumber(v) & 0xFF); i = i + 1
+      end
+      sp:write_u8(0x10FB, tonumber(code))
+      local w0 = m.time:as_double()
+      while sp:read_u8(0x10FB) ~= 0 and m.time:as_double() - w0 < 20 do emu.wait(0.05) end
+      local b = {}
+      for k = 0, 15 do b[#b + 1] = string.format("%02x", sp:read_u8(0x1A00 + k)) end
+      pl:write(string.format("H %s %s\n", code, table.concat(b)))
+    elseif kind == "o" then
+      local ad, hx = rest:match("(%x+):(%x+)")
+      ad = tonumber(ad, 16)
+      for i = 0, #hx / 2 - 1 do sp:write_u8(ad + i, tonumber(hx:sub(2 * i + 1, 2 * i + 2), 16)) end
+    elseif kind == "w" then
+      local w0 = m.time:as_double()
+      while m.time:as_double() - w0 < tonumber(rest) do
+        emu.wait(step)
+        np = np + 1
+        m.screens[":screen"]:snapshot(string.format("%s/P%04d.png", out, np))
+        local mem = ""
+        for ad in string.gmatch(os.getenv("N1_PLAYMEM") or "", "(%x+)") do
+          mem = mem .. string.format(" %s=%02x", ad, sp:read_u8(tonumber(ad, 16)))
+        end
+        pl:write(string.format("P%04d %.2f smode %d %s%s\n", np, m.time:as_double() - t0p, sp:read_u8(0x1EFD), a, mem))
+      end
+    end
+  end
+  pl:close()
+  m:exit()
+  return
+end
 local click_state = false
 local function click(jx, jy, b, smode)
   jx, jy, b = tonumber(jx), tonumber(jy), tonumber(b)
@@ -1234,8 +1355,13 @@ local function spress(k)
   while not (sp:read_u8(0x1B06) == p[1] and sp:read_u8(0x1B07) == p[2]) and m.time:as_double() - w0 < 2 do emu.wait(0.02) end
   emu.wait(0.1)
   local f = m.ioport.ports[":joystick_buttons"].fields["Right Button 1"]
+  local clk = sp:read_u8(0x1B09)
   f:set_value(1)
   emu.wait(0.05)
+  -- held until the program takes it (p_clk: ptick's look saw it), as tpress holds a key: a press of 0.05 s made while
+  -- the camp worked without looking (a scroll scribed: seconds) was lost, and the camp's Exit with it
+  w0 = m.time:as_double()
+  while sp:read_u8(0x1B09) == clk and m.time:as_double() - w0 < 10 do emu.wait(0.02) end
   f:clear_value()
 end
 local function sclick(k, s)
@@ -1318,7 +1444,7 @@ end
 -- pressed as many times, out of the camp: SCRIBED (the place's view). The list after each press is shot as BOX (not
 -- modelled). The six spell books and member 0's two hands before and after (H_RUL 138) to scribe.txt as "BEFORE
 -- word ..." and "AFTER word ..." (tools/nrules.py scribe)
-local function rtest(code, words)
+local function rtest(code, words, nw)
   for i, v in ipairs(words or {}) do
     sp:write_u8(0x1A00 + 2 * (i - 1), v >> 8)
     sp:write_u8(0x1A01 + 2 * (i - 1), v & 0xFF)
@@ -1327,7 +1453,7 @@ local function rtest(code, words)
   local w0 = m.time:as_double()
   while sp:read_u8(0x10FB) ~= 0 and m.time:as_double() - w0 < 20 do emu.wait(0.05) end
   local w = {}
-  for i = 0, 13 do w[#w + 1] = string.format("%04x", (sp:read_u8(0x1A00 + 2 * i) << 8) | sp:read_u8(0x1A01 + 2 * i)) end
+  for i = 0, (nw or 14) - 1 do w[#w + 1] = string.format("%04x", (sp:read_u8(0x1A00 + 2 * i) << 8) | sp:read_u8(0x1A01 + 2 * i)) end
   return table.concat(w, " ")
 end
 if os.getenv("N1_SCRIBE") and at.camp then
@@ -1349,6 +1475,18 @@ if os.getenv("N1_SCRIBE") and at.camp then
   sclick("exit")
   sshot("SCRIBED")
   sf:write("AFTER " .. rtest(138) .. "\n")
+  -- (after the host's second play) the spell panel's rows, each member's book (mage, then cleric) at levels 1 and 2
+  -- (H_RUL 143: the book's six values, the rows) as "SPROWS member cleric level word ..." (tools/nrules.py sprows)
+  for who = 0, 3 do
+    for cl = 0, 1 do
+      for lv = 0, 1 do
+        sf:write(string.format("SPROWS %d %d %d %s\n", who, cl, lv, rtest(143, {who, cl, lv, 0}, 80)))
+      end
+    end
+  end
+  for cl = 0, 1 do                              -- (and a book of spells 1 to 6, so that names are read)
+    sf:write(string.format("SPROWS 3 %d 0 %s\n", cl, rtest(143, {3, cl, 0, 1}, 80)))
+  end
   sf:close()
 end
 -- (step N7c1) N1_PANELS "level:cell:dir:k1,k2,...;...": the event panels as the scripts open them: N to the level,

@@ -102,17 +102,9 @@ void r_effects(void)
 }
 
 /* the member's name (11 bytes, to the first 0) and a message after it */
-void r_name_msg(u8 who, const char *s)
+static void name_msg(u8 who, const char *s)
 {
-    char buf[12];
-    u8 n;
-
-    for (n = 0; n < 11 && G->chars[who].name[n] != 0; n++) {
-        buf[n] = G->chars[who].name[n];
-    }
-    buf[n] = 0;
-    k_msg(buf);
-    k_msg(s);
+    K_NAME_MSG(who, s);
 }
 
 /* ApplyCharEffect: a timer of kind `value` for the member, `interval` ticks from now, and its effect (6 + who) due
@@ -252,7 +244,7 @@ void r_char_effects(u8 who)
             rec->lastDamage = 0;
             r_redraw(who);
         } else if (type == 7) {
-            r_name_msg(who, s_strength);
+            name_msg(who, s_strength);
             rec->strength = rec->baseStrength;
             rec->strengthPct = rec->baseStrengthPct;
             k_info(who);
@@ -263,7 +255,7 @@ void r_char_effects(u8 who)
             if (rec->status & 2) {
                 if ((rec->effectFlags & 0x80) == 0) {
                     r_damage(who, 5);
-                    r_name_msg(who, s_poison);
+                    name_msg(who, s_poison);
                 }
                 r_char_effect(who, 0x222, 8, 1);
             } else {
@@ -272,7 +264,7 @@ void r_char_effects(u8 who)
             }
         } else if (type == 9) {
             if (rec->status & 4) {
-                r_name_msg(who, s_paralysis);
+                name_msg(who, s_paralysis);
                 rec->status &= (u8)~4;
                 r_redraw(who);
             }
@@ -448,11 +440,15 @@ void r_damage(u8 who, s16 amount)
 
 static const char s_is[] = " is ";
 static const char s_bang[] = "!\r";
+static const char s_poisoned[] = "poisoned";
+static const char s_paralyzed[] = "paralyzed";
 
 /* ApplyStatusEffect: status bit `mask` (2 poisoned, 4 paralysed) for the member unless it is set already
    (skip_if_set) or its saving throw of kind `attack` succeeds; then its timer (kind `value`, `count` times 30 s)
-   and "<name> is <text>!". The block is not drawn here: the PC's callers draw it */
-void r_status_effect(u8 who, u8 mask, const char *text, s8 attack, u8 count, s8 value, u8 skip_if_set)
+   and "<name> is <text>!", the text the PC's caller passes: here its number (0 "poisoned", 1 "paralyzed"), the
+   strings this bank's (a caller's string, read here, was this bank's bytes: after the host's second play). The block is
+   not drawn here: the PC's callers draw it */
+void r_status_effect(u8 who, u8 mask, u8 text, s8 attack, u8 count, s8 value, u8 skip_if_set)
 {
     struct CharRec *rec;
 
@@ -465,8 +461,8 @@ void r_status_effect(u8 who, u8 mask, const char *text, s8 attack, u8 count, s8 
     }
     rec->status |= mask;
     r_char_effect(who, (u32)count * 0x222, value, 1);
-    r_name_msg(who, s_is);
-    k_msg(text);
+    name_msg(who, s_is);
+    k_msg(text ? s_paralyzed : s_poisoned);
     k_msg(s_bang);
 }
 

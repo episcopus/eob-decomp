@@ -441,8 +441,6 @@ static u8 stoneskin(struct CharRec *rec)
     return 0;
 }
 
-static const char s_poisoned[] = "poisoned";
-static const char s_paralyzed[] = "paralyzed";
 
 /* ResolveMonsterMelee (08E6:10F3): the side of the party it faces, the half by its quarter (the centre rolls), the
    first member of that half alive above -10 (an invisible one only on a 1d20 below 5); each of the type's attacks
@@ -498,11 +496,11 @@ static void resolve_melee(struct Monster *obj)
     }
     r_damage(who, total);
     if (MT(obj, 0x0E) & 0x10) {
-        r_status_effect(who, 2, s_poisoned, 0, 1, 8, 1);
+        r_status_effect(who, 2, 0, 0, 1, 8, 1);
         G->chars[who].effectFlags &= ~0x80L;
     }
     if (MT(obj, 0x0E) & 0x20) {
-        r_status_effect(who, 4, s_paralyzed, 2, 5, 9, 1);
+        r_status_effect(who, 4, 1, 2, 5, 9, 1);
     }
 }
 
@@ -600,7 +598,7 @@ static u8 try_ranged(struct Monster *obj)
         } else {
             for (i = 0; i < 6; i++) {
                 if (r_member_is((s8)i, 3)) {
-                    r_name_msg(i, s_wounds);
+                    K_NAME_MSG(i, s_wounds);
                     r_damage(i, r_roll(2, 8, 1));
                     break;
                 }
@@ -624,7 +622,7 @@ static u8 try_ranged(struct Monster *obj)
         k_msg(s_blast);
         for (i = 0; i < 6; i++) {
             if (r_member_is((s8)i, 3)) {
-                r_status_effect(i, 4, s_paralyzed, 1, 5, 9, 1);
+                r_status_effect(i, 4, 1, 1, 5, 9, 1);
                 r_redraw(i);
             }
         }

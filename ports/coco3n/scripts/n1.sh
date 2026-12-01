@@ -210,14 +210,26 @@ case $what in
         -seconds_to_run 300 -autoboot_script /work/lua/n1.lua 2>&1 | grep -v -E "^Average|^ALSA" > $L/mame.log || true
     grep -E "redraws|first view|title's menu" $L/mame.log || true
     "$PY" tools/nprof.py $L/prof.txt --magic 4E31 --top ${TOP:-25} ;;
+  repro)  # a play note reproduced (lua/n1.lua N1_PLAY: PLAY="m:cell:dir:hex c:jx,jy,b k:KEY o:addr:hex w:s ..."), the
+          # saved game loaded from the title, the clock running; snapshots in build/repro/LABEL, the last build's card
+    L=build/repro/${LABEL:-now}
+    rm -rf $L && mkdir -p $L
+    docker_run sh -c "chdman createhd -f -c none -i $O/CARD.IMG -o $L/CARD.chd -chs \$(cat $O/chs.txt) -ss 512 > /dev/null"
+    monsat=$(awk '/^L_MONS/ {sub(/\$/, "0x", $3); print $3}' $O/level.inc)
+    docker_run env N1_OUT=/work/$L N1_PTR="$("$PY" tools/nchargen.py ptr)" N1_KEYS=" " N1_MONSAT="$monsat" N1_PLAY="$PLAY" ${WATCH:+N1_WATCH=$WATCH} ${MEM:+N1_PLAYMEM="$MEM"} \
+      N1_PLAYSTEP=${STEP:-0.1} mame ${MACHINE:-coco3} ${TRACE:+-debug -debugger none} -rompath /work/roms -ramsize 512K -ext multi -ext:multi:slot1 ide \
+        -ext:multi:slot4 fdc -flop1 /work/$O/BOOT.DSK -hard3 /work/$L/CARD.chd -video none -sound none -nothrottle \
+        -skip_gameinfo -window -nvram_directory /tmp/mame -cfg_directory /tmp/mame -homepath /tmp/mame \
+        -diff_directory /tmp/mamediff -seconds_to_run 600 -autoboot_script /work/lua/n1.lua 2>&1 | grep -v -E "^Average|^ALSA" > $L/mame.log || true
+    tail -2 $L/play.txt ;;
   sound) soundcheck ;;
   intro) introcheck ;;
   introtime)   # (step N8c) the intro's timing measured on the CoCo (tools/intro_timing.txt), then the build again
     N1_INTROTIME=1 introcheck
     "$PY" tools/nintro.py timing $O/intro $O/intro/s tools/intro_timing.txt
     build ;;
-  check)
-    build
+  check)  # NOBUILD=1: the last build; MAIN_ONLY=1: the main session alone; PROF=1: with lua/n1.lua's N1_PROF
+    [ -n "${NOBUILD:-}" ] || build
     docker_run sh -c "chdman createhd -f -c none -i $O/CARD.IMG -o $O/CARD.chd -chs \$(cat $O/chs.txt) -ss 512 > /dev/null"
     rm -rf $O/shots && mkdir -p $O/shots
     pokes=$("$PY" tools/n1check.py pokes ${POKES:-40})
@@ -241,11 +253,12 @@ case $what in
     timed=$("$PY" tools/nrules.py timed)
     saves=$("$PY" tools/n1check.py saves)    # (step N7a) the camp's Game Options' buttons
     ptr=$("$PY" tools/nchargen.py ptr)       # (step N7d4) the pointer's places on the start's screens
-    docker_run env N1_OUT=/work/$O/shots N1_TITLE="DOWN DOWN DOWN UP DOWN J:trow1 J:trow0 J:park" N1_PTR="$ptr" N1_TIMED="$timed" ${N1_DEBUG:+N1_DEBUG=1} ${KEYS:+N1_KEYS="$KEYS"} N1_POKES="$pokes" N1_DOORS="$doors" N1_MAZE="$maze" N1_MONS="$mons" N1_MONSAT="$monsat" N1_MAZEAT="$maze" N1_FLAGSAT="$flagsat" N1_PARTY="$party" N1_TEXT="$text" N1_CLICKS="$clicks" N1_SPELLS="$spells" N1_KEYPRESS="$keypress" N1_INV="$inv" N1_RULES="$rules" N1_CARRY="$carry" N1_DROPS="$drops" N1_FLIGHTS="$flights" N1_BURSTS="$bursts" N1_FLASHES="$flashes" N1_STAIRS="$("$PY" tools/n1check.py stairs)" N1_WALLS="$("$PY" tools/n1check.py walls)" N1_SAVES="$saves" N1_SCRIBE="$("$PY" tools/n1check.py scribe)" N1_PANELS="$("$PY" tools/n1check.py panels)" N1_PORTAL="$("$PY" tools/n1check.py portal)" N1_ENDING="$("$PY" tools/n1check.py ending)" \
+    docker_run env N1_OUT=/work/$O/shots ${PROF:+N1_PROF=1} N1_TITLE="DOWN DOWN DOWN UP DOWN J:trow1 J:trow0 J:park" N1_PTR="$ptr" N1_TIMED="$timed" ${N1_DEBUG:+N1_DEBUG=1} ${KEYS:+N1_KEYS="$KEYS"} N1_POKES="$pokes" N1_DOORS="$doors" N1_MAZE="$maze" N1_MONS="$mons" N1_MONSAT="$monsat" N1_MAZEAT="$maze" N1_FLAGSAT="$flagsat" N1_PARTY="$party" N1_TEXT="$text" N1_CLICKS="$clicks" N1_SPELLS="$spells" N1_KEYPRESS="$keypress" N1_INV="$inv" N1_RULES="$rules" N1_CARRY="$carry" N1_DROPS="$drops" N1_FLIGHTS="$flights" N1_BURSTS="$bursts" N1_FLASHES="$flashes" N1_STAIRS="$("$PY" tools/n1check.py stairs)" N1_WALLS="$("$PY" tools/n1check.py walls)" N1_SAVES="$saves" N1_SCRIBE="$("$PY" tools/n1check.py scribe)" N1_PANELS="$("$PY" tools/n1check.py panels)" N1_PORTAL="$("$PY" tools/n1check.py portal)" N1_ENDING="$("$PY" tools/n1check.py ending)" \
       mame ${MACHINE:-coco3} -rompath /work/roms -ramsize 512K -ext multi -ext:multi:slot1 ide -ext:multi:slot4 fdc \
         -flop1 /work/$O/BOOT.DSK -hard3 /work/$O/CARD.chd -video none -sound none -nothrottle -skip_gameinfo -window \
         -nvram_directory /tmp/mame -cfg_directory /tmp/mame -homepath /tmp/mame -diff_directory /tmp/mamediff \
         -seconds_to_run 900 -autoboot_script /work/lua/n1.lua 2>&1 | grep -v -E "^Average|^ALSA" | tee $O/mame.log
+    [ -z "${MAIN_ONLY:-}" ] || exit 0
     rc=0                                   # (every part run, the first failure not stopping the rest)
     "$PY" tools/n1check.py $O/shots || rc=1
     "$PY" tools/nrules.py check $O/shots/rules.txt $O/shots/timed.txt $O/shots/mtest.txt || rc=1

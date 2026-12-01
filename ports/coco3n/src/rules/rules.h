@@ -143,10 +143,14 @@ void r_clear_slot(u8 who, s8 value);
 void r_clear_poison(u8 who);
 void r_decay(void);
 void r_damage(u8 who, s16 amount);
-void r_status_effect(u8 who, u8 mask, const char *text, s8 attack, u8 count, s8 value, u8 skip_if_set);
+void r_status_effect(u8 who, u8 mask, u8 text, s8 attack, u8 count, s8 value, u8 skip_if_set);  /* text 0 poisoned, 1 paralyzed */
 void r_advance_timers(void);
 u16 r_ttest(u16 *out);
-void r_name_msg(u8 who, const char *s);
+/* a member's name, then s: the PC's sprintf("%s...") as two k_msg calls (the common bank's), so that s is read where
+   the caller's bank is mapped. (r_name_msg, a far call into bank 3, read there the string another bank passed: the
+   garbled "has gained a level" after the host's second play) */
+void k_name(u8 who);                            /* (kern.c, the common bank) member who's name by k_msg */
+#define K_NAME_MSG(who, s) do { k_name((u8)(who)); k_msg(s); } while (0)
 
 /* items.c (bank 1, step N5c): RollMemberSave (0D1C:059B) and the saving throws' tables (gdata.c: the four tables
    ds:337A to ds:3406 as one, where gSaveTables' far pointers point in it, gSaveMaxLevel, gSaveLevelStep,
@@ -332,7 +336,7 @@ void r_open_spell_panel(u8 who, u8 flag);
 void r_spell_level(u8 n);
 void r_spell_list(u8 key, u8 button);
 void r_spell_close(void);
-const u8 *r_spell_label(u8 k);
+void r_spell_rows(u8 *buf);
 void k_spell_panel(const u8 *buf);
 void k_spell_unpanel(void);
 #ifdef RULES_HOST

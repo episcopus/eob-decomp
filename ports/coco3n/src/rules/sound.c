@@ -43,6 +43,11 @@ void k_snd(u8 song, u8 dist)
 #endif
 }
 
+/* gSoundOn (ds:80E6) as the camp's Preferences leave it: the kernel's P_PREFS bit 1 (src/kern/menu.asm), which r_sync
+   sets from the save's and the save takes back. (The state's copy, G->options, changes only when the game is saved:
+   the sounds went on after Preferences turned them off, after the host's second play) */
+#define SOUND_ON (K_PARTY[195] & 2)
+
 void r_play(u8 sound)
 {
     u8 d;
@@ -52,7 +57,7 @@ void r_play(u8 sound)
     r_sound_now(sound);                         /* (the PC's clock ran while its driver worked: level D's; the CoCo's
                                                    asking takes no time) */
 #endif
-    if (!G->options[1]) {
+    if (!SOUND_ON) {
         return;
     }
     d = g_snd_map[sound];
@@ -67,7 +72,7 @@ void r_play_at(u8 sound, s16 cell)
     h_call(1, sound, cell);
     r_sound_now(sound);
 #endif
-    if (!G->options[1]) {
+    if (!SOUND_ON) {
         return;
     }
     if (r_snd_cur) {

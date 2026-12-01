@@ -66,13 +66,15 @@ boot1   orcc    #$50
         clr     $FF40                   the floppy drive's motor off (Disk BASIC left it on; nothing there without a controller)
         lda     #$30                    a Multi-Pak: the IDE in slot 1 for $FF40-$FF5F, the ROM slot 4 as it was (nothing there without one)
         sta     $FF7F
-*       A Hitachi 6309 runs in its native mode: the same instructions in fewer cycles. The test is poolrad's (step 8.9h):
-*       TFR W,Y gives Y = W on a 6309 (W is 0 from the reset, nothing here sets it) and $FFFF on a 6809, which has no W;
-*       a 6309 whose W held $FFFF stays in the 6809's mode, which is safe.
+*       A Hitachi 6309 runs in its native mode: the same instructions in fewer cycles. The test: W set to $1234 (TFR D,W,
+*       which a 6809, with no W, ignores), then read back (TFR W,Y: $FFFF on a 6809). Poolrad's step 8.9h read W alone,
+*       taking it to be 0 after the reset: XRoar's 6309 powers up with W = $FFFF, and that test took it for a 6809.
+        ldd     #$1234
+        fcb     $1F,$06                 TFR D,W
         ldy     #0
         fcb     $1F,$62                 TFR W,Y
-        cmpy    #$FFFF
-        beq     @c9
+        cmpy    #$1234
+        bne     @c9
         fcb     $11,$3D,$01             LDMD #1: native mode
         inc     cpu
 @c9     lda     cpu                     (for the kernel and the rules: k_cpu, which their clears of the direct page keep)

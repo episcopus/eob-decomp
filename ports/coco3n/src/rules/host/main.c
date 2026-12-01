@@ -494,7 +494,8 @@ static void lv_timed(const char *file, long line, char *s, u8 *after)
     } else if (f == 'D') {
         r_damage((u8)who, (s16)a);
     } else if (f == 'Z') {
-        r_status_effect((u8)who, (u8)a, (const char *)text, (s8)b, (u8)c, (s8)d, (u8)e);
+        r_status_effect((u8)who, (u8)a, (u8)(strcmp((const char *)text, "paralyzed") == 0), (s8)b, (u8)c, (s8)d,
+                        (u8)e);                 /* (the text by its number: 0 "poisoned", 1 "paralyzed") */
     } else if (f == 'G') {
         r_char_effect((u8)who, (u32)a, (s8)b, (u8)c);
     } else {

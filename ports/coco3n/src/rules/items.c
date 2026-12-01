@@ -304,7 +304,6 @@ static const u8 *nth(const u8 *p, s8 n)
    member is poisoned. The PC flashes the member's block (FlashPartyMembers) and plays sound 0Ah (step N8a): k_flash is the place it is drawn, and the clock is counted after it, as the PC's runs through
    it (16 ticks). The strength is only kept (k_info): the PC draws nothing for it. 0 (1 was for a potion of a later
    step: none now) */
-static const char s_poisoned[] = "poisoned";
 
 u8 r_apply_item(u8 who, u8 slot)
 {
@@ -328,7 +327,7 @@ u8 r_apply_item(u8 who, u8 slot)
     } else if (kind == 3) {
         r_heal(who, r_roll(3, 8, 3));
     } else if (kind == 4) {
-        r_status_effect(who, 2, s_poisoned, 0, 1, 8, 1);
+        r_status_effect(who, 2, 0, 0, 1, 8, 1);
         rec->effectFlags &= ~0x80L;
     } else if (kind == 5) {
         rec->food = 100;

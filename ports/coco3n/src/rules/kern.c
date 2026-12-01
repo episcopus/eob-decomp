@@ -396,3 +396,9 @@ void c_msgclear(void)
     cb[0] = 10;
     k_camp(cb);
 }
+
+/* k_name: member who's name, to its first 0, by k_msg (K_NAME_MSG, rules.h: the PC's sprintf("%s...")) */
+void k_name(u8 who)
+{
+    k_msg(G->chars[who].name);
+}
