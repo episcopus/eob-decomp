@@ -218,6 +218,8 @@ adc     clr     ,-s
         ora     ,s
         ora     #$02                    (the RS-232 output bit kept at its idle level)
         sta     $FF20
+        nop                             (the comparator's time to settle: four, so that a 6309 in its native mode,
+        nop                             one cycle a NOP, waits as long as a 6809 did with two)
         nop
         nop
         tst     $FF00

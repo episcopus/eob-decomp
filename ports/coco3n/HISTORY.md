@@ -1295,3 +1295,51 @@ All the checks pass again: the intro's 21 points pixel for pixel and its sound, 
 dungeon sounds, and the rest of the full check.
 
 Next is to play it again in XRoar to hear and see the difference.
+
+## The start's screen and the 6309 (2026-11-30)
+
+After my first play I asked for a Pool of Radiance style start screen and for speedups for people with a Hitachi 6309
+in their CoCo 3.
+
+Before this, LOADM showed the command you typed, and at EXEC there were a couple of seconds of red and green garbage
+before the intro's first picture came up.
+
+Now LOADM shows a title on BASIC's text screen (Eye of the Beholder, Color Computer 3, Loading), written by the first
+record of the boot file. At EXEC the loader first checks for a CoCo 3 with 512K. If it isn't there (a CoCo 1 or 2, or a
+CoCo 3 with 128K), the loader prints a message through BASIC and returns to the OK prompt.
+
+If it is, the loader switches to a colour 40-column text screen with the title in gold, the computer, the processor
+(Motorola 6809, or Hitachi 6309 in native mode), the storage (IDE with 8-bit or 16-bit transfers) and a loading bar.
+The bar counts the sectors read up to the intro's first picture. The loader moves it, then the intro moves it with its
+own reads and fills it before going to black.
+
+The loader no longer reads the two game screens at boot, because the intro overwrites them and reads them back when it
+ends. That saves 128 sectors, and frees the block where the loading screen lives.
+
+On a 6309 the loader switches to native mode, which runs the same code in fewer cycles. Quitting to BASIC switches
+back, since Disk BASIC's disk interrupt handler expects a 6809 interrupt frame. The Pool of Radiance port found that
+one.
+
+To figure out where 6309 instructions would help, I traced every instruction of 26 redraws in MAME's debugger. Copying
+the view's blocks was a quarter of all the cycles. So there are eight 6309 patches, 375 bytes, carried in the boot file
+and written over the 6809 code only on a 6309. The first is the view copy with LDQ and STQ, four bytes per instruction.
+The rest are TFM block moves for the background, the compass, fills, the party block copies, the message scroll, the
+card reads and a copy the rules use. The intro swaps in TFM versions of its own copies when it starts. The tricky part
+is that each patch has to fit exactly where the code it replaces sits, so that the 6809 game is the same bytes as
+before.
+
+The first full check on MAME's 6309 found a race the 6809 also had: interrupts were acknowledged too early at boot,
+which made the sound restart its timing once. Fixed for both machines.
+
+The numbers in MAME, 6809 against 6309:
+
+- a walk's redraws: 117 ms against 88 ms
+- a level change: 2.7 s against 1.5 s
+- a message: 110 ms against 72 ms
+- loading a saved game: 3.9 s against 2.4 s
+- the intro's slow tower scene: about twice as close to the PC's timing
+
+Every check passes on both machines: all the screens, the sound, the intro and the exit test.
+
+None of this has run on real hardware yet, and XRoar marks its own 6309 as unverified. Next is to try it in XRoar,
+including with CPU=6309.

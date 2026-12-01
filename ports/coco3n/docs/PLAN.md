@@ -1899,6 +1899,86 @@ from START.IMG (a first full check found 408 of the main session's screens chang
   start found a race in the harness: a key pressed while the start still drew went to FlushKeyBuffer, as on the PC.
   The harness now presses a key only after a look the start begins after it asks (lua/n1.lua tpress).
 
+### 4.9 The start's screen and the Hitachi 6309 (after the host's first play, 2026-11-30)
+
+the host asked for a start like poolrad's port's (its steps 8.9i and 8.13) and for what a 6309 can do for the game.
+
+**The start.** Before: LOADM showed the command typed; at EXEC boot1 switched the GIME to its own mode over the
+registers Disk BASIC had left, two seconds of red and green garbage until the intro's first picture (MAME,
+`scripts/n1.sh boot`, a snapshot every quarter second). Now:
+
+- LOADM shows a title: BOOT.BIN's first record writes BASIC's text screen (`tools/nboot.py`): EYE OF THE BEHOLDER,
+  COLOR COMPUTER 3, LOADING.
+- boot1 checks the machine before it changes anything (poolrad's probe): the MMU's slot 4 pointed at four blocks
+  128 KB apart, a byte to each. A CoCo 1 or 2, or a CoCo 3 with 128 KB, gets the message through BASIC's own output
+  routine and BASIC's OK (seen in MAME with `RAM=128K`).
+- A 6309 is put in its native mode (poolrad's test: TFR W,Y gives W, 0, on a 6309 and $FFFF on a 6809); k_cpu, the
+  direct page's $7D, tells the kernel, the rules and the intro.
+- The loading screen (`src/kern/splash.inc`): the GIME's text, 40 by 24 cells with attributes, in block $37: the title
+  in gold, the machine, the CPU (Motorola 6809, or Hitachi 6309 (native)), the storage (IDE, 8-bit or 16-bit
+  transfers, as ide_init found the card; or "no IDE card answers" in red), and a bar of 32 cells. The bar counts the
+  sectors read up to the intro's first picture: boot1 knows them all from the directory and INTRO.DAT's header and
+  moves the bar as it reads; the intro moves it with its own reads and fills it before its first black. A read that
+  fails says so on the screen.
+- Block $37 is free from boot1 to the intro because boot1 no longer reads START.IMG's two screens ($30 to $37) when
+  the card has the intro: its op stream fills them, and it reads them back from START.IMG as it ends. That is 128
+  sectors fewer at the boot.
+
+**The 6309.** Native mode runs the same code in fewer cycles. Three things needed care:
+
+- Disk BASIC's NMI handler drops a 6809's interrupt frame (poolrad's step 8.9h found it): `r_quit` leaves native mode
+  (LDMD #0) before it starts Disk BASIC again.
+- The stick's comparator is read two NOPs after the DAC's write; a 6309 runs a NOP in one cycle, so there are four
+  now (ptr.asm adc, cptr.c), the 6809's wait or more.
+- The first full check on MAME's 6309 found a race in `r_boot` (rcom.asm), the 6809's too: it acknowledged the GIME's
+  interrupts about 17 lines of work before it enabled them, so a vertical border in that window was served late, the
+  sound's timeline started late and the next border started it again (snd.txt SYNCS 2). The acknowledgement now comes
+  right before the enable.
+
+Where the time goes: MAME's debugger traced the walk's 26 redraws, every instruction (`scripts/n1.sh prof TRACE=1`,
+`tools/nprof.py --trace`, a 6809's cycles estimated by mnemonic and mode). `blit` took 24% of all the cycles (the
+330 blocks of 32 bytes, a pair of LDD and STD for each four bytes), the waits for the border 10%, the party blocks'
+text (`ui.asm utext`) about 15%, the rest copies, the sprites and the rules. (The sampler of one sample a frame
+counts what runs at the same point of each frame, the stick's read, far too often: the trace is the profile.)
+
+The patches. `src/boot/p6309.asm` is assembled with `--6309` at the kernel's own addresses (`k6309.inc`, from the maps
+for the places and from the sources' EQUs for the constants, since lwlink's map adds a section's base to an EQU:
+`tools/n6309.py`); its DECB records are the patches, carried in BOOT.BIN, and boot1 writes them over the 6809's code
+on a 6309 only, before it enters the game. Each ends where the routine it replaces ends (FIT: an error if longer, NOPs
+if shorter), so the 6809's game is the same bytes: GAME.BIN is byte for byte as before with the places marked (h63
+labels). Eight patches, 375 bytes: `blit` by LDQ and STQ (four bytes an instruction); by TFM (a block at three cycles
+a byte) the background's 660 bytes, the compass's lines, `ufill`'s bytes, `ucopyp`'s lines, the message window's
+scroll, `ide_read`'s 512 bytes (8-bit transfers) and the rules' `r_copy`. boot1's own `ide_read` takes the TFM path
+itself (assembled with IDE_6309). The intro is read after boot1, so on a 6309 it writes JMPs over the starts of its
+busiest copies to TFM versions (h63tab): COPYPAGE, RECT's rows, FILL's bytes, CLEAR, SHAPER's copied runs, CUTR's runs.
+Not patched: character creation's glyphs (read with the title, after boot1), the party blocks' text (per-pixel work no
+6309 instruction shortens beyond native mode's cycles), the rules' C (CMOC's 6809 code, native mode only).
+
+Measured in MAME (`MACHINE=coco3h`; the same card and the same BOOT.BIN on both machines):
+
+| | 6809 | 6309, native mode only | 6309, native and the patches |
+|---|---:|---:|---:|
+| the walk's 26 redraws (`scripts/n1.sh prof`) | 117.5 ms | | 88.2 ms |
+| the main session's redraws (mean of 291 to 297, spells and monsters' turns included) | 338.8 ms | 295.4 ms | 266.6 ms |
+| a level change (16) | 2.69 s | 2.29 s | 1.46 s |
+| a party block (member 0, 93 draws) | 130.9 ms | 108.7 ms | 104.5 ms |
+| a message (54, both screens) | 110.5 ms | 92.5 ms | 72.5 ms |
+| Load Game, from Yes to the view | 3.9 s | 3.4 s | 2.4 s |
+| the portal's animation on level 2 | 19.0 s | 17.0 s | 15.5 s |
+| character creation's session (its music's time) | 195.5 s | 160.8 s | 149.6 s |
+| the title's menu after the LOADM | 9.44 s | 8.76 s | 8.32 s |
+| the intro: the tower's marks 1 and 2, late by | 0.88, 1.30 s | 0.67, 0.93 s | 0.30, 0.76 s |
+| the intro: the latest mark (16, after five pictures' loads) | 2.64 s | 1.90 s | 1.90 s |
+
+Mark 16 waits on MAME's IDE, not on the copy (the same with the TFM reads). The main session's count of the camp's
+boxes shot, not modelled, follows the timing (64, 62, 58); every shot taken is the model's. The start's screens:
+`docs/img/start-loadm.png` (LOADM's title), `start-6809.png` and `start-6309.png` (the loading screen), `start-128k.png`
+(BASIC's message on a CoCo 3 with 128 KB).
+
+Proof: the full check on both machines (every screen of the main session, the scripts, character creation and the new
+game, the exit test, the dungeon's sound, the intro's marks and sound), `scripts/n1.sh boot` on both and with 128 KB.
+Not yet run on real hardware, and XRoar's 6309 is marked unverified by XRoar itself.
+
 ## 5. How each piece is proven
 
 The project's rule holds here: evidence or it did not happen, and tools write the verdicts.
@@ -1923,7 +2003,7 @@ The project's rule holds here: evidence or it did not happen, and tools write th
 | N5 | the rules: characters, items, combat, spells, monsters' turns, in native C, with the host build beside the decomp's port | level D passes on the goldens and playtests. First N5.0, the compiler bake-off (section 4.5): CMOC chosen, with its GPLv3 runtime. N5a: the banks (common and switched, farcall), the game state's pages, the kernel's services from C, the page budget; the dice and the first party rules; level D's tool (`tools/nlevd.py`), every checkpoint the same. N5a is done. N5b (section 4.5's table): N5b1 done, the saved game as the state and the kernel's tables from it; N5b2 done, the carried item; N5b3 done, the hands; N5b4 and N5b5 done, the inventory's places and the eat box; N5b6 done, the floor. N5c done: the clock and the timed effects. N5d done: the monsters' turns. N5e's rules done: the party's blows, things in flight (not yet drawn while they fly). N5f's rules done: the spells; the spell panel done. N5g done: the camp's memorizing, praying and resting. N5h done: things in flight, bursts, the cone, the flashes and the flames drawn. Lists 2a and 3a done: the spell panel with the inventory or the information up. N5b7a and N5b7b done: the keys through the nodes, the camp's keys. Deferred: the mouse off (N5b7c), until M3's overlay |
 | N6 | the level scripts (Westwood's bytecode, 26 opcodes), timers, level state | the scripts' effects equal the decomp's on every level. Done (2026-11-28): N6a to N6d (section 4.6) |
 | N7 | camp, rest, saves (native; a host tool imports a PC `EOBDATA.SAV`), character generation | a save from the PC loads and plays the same. Section 4.7's steps: N7a done, the camp's Game Options (Save Game, Load Game, Drop Character, Quit Game); N7b done, Scribe Scrolls; N7c0 done, the harness's checks to a card overlay; N7c1 done, the event panels' rules; N7c2 done, the NPC pictures; N7c3 done, the faces from the card; N7c4a done, the portals' animation; N7c4b done, the ending; N7d1 done, the title; N7d2a done, character creation's pickers; N7d2b done, a member made; N7d3 done, the new game; N7d4 done, the pointer on the start's screens; N7e done, the exit test (a PC save loads and plays the same on the CoCo, the CoCo's save loads in the PC's game: `tools/nexit.py`). N7 is done (2026-11-30) |
-| N8 | sound (the speaker effects on the DAC, `../coco3/docs/SOUND-STUDY.md`), the intro and the ending (cold, packed) | listened to by the host. Section 4.8's steps: N8a done, the dungeon's sound (the speaker's songs, the timer shared with the split, the game's calls); N8b done, character creation's music and clicks (the Tandy design mixed on the DAC); N8c done, the intro (INTRO.EXE's calls replayed, its Tandy sound with the noise). N8 is done (2026-11-30) but for the host's listening |
+| N8 | sound (the speaker effects on the DAC, `../coco3/docs/SOUND-STUDY.md`), the intro and the ending (cold, packed) | listened to by the host. Section 4.8's steps: N8a done, the dungeon's sound (the speaker's songs, the timer shared with the split, the game's calls); N8b done, character creation's music and clicks (the Tandy design mixed on the DAC); N8c done, the intro (INTRO.EXE's calls replayed, its Tandy sound with the noise). N8 is done (2026-11-30) but for the host's listening. After his first play: the start's screen and the 6309's native mode and patches (section 4.9) |
 | N9 | real hardware: HDB-DOS on the SuperIDE, XRoar's and the CoCo's GIME revisions | played on the host's CoCo 3 |
 
 ## 7. What carries over from ports/coco3, and what does not

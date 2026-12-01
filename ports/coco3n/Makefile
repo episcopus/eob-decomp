@@ -8,6 +8,7 @@ help:
 	@echo "make n1-check    boot it in headless MAME, walk, time the redraws, every screen against the baker's"
 	@echo "make n1-play     the same in an XRoar window (UP, DOWN, LEFT, RIGHT, F1, F2; the mouse is the pointer)"
 	@echo "                 [SAVE=a PC EOBDATA.SAV] [CARRY=an item index: on the pointer at the start, e.g. 356]"
+	@echo "                 [CPU=6309: XRoar's Hitachi 6309]"
 	@echo "make bake-check [N=1]  the baked tables against the decomp's view model, walls and decorations, every cell and facing"
 	@echo "make viewref     the view model against the host port's walk playtest screenshots"
 	@echo "make palette [N=1]  level N's two palettes (docs/PLAN.md 4.1): the play screen beside the VGA's, and the errors"

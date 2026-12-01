@@ -312,6 +312,7 @@ scroll  ldx     #SCR+(T_TOP+6)*160+4
         ldu     #SCR+T_TOP*160+4
         lda     #12
         sta     t_k
+h63sc           EQU     *               (src/boot/p6309.asm: a 6309's patch from here to h63sce)
 @ln     lda     #17                     68 words, four at a time
         sta     t_k+1
 @w      ldd     ,x++
@@ -328,6 +329,7 @@ scroll  ldx     #SCR+(T_TOP+6)*160+4
         leau    160-136,u
         dec     t_k
         bne     @ln
+h63sce          EQU     *
         lda     t_a2
         sta     u_col
         ldx     #T_LEFT

@@ -34,7 +34,7 @@ static u8 *p_line(u8 y)
 }
 
 /* the selected axis, 0 to 63, by successive approximation on the DAC ($FF20 bits 7 to 2, the comparator in $FF00 bit
-   7; the RS-232 output bit kept at its idle level) */
+   7; the RS-232 output bit kept at its idle level; four NOPs for the comparator to settle, as ptr.asm adc) */
 static u8 p_adc(void)
 {
     u8 v;
@@ -46,6 +46,8 @@ cpa_t   tfr     b,a
         ora     ,s
         ora     #$02
         sta     $FF20
+        nop
+        nop
         nop
         nop
         tst     $FF00

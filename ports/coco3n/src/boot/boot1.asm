@@ -1,24 +1,44 @@
-* boot1.asm (from ports/coco3, step C9c, unchanged): the CoCo's start from the card (step C9c). A tiny program that Disk BASIC loads from a disk
-* (LOADM"BOOT":EXEC; scripts/c9boot.sh makes BOOT.DSK; HDB-DOS on the SuperIDE reads the same file from a drive on
+* boot1.asm (from ports/coco3, step C9c): the CoCo's start from the card. A tiny program that Disk BASIC loads from a disk
+* (LOADM"BOOT":EXEC; scripts/n1.sh makes BOOT.DSK; HDB-DOS on the SuperIDE reads the same file from a drive on
 * the CompactFlash): it takes the machine over, reads the game's resident part
 * (GAME.BIN, a DECB binary) and the arena's start image (START.IMG) from the IDE card and enters the game
 * where boot.asm does. Nothing else loads the game: no harness writes memory.
 *
-* The card is the image of tools/card.py from sector 0: sector 1 is the directory, whose first entry is
+* The card is the image of tools/card.py from sector 0: sectors 1 and 2 are the directory, whose first entry is
 * GAME.BIN and the second START.IMG (a name, the first sector from the image's, the length, the room in
 * sectors, flags; 32 bytes, the numbers big-endian). START.IMG's first sector is a header: the number of
 * blocks and each one's physical block; then 16 sectors a block, in that order, each to the physical block
 * through the data window (slot 6, $C000).
+*
+* The start's screen (after the host's first play, as poolrad's port's step 8.9i): LOADM shows BOOT.BIN's first record,
+* a title on BASIC's text screen (tools/nboot.py). Here, before anything changes, a test that this is a CoCo 3 with
+* 512 KB, else a message through BASIC and back to it; a Hitachi 6309 is put in its native mode; then a text screen of
+* the GIME's in colour (src/kern/splash.inc): what was found, and a bar that the reads move, to the intro's first
+* picture (src/kern/intro.asm ends it). START.IMG's screens ($30 to $37) are not read when the card has the intro:
+* its op stream fills them and its end reads them back, so the loading screen lives in block $37.
         INCLUDE rt.inc
+        INCLUDE splash.inc
 
-BUF             EQU     $7200           a sector: the directory, then START.IMG's header
+BUF             EQU     $7200           two sectors: the directory; then INTRO.DAT's header, START.IMG's
 TMP             EQU     $8000           GAME.BIN as the card has it (all-RAM mode: the RAM under the ROM)
+SPL             EQU     $A000           the loading screen's block, in slot 5 while boot1 runs
+F_INTRO         EQU     21              INTRO.DAT's entry in the directory (src/rules/startc.c)
 
         SECTION start
         EXPORT  boot1
         IMPORT  ide_init
         IMPORT  ide_read
 boot1   orcc    #$50
+*       A CoCo 3 with 512 KB? With BASIC's map in place, the MMU's slot 4 ($8000) points at four blocks 128 KB apart and
+*       a byte goes to each: on a CoCo 1 or 2 (no MMU) they are all the same byte, on a CoCo 3 with 128 KB the blocks
+*       repeat every 16. (poolrad's port's boot.asm, step 8.9i, which ran it on a stock CoCo 3)
+        sta     $FFDF                   all-RAM mode
+        ldx     #t_512
+        ldb     #4
+        lbsr    probe
+        lbne    nomem
+        ldb     #$3C
+        stb     $FFA4                   BASIC's block in slot 4 again
         lds     #$7BF0
         clra
         tfr     a,dp
@@ -43,32 +63,72 @@ boot1   orcc    #$50
         clr     $FF93
         lda     $FF92
         lda     $FF93
-        sta     $FFDF                   all-RAM mode
         clr     $FF40                   the floppy drive's motor off (Disk BASIC left it on; nothing there without a controller)
         lda     #$30                    a Multi-Pak: the IDE in slot 1 for $FF40-$FF5F, the ROM slot 4 as it was (nothing there without one)
         sta     $FF7F
-        lda     #$4C                    GIME mode, MMU on, constant page at $FE00
+*       A Hitachi 6309 runs in its native mode: the same instructions in fewer cycles. The test is poolrad's (step 8.9h):
+*       TFR W,Y gives Y = W on a 6309 (W is 0 from the reset, nothing here sets it) and $FFFF on a 6809, which has no W;
+*       a 6309 whose W held $FFFF stays in the 6809's mode, which is safe.
+        ldy     #0
+        fcb     $1F,$62                 TFR W,Y
+        cmpy    #$FFFF
+        beq     @c9
+        fcb     $11,$3D,$01             LDMD #1: native mode
+        inc     cpu
+@c9     lda     cpu                     (for the kernel and the rules: k_cpu, which their clears of the direct page keep)
+        sta     <k_cpu
+        lda     #$CC                    MMU on, BASIC's video still, constant page at $FE00
         sta     $FF90
-        clr     $FF91                   task 0
+        clr     $FF91                   task 0: BASIC's blocks, and the loading screen's in slot 5
         ldd     #$3839
         std     $FFA0
         ldd     #$3A3B
         std     $FFA2
-        ldd     #$3C3D
+        ldd     #$3C37
         std     $FFA4
         ldd     #$3E3F
         std     $FFA6
+        lbsr    screen
         lbsr    ide_init
-        lbcs    fail
-        clr     <ide_lba                the directory, sector 1
+        bcc     @ok
+        ldy     #l_noide
+        lbsr    puts
+        lbra    stop
+@ok     ldy     #l_ide8
+        tst     <ide_mode
+        bne     @m
+        ldy     #l_ide16
+@m      lbsr    puts
+        clr     <ide_lba                the directory, sectors 1 and 2
         clr     <ide_lba+1
         lda     #1
         sta     <ide_lba+2
         ldx     #BUF
+        ldb     #2
+        lbsr    ide_read
+        lbcs    fail
+        ldd     #2                      the sectors to the intro's first picture: these
+        std     tot
+        lda     BUF+F_INTRO*32+22       the intro on the card: its header's blocks, and the screens are not read
+        anda    #1
+        sta     intro
+        beq     @ni
+        lda     BUF+F_INTRO*32+13
+        sta     <ide_lba
+        ldd     BUF+F_INTRO*32+14
+        std     <ide_lba+1
+        ldx     #BUF+1024
         ldb     #1
         lbsr    ide_read
         lbcs    fail
-        lda     BUF+32+13               START.IMG's first sector (the low three bytes)
+        ldb     BUF+1024+6              the op stream's blocks and the sound's (intro.asm H_OPSN, H_SNDN)
+        addb    BUF+1024+9
+        lda     #16
+        mul
+        addd    #1+17+16+1              this header, the kernel's saved game (n1.asm lsave), the player, its header
+        addd    tot
+        std     tot
+@ni     lda     BUF+32+13               START.IMG's first sector (the low three bytes)
         sta     simg
         ldd     BUF+32+14
         std     simg+1
@@ -77,6 +137,7 @@ boot1   orcc    #$50
         ldd     BUF+14
         std     <ide_lba+1
         ldb     BUF+21
+        stb     gsec
         ldx     #TMP
         lbsr    ide_read
         lbcs    fail
@@ -101,10 +162,45 @@ boot1   orcc    #$50
         ldb     #1
         lbsr    ide_read
         lbcs    fail
-        ldx     #BUF
-        lda     ,x+
-        sta     cnt
+        ldx     #BUF                    the blocks it will read: 16 sectors each
+        ldb     ,x+
+        stb     cnt
         stx     plist
+@t      lda     ,x+
+        lbsr    skip
+        beq     @s
+        ldd     tot
+        addd    #16
+        std     tot
+@s      dec     cnt
+        bne     @t
+        ldb     gsec                    with GAME.BIN and START.IMG's header: the bar's sectors a cell, (tot + 31) / 32
+        clra
+        addd    #1+31
+        addd    tot
+        lsra
+        rorb
+        lsra
+        rorb
+        lsra
+        rorb
+        lsra
+        rorb
+        lsra
+        rorb
+        stb     SPL+SP_K
+        ldd     #$5350                  "SP": the bar runs
+        std     SPL+SP_MAG
+        clr     SPL+SP_CNT
+        clr     SPL+SP_N
+        ldb     gsec                    the reads so far: the directory, the intro's header, GAME.BIN, START.IMG's
+        addb    #2+1
+        tst     intro
+        beq     @b0
+        incb
+@b0     lbsr    sbump
+        lda     BUF                     the block count again
+        sta     cnt
         ldd     <ide_lba+1              the blocks follow the header
         addd    #1
         std     <ide_lba+1
@@ -113,26 +209,300 @@ boot1   orcc    #$50
 @blk    ldx     plist
         lda     ,x+
         stx     plist
+        lbsr    skip
+        beq     @nx
         sta     $FFA6                   the physical block in slot 6
         ldx     #$C000
         ldb     #16
         lbsr    ide_read
         lbcs    fail
-        ldd     <ide_lba+1
+        ldb     #16
+        lbsr    sbump
+@nx     ldd     <ide_lba+1
         addd    #16
         std     <ide_lba+1
         bcc     @n
         inc     <ide_lba
 @n      dec     cnt
         bne     @blk
-        lda     #$3E
+        tst     cpu                     a 6309: its versions of the busiest copies over the 6809's (src/boot/p6309.asm)
+        beq     @go
+        lbsr    p63
+@go     lda     #$3E
         sta     $FFA6                   slot 6 as it was
+        lda     #$3D
+        sta     $FFA5                   and slot 5
         jmp     [entry]
-fail    clr     $FFD8
+
+* p63: the 6309's patches (p6309.bin: src/boot/p6309.asm, its DECB records; tools/n6309.py list): each written
+* through slot 6 into the block that holds its address while the game runs (places: the first address, the one past
+* the last, the block, the block's address)
+p63     ldx     #pbin
+@r      lda     ,x+
+        bne     @e
+        ldd     ,x++                    the length
+        std     plen
+        ldd     ,x++                    the address
+        ldy     #places
+@p      cmpd    ,y
+        blo     @nx
+        cmpd    2,y
+        blo     @f
+@nx     leay    7,y
+        bra     @p
+@f      subd    5,y
+        addd    #$C000
+        tfr     d,u
+        lda     4,y
+        sta     $FFA6
+        ldy     plen
+@c      lda     ,x+
+        sta     ,u+
+        leay    -1,y
+        bne     @c
+        bra     @r
+@e      rts
+
+places  FDB     $E000,$FE00             the kernel
+        FCB     $3F
+        FDB     $E000
+        FDB     $3800,$4000             its banked code (tools/bank.py BANKS): the text's and the pointer's
+        FCB     $2A
+        FDB     $2000
+        FDB     $4000,$4900             the inventory's
+        FCB     $29
+        FDB     $4000
+        FDB     $4900,$5000             the effects'
+        FCB     $2F
+        FDB     $4000
+        FDB     $5340,$6000             the camp menu's
+        FCB     $28
+        FDB     $4000
+        FDB     $8000,$A000             the rules' common bank (tools/nrules.py BANKS "com")
+        FCB     $1F
+        FDB     $8000
+        FDB     $FFFF,$FFFF             (tools/n6309.py refused any other place)
+
+pbin    INCLUDEBIN p6309.bin
+
+* skip: A = a block of START.IMG: Z set when it is not read (a screen's, and the intro is on the card)
+skip    tst     intro
+        beq     @r
+        cmpa    #$30
+        blo     @r
+        cmpa    #$37
+        bhi     @r
+        orcc    #4
+        rts
+@r      andcc   #$FB
+        rts
+
+* sbump: B sectors more were read: the bar's cells for them
+sbump   addb    SPL+SP_CNT
+@l      cmpb    SPL+SP_K
+        blo     @x
+        subb    SPL+SP_K
+        lda     SPL+SP_N
+        cmpa    #SPL_W
+        bhs     @l
+        inc     SPL+SP_N
+        lsla
+        ldx     #SPL+SPL_BAR+1
+        pshs    b
+        ldb     #A_FULL
+        stb     a,x
+        puls    b
+        bra     @l
+@x      stb     SPL+SP_CNT
+        rts
+
+fail    ldy     #l_err
+        lbsr    puts
+stop    clr     $FFD8
 @h      bra     @h
+
+* screen: the loading screen drawn in its block (slot 5), its colours, then the GIME's text mode on it: 40 by 24
+* cells with attributes, 8 lines a row
+screen  ldx     #SPL
+        ldd     #$2008                  a space, white on black
+@c      std     ,x++
+        cmpx    #SPL+1920
+        blo     @c
+        clr     SPL+SP_MAG              (the bar not running yet)
+        ldx     #SPL+SPL_BAR+1          the bar's cells to do
+        ldb     #SPL_W
+        lda     #A_TODO
+@b      sta     ,x++
+        decb
+        bne     @b
+        ldy     #l_head
+        bsr     puts
+        ldy     #l_6809
+        tst     cpu
+        beq     @p
+        ldy     #l_6309
+@p      bsr     puts
+        ldx     #pal
+        ldu     #$FFB0
+@k      lda     ,x+
+        sta     ,u+
+        cmpu    #$FFC0
+        blo     @k
+        ldd     #$0305                  text, 8 lines a row; 192 lines, 40 cells with attributes
+        std     $FF98
+        clr     $FF9A                   the border black
+        clr     $FF9C
+        ldd     #SPL_VOFF
+        std     $FF9D
+        clr     $FF9F
+        lda     #$4C                    the GIME's own video
+        sta     $FF90
+        rts
+
+* puts: Y -> texts: the cell's offset (a word, $FFFF ends), the attribute, the characters to a 0
+puts    ldx     ,y++
+        cmpx    #$FFFF
+        beq     @e
+        leax    SPL,x
+        lda     ,y+
+@c      ldb     ,y+
+        beq     puts
+        stb     ,x+
+        sta     ,x+
+        bra     @c
+@e      rts
+
+* (the GIME's RGB: bits 5 to 0 R1 G1 B1 R0 G0 B0) cells: 0 black, 1 dark grey, 2 gold; characters: 9 white, 10 gold,
+* 11 light grey, 12 light blue, 13 red
+pal     fcb     $00,$07,$34,$00,$00,$00,$00,$00
+        fcb     $00,$3F,$34,$38,$1D,$24,$12,$00
+
+T_WHITE EQU     $08
+T_GOLD  EQU     $10
+T_GREY  EQU     $18
+T_BLUE  EQU     $20
+T_RED   EQU     $28
+
+l_head  fdb     3*80+10*2
+        fcb     T_GOLD
+        fcc     "Eye of the Beholder"
+        fcb     0
+        fdb     5*80+12*2
+        fcb     T_BLUE
+        fcc     "Color Computer 3"
+        fcb     0
+        fdb     9*80+4*2
+        fcb     T_GREY
+        fcc     "Computer"
+        fcb     0
+        fdb     9*80+15*2
+        fcb     T_WHITE
+        fcc     "Color Computer 3, 512K"
+        fcb     0
+        fdb     11*80+4*2
+        fcb     T_GREY
+        fcc     "Processor"
+        fcb     0
+        fdb     13*80+4*2
+        fcb     T_GREY
+        fcc     "Storage"
+        fcb     0
+        fdb     17*80+4*2
+        fcb     T_GREY
+        fcc     "Loading"
+        fcb     0
+        fdb     $FFFF
+l_6809  fdb     11*80+15*2
+        fcb     T_WHITE
+        fcc     "Motorola 6809"
+        fcb     0
+        fdb     $FFFF
+l_6309  fdb     11*80+15*2
+        fcb     T_WHITE
+        fcc     "Hitachi 6309 (native)"
+        fcb     0
+        fdb     $FFFF
+l_ide8  fdb     13*80+15*2
+        fcb     T_WHITE
+        fcc     "IDE, 8-bit transfers"
+        fcb     0
+        fdb     $FFFF
+l_ide16 fdb     13*80+15*2
+        fcb     T_WHITE
+        fcc     "IDE, 16-bit transfers"
+        fcb     0
+        fdb     $FFFF
+l_noide fdb     13*80+15*2
+        fcb     T_RED
+        fcc     "no IDE card answers"
+        fcb     0
+        fdb     $FFFF
+l_err   fdb     17*80+4*2
+        fcb     T_RED
+        fcc     "Loading failed: card read error"
+        fcb     0
+        fdb     $FFFF
+
+* probe: X -> pairs (block, byte), B pairs. Each block is mapped into slot 4 and its byte written at $8000, then every block is
+* read back; Z is set when every one holds its own byte.
+probe   pshs    b,x
+        ldy     #$8000
+        ldb     ,s
+        ldx     1,s
+@w      lda     ,x+
+        sta     $FFA4
+        lda     ,x+
+        sta     ,y
+        decb
+        bne     @w
+        ldb     ,s
+        ldx     1,s
+@r      lda     ,x+
+        sta     $FFA4
+        lda     ,x+
+        cmpa    ,y
+        bne     @x
+        decb
+        bne     @r
+@x      puls    b,x,pc
+
+t_512   fcb     $00,$21,$10,$41,$20,$61,$30,$81     four blocks 128 KB apart: a 512 KB machine has all of them
+
+* nomem: not a CoCo 3 with 512 KB: BASIC's slot, its ROM mode and its screen again, the message through its own output
+* routine, and back to it (EXEC called boot1: the stack is BASIC's)
+nomem   ldb     #$3C
+        stb     $FFA4
+        sta     $FFDE                   ROM mode: BASIC again
+        clr     <$6F                    the device is the screen
+        ldx     #$0400                  the text screen cleared, BASIC's cursor at its top
+        lda     #$60
+@k      sta     ,x+
+        cmpx    #$0600
+        bne     @k
+        ldx     #$0400
+        stx     <$88
+        ldx     #m_mem
+@l      lda     ,x+
+        beq     @d
+        jsr     [$A002]
+        bra     @l
+@d      lda     #13
+        jsr     [$A002]
+        andcc   #$AF
+        rts
+
+m_mem   fcc     "EYE OF THE BEHOLDER NEEDS"
+        fcb     13
+        fcc     "A COCO 3 WITH 512K RAM"
+        fcb     0
 
 entry   RMB     2
 simg    RMB     3
 plist   RMB     2
 cnt     RMB     1
+gsec    RMB     1
+tot     RMB     2
+intro   RMB     1
+plen    RMB     2
+cpu     FCB     0
         ENDSECTION

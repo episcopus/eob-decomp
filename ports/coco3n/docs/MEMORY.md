@@ -516,3 +516,14 @@ the shape arena in $20 to $26 (the shapes alive at once, with their shifted copi
 op stream in $30 to $37 (the dungeon's two screens, which START.IMG fills at the boot with the interface: the
 player reads them back from START.IMG, the card's second file, as it ends). The mixer's sample code is copied to
 $0200 as in N8b; its variables are the direct page $00 to $41, the player's hot ones $48 to $4A.
+
+## 28. The start's screen and the 6309 (2026-11-30)
+
+The loading screen lives in block $37 from boot1 to the intro's first picture: the GIME's text (1,920 bytes at its
+start) and the bar's state at $0800 of it (src/kern/splash.inc). Nothing else writes $37 then: boot1 no longer reads
+START.IMG's screens ($30 to $37) when the card has INTRO.DAT, the intro's op stream fills $30 to $35 (six blocks; the
+intro stops the bar if it ever reached $37), and the intro reads $30 to $37 back from START.IMG as it ends. LOADM's
+title is BASIC's own text screen at $0400, before boot1 runs. k_cpu, the direct page's $7D (1 a 6309 in its native
+mode), is written by boot1 and kept by the kernel's clear ($80 to $FF) and the sound's ($00 to $77). The 6309's
+patches (src/boot/p6309.asm, 375 bytes) live in BOOT.BIN and are written over the 6809's code at the boot: nothing of
+the game's memory holds them.

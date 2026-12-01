@@ -73,11 +73,12 @@ do
       end)}
   end
 end
-if os.getenv("N1_PROF") then                 -- (a profile) the CPU's place and slots 3 and 4 each frame: prof.txt
-  local pf = assert(io.open(out .. "/prof.txt", "w"))
+if os.getenv("N1_PROF") then                 -- (a profile) the CPU's place and slots 1 to 4 each frame: prof.txt
+  local pf = assert(io.open(out .. "/prof.txt", "w"))  -- (tools/nprof.py names them)
   emu.register_periodic(function()
-    pf:write(string.format("%04X %02X %02X %02X%02X\n", m.devices[":maincpu"].state["PC"].value, sp:read_u8(0xFFA3) & 0x3F,
-      sp:read_u8(0xFFA4) & 0x3F, sp:read_u8(0xFE), sp:read_u8(0xFF)))
+    pf:write(string.format("%04X %02X %02X %02X %02X %02X%02X\n", m.devices[":maincpu"].state["PC"].value,
+      sp:read_u8(0xFFA1) & 0x3F, sp:read_u8(0xFFA2) & 0x3F, sp:read_u8(0xFFA3) & 0x3F, sp:read_u8(0xFFA4) & 0x3F,
+      sp:read_u8(0xFE), sp:read_u8(0xFF)))
   end)
 end
 if os.getenv("N1_SNDMDBG") then              -- (debug) the mixer's code watched, the CPU's place logged
@@ -635,15 +636,21 @@ local n = 0
 local c, d, lv = state()
 m.screens[":screen"]:snapshot(string.format("%s/%02d-start.png", out, n))
 logw(string.format("%02d-start.png %d %d %d\n", n, c, d, lv))
+-- N1_TRACE (MAME run with -debug -debugger none: scripts/n1.sh prof TRACE=1): each key's redraw traced, instruction
+-- by instruction, from the press to its showing (trace-NN.tr, tools/nprof.py --trace)
+local trace = os.getenv("N1_TRACE") and m.debugger
+if trace then m.debugger.execution_state = "run" end
 for k in string.gmatch(keys, "%S+") do
   n = n + 1
   local drawn = sp:read_u8(0xF1)
   local f = field(fields[k][1], fields[k][2])
+  if trace then m.debugger:command(string.format("trace %s/trace-%02d.tr,maincpu,noloop", out, n)) end
   f:set_value(1)
   emu.wait(0.05)
   f:clear_value()
   local w0 = m.time:as_double()
   while sp:read_u8(0xF1) == drawn and m.time:as_double() - w0 < 5 do emu.wait(0.01) end
+  if trace then m.debugger:command("trace off,maincpu") end
   if k == "N" or k == "P" then lchange[#lchange + 1] = m.time:as_double() - w0 + 0.05 end
   emu.wait(0.1)
   c, d, lv = state()

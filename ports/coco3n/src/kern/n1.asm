@@ -562,6 +562,7 @@ compass ldb     <shown
         ldd     ,x++                    A the width, B the lines
         sta     <colc
         stb     <rowc
+h63cmp          EQU     *               (src/boot/p6309.asm: a 6309's patch from here to h63cmpe)
 @row    pshs    u
         ldb     <colc
 @by     lda     ,x+
@@ -572,6 +573,7 @@ compass ldb     <shown
         leau    160,u
         dec     <rowc
         bne     @row
+h63cmpe         EQU     *
         dec     <tmp
         bne     @r
         lda     #PHYS_LEVEL
@@ -1026,6 +1028,7 @@ build   lda     <dir
         ldx     #L_BG1
         ldy     #L_PIECES1
 @p0     sty     <ptab
+h63bg           EQU     *               (src/boot/p6309.asm: a 6309's patch from here to h63bge)
         ldu     #MAP
         ldy     #165                    660 bytes
 @bg     ldd     ,x++
@@ -1034,6 +1037,7 @@ build   lda     <dir
         std     ,u++
         leay    -1,y
         bne     @bg
+h63bge          EQU     *
         ldx     #L_VIEWOFF              the 18 view cells (InitViewSlots, ovl4:0000)
         lda     <dir
         ldb     #18
@@ -1444,7 +1448,8 @@ bmap    lda     <shown
         stb     $FFA6
         rts
 
-* blit: the map's 330 blocks to the hidden screen's view (176 by 120 at the top left)
+* blit: the map's 330 blocks to the hidden screen's view (176 by 120 at the top left) (src/boot/p6309.asm: a 6309's
+* patch from here to ovl)
 blit    bsr     bmap
         ldx     #MAP
         ldu     #SWIN

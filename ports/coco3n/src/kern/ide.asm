@@ -106,6 +106,15 @@ ide_read
         leay    -1,y
         bne     @wl
         bra     @n
+h63ide          EQU     *               (src/boot/p6309.asm: a 6309's patch from here to h63idee; boot1's own copy, IDE_6309)
+        IFDEF   IDE_6309                (boot1's copy, assembled --6309: on a 6309 the sector by TFM, as the patch)
+        tst     <k_cpu
+        beq     @b
+        ldy     #D_DATA
+        ldw     #512
+        tfm     y,x+
+        bra     @n
+        ENDC
 @b      lda     D_DATA                  bytes: two reads of the data register, one store
         ldb     D_DATA
         std     ,x++
@@ -132,6 +141,7 @@ ide_read
         std     ,x++
         leay    -1,y
         bne     @b
+h63idee         EQU     *
 @n      dec     ,s
         lbne    @s
         puls    b

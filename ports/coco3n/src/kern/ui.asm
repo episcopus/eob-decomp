@@ -218,6 +218,7 @@ ufill   ldd     u_x1
         ldd     u_g
         subd    #1
         std     u_g
+h63uf           EQU     *               (src/boot/p6309.asm: a 6309's patch from here to h63ufe)
 @full   lda     u_s1
         ldb     #$11
         mul
@@ -232,6 +233,7 @@ ufill   ldd     u_x1
 @f      sta     ,u+
         leax    -1,x
         bne     @f
+h63ufe          EQU     *
 @last   lda     u_g+1                   an odd count: one pixel left
         bita    #1
         beq     @nl
@@ -717,11 +719,13 @@ ucopyp  clr     u_yy
         addd    #$2000
         tfr     d,x
         leau    $4000,x
+h63uc           EQU     *               (src/boot/p6309.asm: a 6309's patch from here to h63uce)
         ldb     #36
 @c      ldy     ,x++
         sty     ,u++
         decb
         bne     @c
+h63uce          EQU     *
         inc     u_yy
         lda     u_yy
         cmpa    #168

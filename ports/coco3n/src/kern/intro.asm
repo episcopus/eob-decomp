@@ -17,7 +17,9 @@
 * after it give the time back.
         INCLUDE intro.inc               (tools/nintro.py inc: the ops, the blocks, the stream's places)
         INCLUDE snd.inc
+        INCLUDE splash.inc              (the start's loading screen: its bar moves with the reads, then ends here)
 ide_lba         EQU     $79             (src/kern/rt.inc)
+k_cpu           EQU     $7D             (src/kern/rt.inc: 1 a Hitachi 6309 in its native mode, boot1.asm)
 
 * the mixer's direct page
 ph0             EQU     $00
@@ -84,6 +86,18 @@ start   pshs    y,u                     (the C caller's)
         ldd     #$494E                  "IN" for the harness
         std     $FE
         clr     kup
+        lbsr    spchk                   (the loading screen's bar: the saved game and this player were read)
+        tst     <k_cpu                  a 6309: a JMP over the start of each of the busiest copies to its 6309's
+        beq     @n63                    version (h63tab), so that a 6809 runs as it did
+        ldx     #h63tab
+@j      ldu     ,x++
+        beq     @n63
+        lda     #$7E
+        sta     ,u
+        ldd     ,x++
+        std     1,u
+        bra     @j
+@n63
         ldx     #0                      the header
         lda     #CODE_BLK               (read through slot 4 to $8000, then copied)
         lbsr    setlba
@@ -93,6 +107,8 @@ start   pshs    y,u                     (the C caller's)
         ldb     #1
         jsr     IDE_READ
         lbcs    quit
+        ldb     #1
+        lbsr    spbump
         ldx     #$8000
         ldu     #hdr
         ldy     #256
@@ -100,7 +116,12 @@ start   pshs    y,u                     (the C caller's)
         std     ,u++
         leay    -1,y
         bne     @h
-        lda     #OPS_BLK                the op stream
+        lda     #OPS_BLK                (the op stream into the loading screen's block: the bar stopped, not written
+        adda    H_OPSN                  over the stream)
+        cmpa    #SPL_BLK
+        bls     @ok
+        clr     spon
+@ok     lda     #OPS_BLK                the op stream
         ldb     H_OPSN
         ldx     H_OPS
         lbsr    rdblks
@@ -117,6 +138,7 @@ start   pshs    y,u                     (the C caller's)
         cmpa    #5
         blo     @p
         clr     pend
+        lbsr    spfill                  (the loading screen's bar full: its last frame before the intro's)
         lda     #SET_BLK                the screen black, shown
         lbsr    clrset
         ldx     #$FFB0
@@ -284,6 +306,7 @@ o_rect  stu     curop
         lda     5,u
         sta     <zr
         ldu     sp0
+rect_r          EQU     *               (a 6309: rect_r63)
 @r      ldb     n2                      (the count in zn, two columns a turn: pulu takes D)
         lsrb
         stb     <zn
@@ -402,10 +425,12 @@ fillrow bitb    #1
         tfr     d,y                     whole bytes
         leay    ,y
         beq     @l
+fill_w          EQU     *               (a 6309: fill_w63, back at fill_l)
         lda     pat
 @w      sta     ,x+
         leay    -1,y
         bne     @w
+fill_l          EQU     *
 @l      lda     cnt+1                   a last, even: the high nibble
         bita    #1
         beq     @x
@@ -1035,12 +1060,14 @@ o_cutr  stu     curop
         bra     @w
 @m      orb     #$C0                    merged: C0h + n
 @w      stb     ,y+
+cutr_cp         EQU     *               (a 6309: cutr_cp63, back at cutr_nx)
         ldu     sp0
         ldb     <zr
 @c      lda     ,u+
         sta     ,y+
         decb
         bne     @c
+cutr_nx         EQU     *
 @nx     tst     <zn
         bne     @run
         clr     ,y+                     the row's end
@@ -1083,6 +1110,7 @@ o_shaper stu    curop
         sta     <zr
         ldu     #keep+128
 @r      ldy     dp0
+shr_c           EQU     *
 @c      ldb     ,x+
         beq     @e
         bmi     @cm
@@ -1091,6 +1119,7 @@ o_shaper stu    curop
 @cm     cmpb    #$C0
         bhs     @mg
         andb    #$3F                    copied: two bytes a turn
+shr_cp          EQU     *               (a 6309: shr_cp63, back at shr_c)
         lsrb
         bcc     @p
         lda     ,x+
@@ -1273,6 +1302,94 @@ clrset  ldb     #4
         bne     @b
         rts
 
+* --- a Hitachi 6309's versions (in native mode: boot1.asm). TFM moves W bytes at three cycles a byte; the mixer's FIRQ
+* is taken between bytes. h63tab: where each 6309 version's JMP goes, and its address
+h63tab  FDB     o_cpage,o_cpage63
+        FDB     rect_r,rect_r63
+        FDB     fill_w,fill_w63
+        FDB     clrset,clrset63
+        FDB     shr_cp,shr_cp63
+        FDB     cutr_cp,cutr_cp63
+        FDB     0
+
+* COPYPAGE s, d: four blocks of 8 KB, a TFM each
+o_cpage63 lda   ,u+
+        lbsr    base
+        sta     sb
+        lda     ,u+
+        lbsr    base
+        sta     db
+        clr     tmp
+@b      lda     sb
+        adda    tmp
+        sta     $FFA2
+        lda     db
+        adda    tmp
+        sta     $FFA4
+        ldx     #$4000
+        ldy     #$8000
+        ldw     #$2000
+        tfm     x+,y+
+        inc     tmp
+        lda     tmp
+        cmpa    #4
+        blo     @b
+        lbra    run
+
+* RECT's rows (from rect_r: U the source's row, Y the destination's, zr the rows): a row of n16 bytes a TFM
+rect_r63 ldw    n16
+        tfm     u+,y+
+        ldd     adv
+        leau    d,u
+        leay    d,y
+        cmpu    #$6000
+        blo     @s
+        leau    -$2000,u
+        lbsr    snxt
+@s      cmpy    #$A000
+        blo     @d
+        leay    -$2000,y
+        lbsr    dnxt
+@d      dec     <zr
+        bne     rect_r63
+        ldu     curop
+        leau    8,u
+        lbra    run
+
+* fillrow's whole bytes (from fill_w: Y of them from X, not 0): a TFM from pat
+fill_w63 tfr    y,w
+        ldy     #pat
+        tfm     y,x+
+        jmp     fill_l
+
+* CLEAR's four blocks from A: a TFM each from a zero
+clrset63 ldb    #4
+        stb     tmp
+@b      sta     $FFA4
+        ldx     #$8000
+        ldy     #zero
+        ldw     #$2000
+        tfm     y,x+
+        inca
+        dec     tmp
+        bne     @b
+        rts
+zero    FCB     0
+
+* SHAPER's copied run (from shr_cp: B its bytes, 1 to 63, X the runs, Y the screen)
+shr_cp63 clra
+        tfr     d,w
+        tfm     x+,y+
+        jmp     shr_c
+
+* CUTR's run copied into the arena (from cutr_cp: zr bytes from sp0 to Y)
+cutr_cp63 ldu   sp0
+        clra
+        ldb     <zr
+        tfr     d,w
+        tfm     u+,y+
+        jmp     cutr_nx
+
 * rescr: the start's screens (blocks $30 to $37, which held the op stream) read again from START.IMG, the card's
 * second file: its header sector names the blocks (tools/nbake.py image), the screens' first, then 16 sectors each
 rescr   clr     <ide_lba                the directory's first sector
@@ -1342,6 +1459,69 @@ setlba  pshs    a
         sta     <ide_lba
         puls    a,pc
 
+* The start's loading screen (src/boot/boot1.asm, src/kern/splash.inc), in block SPL_BLK, mapped through slot 4 for a
+* moment (slot 4 kept). spchk: the bar runs ("SP" in its state): spon, and the sectors read since boot1 (the kernel's
+* saved game, 17, and this player, 16); spbump: B sectors more; spfill: the bar full and stopped
+spchk   clr     spon
+        lbsr    spmap
+        ldd     $8000+SP_MAG
+        cmpd    #$5350
+        bne     spret
+        inc     spon
+        ldb     #17+16
+        bra     spadd
+
+spbump  tst     spon
+        beq     @x
+        lbsr    spmap
+        bra     spadd
+@x      rts
+
+spadd   addb    $8000+SP_CNT
+@l      cmpb    $8000+SP_K
+        blo     @x
+        subb    $8000+SP_K
+        bsr     spcell
+        bra     @l
+@x      stb     $8000+SP_CNT
+spret   puls    a                       (spmap's slot 4)
+        sta     $FFA4
+        rts
+
+spfill  tst     spon
+        beq     @x
+        lbsr    spmap
+        ldb     #SPL_W
+@l      bsr     spcell
+        decb
+        bne     @l
+        clr     $8000+SP_MAG
+        clr     spon
+        bra     spret
+@x      rts
+
+* spcell: one more cell done, if the bar has one (B kept)
+spcell  lda     $8000+SP_N
+        cmpa    #SPL_W
+        bhs     @x
+        inc     $8000+SP_N
+        lsla
+        ldx     #$8000+SPL_BAR+1
+        pshs    b
+        ldb     #A_FULL
+        stb     a,x
+        puls    b
+@x      rts
+
+* spmap: the loading screen's block in slot 4; slot 4's block left on the caller's caller's stack (spret takes it)
+spmap   puls    x
+        lda     $FFA4
+        anda    #$3F
+        pshs    a
+        lda     #SPL_BLK
+        sta     $FFA4
+        jmp     ,x
+
 * rdblks: B blocks from the sector lbase + X into the blocks from A on, 16 sectors each (through slot 4). Carry set: the
 * card failed
 rdblks  sta     rdb
@@ -1355,6 +1535,8 @@ rdblks  sta     rdb
         ldb     #16
         jsr     IDE_READ
         bcs     @x
+        ldb     #16
+        lbsr    spbump
         inc     rdb
         ldd     rdx
         addd    #16
@@ -1599,6 +1781,7 @@ savs    FDB     0
 savmmu  RMB     6
 savfj   RMB     3
 kup     FCB     0
+spon    FCB     0                       the loading screen's bar runs
 pend    FCB     0
 sets    RMB     5
 opblk   FCB     0

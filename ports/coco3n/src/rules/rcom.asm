@@ -269,8 +269,6 @@ _r_boot pshs    u
         sta     $FF92
         lda     #$20
         sta     $FF93
-        lda     $FF92
-        lda     $FF93
         clr     $1EFD                   (K_SMODE: no spell panel up; RAM above $0100 is not cleared at the boot)
         ldx     #F_ANY                  (step N5h) nothing in flight posted, and the low code where the slot pass
 @lz     clr     ,x+                     calls it
@@ -281,8 +279,10 @@ _r_boot pshs    u
         sta     ,x+
         cmpx    #LOWC+lowe-lowc
         blo     @lc
-        andcc   #$AF
-        puls    u,pc
+        lda     $FF92                   (nothing pending, read just before the interrupts go on: a border latched
+        lda     $FF93                   while the copies above ran, about 17 lines, served late, started the sound's
+        andcc   #$AF                    first timeline late, so the next border found no mark and started it again:
+        puls    u,pc                    a 6309's boot met it, snd.txt SYNCS 2)
 
 * the low code (step N5h), copied to LOWC by r_boot: position-independent, the kernel's addresses absolute (kern.inc).
 * LOWC+0, build's tail (src/kern/n1.asm): while a thing flies and the party turned or moved since the rules' last post
