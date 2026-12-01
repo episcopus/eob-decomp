@@ -4,7 +4,8 @@
 * boot1 (src/boot/boot1.asm p63) writes each over the 6809's code it replaces, on a 6309 only, before it enters the
 * game. Each ends where the routine it replaces ends (FIT: an error if longer; NOPs to fill if shorter), so nothing
 * else moves and the 6809's game is the same bytes. The 6309's instructions used: LDQ and STQ (four bytes, D and W),
-* TFM (a block of W bytes at three cycles a byte; interrupts are taken between bytes and it carries on).
+* TFM (a block of W bytes at three cycles a byte; interrupts are taken between bytes and it carries on, the byte
+* read when one came read again: never from a device's register while interrupts can come, see ide_read below).
 * The places (h63 labels) are marked in the kernel's sources; the rules' r_copy is in the common bank (block $1F at $8000).
         INCLUDE k6309.inc
         IFNDEF  D_DATA
@@ -115,13 +116,12 @@ FIT     MACRO
         bne     @ln
         FIT     h63sce
 
-* ide_read (ide.asm): a sector in bytes (the card took 8-bit transfers), 512 reads of the data register
-        ORG     h63ide
-        ldy     #D_DATA
-        ldw     #512
-        tfm     y,x+
-        bra     h63idee
-        FIT     h63idee
+* ide_read (ide.asm): no patch. A TFM from the card's data register lost a byte at each interrupt taken during it
+* (after the host's 6309 play in XRoar: the intro's pictures skewed, Pray for Spells stopped on the card's red border):
+* the 6309 reads the source byte, takes the interrupt before it stores it, and reads it again after the RTI, which
+* from memory changes nothing and from the IDE's data register takes the next byte. MAME's 6309 does not; XRoar's
+* does, as the chip is reported to. The kernel reads with the sound's FIRQ on, so its byte loop stays (native mode
+* still speeds it); boot1's own copy (IDE_6309) runs with the interrupts masked and keeps its TFM.
 
 * r_copy (rcom.asm, the rules' common bank): n bytes from src to dst (CMOC: dst at 2,s, src at 4,s, n at 6,s; U and
 * Y kept)

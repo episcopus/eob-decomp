@@ -1403,3 +1403,23 @@ shifted the timing enough to expose it.
 I fixed this by making the picture loader refuse a picture past the table or with no sectors; the item just isn't
 drawn. The full checks pass again on the 6809 and the 6309. Next up is another play in XRoar, to see how it feels in
 the heat of battle.
+
+## The 6309 in XRoar (2026-12-01)
+
+When I first played in 6309 mode in XRoar, two things went wrong: Pray for Spells stopped on a red screen and hung,
+and the Westwood logo at the start of the intro was smeared diagonally.
+
+Both came from one of the 6309 speedups: reading a sector from the CF card with the 6309's block move instruction,
+TFM. When an interrupt comes in the middle of a TFM, the 6309 has already read the next byte but not stored it, and it
+reads it again after the interrupt. From memory that changes nothing, but from the card's data register it swallows a
+byte. The game reads the card with the sound's fast timer interrupt running, so every interrupt during a read lost a
+byte: the pictures drifted one byte per interrupt, which is the diagonal smear, and reading past the end confused the
+card, which is the red card-failed screen at Pray.
+
+MAME's 6309 doesn't do this, so all my checks passed there. XRoar does, as the real chip is reported to. I found it by
+stopping XRoar at the logo through its debugger port, rendering the screen, and turning the 6309 features off one at a
+time.
+
+The fix is to put the game's card reads back on the plain loop, which native mode still speeds up. The boot loader
+keeps its TFM read since it runs with interrupts off. With that, the intro's logo in XRoar on the 6309 is identical to
+the 6809's.

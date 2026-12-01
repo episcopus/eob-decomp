@@ -106,7 +106,7 @@ ide_read
         leay    -1,y
         bne     @wl
         bra     @n
-h63ide          EQU     *               (src/boot/p6309.asm: a 6309's patch from here to h63idee; boot1's own copy, IDE_6309)
+h63ide          EQU     *               (boot1's own copy, IDE_6309, interrupts masked: a TFM; the kernel's: no patch, p6309.asm)
         IFDEF   IDE_6309                (boot1's copy, assembled --6309: on a 6309 the sector by TFM, as the patch)
         tst     <k_cpu
         beq     @b

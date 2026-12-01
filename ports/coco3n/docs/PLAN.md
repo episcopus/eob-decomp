@@ -1946,10 +1946,11 @@ for the places and from the sources' EQUs for the constants, since lwlink's map 
 `tools/n6309.py`); its DECB records are the patches, carried in BOOT.BIN, and boot1 writes them over the 6809's code
 on a 6309 only, before it enters the game. Each ends where the routine it replaces ends (FIT: an error if longer, NOPs
 if shorter), so the 6809's game is the same bytes: GAME.BIN is byte for byte as before with the places marked (h63
-labels). Eight patches, 375 bytes: `blit` by LDQ and STQ (four bytes an instruction); by TFM (a block at three cycles
-a byte) the background's 660 bytes, the compass's lines, `ufill`'s bytes, `ucopyp`'s lines, the message window's
-scroll, `ide_read`'s 512 bytes (8-bit transfers) and the rules' `r_copy`. boot1's own `ide_read` takes the TFM path
-itself (assembled with IDE_6309). The intro is read after boot1, so on a 6309 it writes JMPs over the starts of its
+labels). Seven patches, 307 bytes: `blit` by LDQ and STQ (four bytes an instruction); by TFM (a block at three cycles a byte)
+the background's 660 bytes, the compass's lines, `ufill`'s bytes, `ucopyp`'s lines, the message window's scroll and
+the rules' `r_copy`. boot1's own `ide_read` takes a TFM path itself (assembled with IDE_6309), with the interrupts
+masked; the kernel's has no patch since the host's 6309 play in XRoar (below): a TFM from the card's data register lost
+a byte at each interrupt taken during it. The intro is read after boot1, so on a 6309 it writes JMPs over the starts of its
 busiest copies to TFM versions (h63tab): COPYPAGE, RECT's rows, FILL's bytes, CLEAR, SHAPER's copied runs, CUTR's runs.
 Not patched: character creation's glyphs (read with the title, after boot1), the party blocks' text (per-pixel work no
 6309 instruction shortens beyond native mode's cycles), the rules' C (CMOC's 6809 code, native mode only).
@@ -2026,6 +2027,20 @@ screens shot), and what came of them:
   only where they did.) From the code: the repro's clicks did not reach a second take.
 - The dagger shown as the rock: an inventory click on a hand updated the inventory's table, not the block's (the
   hands' icons), which the kernel draws the blocks from when the inventory closes; k_member now too. Seen in MAME.
+
+**The 6309 in XRoar (2026-12-01).** the host's first play on XRoar's 6309: Pray for Spells stopped on the card's red
+border (lfail), and the intro's first pictures came out skewed. MAME's `coco3h` passed every check, so the screen was
+read from XRoar itself: its GDB stub stopped at the intro's second mark (o_mark, $2954), the shown set's four blocks
+read through slot 2 and drawn with the palette (a scratch script). The 6809's and the 6309's screens there: different
+with boot1's kernel patches, the same with the patches off (native mode on or off), the same with every patch but
+`ide_read`'s. The 6309 reads a TFM's source byte, takes an interrupt that came before it stores it, and after the
+RTI reads it again: from memory nothing changes, from the IDE's data register the byte is lost (XRoar's traces: the
+FIRQ taken mid-TFM 148 times in a minute, X and W right each time; the extra read is not in the registers). The kernel
+reads the card with the sound's FIRQ on, so each sector lost a byte an interrupt, the pictures drifted, and reading on
+past a sector's end upset the card: the red border. The kernel's `ide_read` keeps its byte loop on the 6309 (native
+mode still speeds it); the intro's six TFM copies are memory to memory and stay. After it, XRoar's 6309 draws the
+intro's mark 2 as its 6809 does, byte for byte. Rule for later patches: no TFM from a device's register with
+interrupts on.
 
 ## 5. How each piece is proven
 
