@@ -527,3 +527,12 @@ title is BASIC's own text screen at $0400, before boot1 runs. k_cpu, the direct 
 mode), is written by boot1 and kept by the kernel's clear ($80 to $FF) and the sound's ($00 to $77). The 6309's
 patches (src/boot/p6309.asm, 307 bytes since the kernel's ide_read lost its TFM) live in BOOT.BIN and are written over the 6809's code at the boot: nothing of
 the game's memory holds them.
+
+## 29. The FM experiment: character creation's AdLib music (2026-12-01)
+
+With FM=1 (branch `port/coco3-fm`) the start's sound is `src/kern/sndf.asm` (docs/PLAN.md 4.8): FMM.BIN (48 KB, as
+SNDM.BIN on the card) in physical blocks $14 (the tick's code at $6000 while a tick runs, the low code's image), $15
+(the levels' rows, at $8000 while a tick runs) and $16 to $18 and $03 (the base tables and the streams, one at a time in
+slot 5), all free while the start runs (its banks $00 to $02, its screen $04 to $07, its pages $08 to $13). The
+sample's code (284 bytes) at $0200, the voices' tables (9 of 64 bytes) at $0C00 to $0E3F, the dungeon's view's map's
+room; its variables the direct page $00 to $18 and the requests' $30 to $37 as before.

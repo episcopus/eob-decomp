@@ -17,6 +17,21 @@ cd "$ROOT"
 O=build/n1
 CMOC_FLAGS="-O2 -fomit-frame-pointer"   # CMOC's flags as the bake-off chose (docs/PLAN.md 4.5)
 what=${1:-build}
+[ "${FM:-1}" = 1 ] && CMOC_FLAGS="$CMOC_FLAGS -DFM_SOUND"
+
+# (the FM experiment) the OPL2 tool on ymfm, the chargen music's reduction, the mixer, FMM.BIN
+CLIPS=$ROOT/../dos/build/sound/clips
+fmbuild() {
+  local Y=$ROOT/../../tools/vendor/ymfm/src
+  mkdir -p build/fm $O/fm
+  if [ ! -x build/fm/fmscan ] || [ tools/fm/fmscan.cpp -nt build/fm/fmscan ]; then
+    c++ -O2 -std=c++17 -I$Y -o build/fm/fmscan tools/fm/fmscan.cpp $Y/ymfm_opl.cpp $Y/ymfm_adpcm.cpp $Y/ymfm_pcm.cpp
+  fi
+  [ -f $CLIPS/game020/adlib.txt ] || { echo "n1: no AdLib capture of game sound 20 (make -C ports/dos sound)"; exit 1; }
+  "$PY" tools/nfm.py chargen $CLIPS/game020/adlib.txt $CLIPS/game076/adlib.txt $O/fm/chargen.wav --dir $O/fm
+  docker_run lwasm --6809 -fdecb -I$O/fm -Isrc/kern -o $O/fm/sndf.decb --list=$O/fm/sndf.lst --symbols src/kern/sndf.asm
+  "$PY" tools/nfm.py pack $O/fm/sndf.decb $O/fm $O/FMM.BIN
+}
 
 build() {
   mkdir -p $O/rules
@@ -37,6 +52,12 @@ build() {
   "$PY" tools/nsound.py start $O/sndmd.asm
   docker_run lwasm --6809 -fdecb -I$O -Isrc/kern -o $O/sndm.decb --list=$O/sndm.lst --symbols src/kern/sndm.asm
   "$PY" tools/nsound.py pack $O/sndm.decb $O/SNDM.BIN
+  if [ "${FM:-1}" = 1 ]; then
+    # (the FM experiment) the AdLib's own music for character creation (tools/nfm.py, src/kern/sndf.asm): FMM.BIN in
+    # SNDM.BIN's place on the card, the start built with FM_SOUND
+    fmbuild
+    cp $O/FMM.BIN $O/SNDM.BIN
+  fi
   if [ ! -f $O/LEVELS.PAK ] || [ ! -f $O/NPCS.BIN ] || [ $O/SOUND.BIN -nt $O/LEVELS.PAK ] || [ tools/nbake.py -nt $O/LEVELS.PAK ] || [ tools/npal.py -nt $O/LEVELS.PAK ] || [ tools/nslots.py -nt $O/LEVELS.PAK ] || [ tools/nui.py -nt $O/LEVELS.PAK ]; then
     "$PY" tools/nbake.py levels $O/LEVELS.PAK         # (and, step N7c2, NPCS.BIN: the panels' NPC pictures)
   fi
@@ -185,6 +206,19 @@ introcheck() {
 case $what in
   build) build ;;
   exit) exitcheck ;;
+  fm)     # (the FM experiment) character creation's session (title0's, from the boot) with the FM mixer's ticks logged
+          # (lua/n1.lua N1_FM) and MAME's sound written (fm.wav); its ticks against the model (tools/nfm.py check)
+    L=build/fm/session
+    rm -rf $L && mkdir -p $L
+    docker_run sh -c "chdman createhd -f -c none -i $O/CARD0.IMG -o $L/CARD0.chd -chs \$(cat $O/chs0.txt) -ss 512 > /dev/null"
+    docker_run env N1_OUT=/work/$L N1_TITLE0=1 N1_PTR="$("$PY" tools/nchargen.py ptr)" N1_SEEDAT=0x$(awk '/Symbol: _r_seed / {print $NF}' $O/rules.map) \
+      N1_FM="$("$PY" tools/nfm.py taps $O/fm/sndf.lst)" \
+      mame ${MACHINE:-coco3} -rompath /work/roms -ramsize 512K -ext multi -ext:multi:slot1 ide -ext:multi:slot4 fdc \
+        -flop1 /work/$O/BOOT.DSK -hard3 /work/$L/CARD0.chd -video none -sound none -nothrottle -skip_gameinfo -window \
+        -nvram_directory /tmp/mame -cfg_directory /tmp/mame -homepath /tmp/mame -diff_directory /tmp/mamediff \
+        -wavwrite /work/$L/fm.wav -seconds_to_run ${SECS:-1200} -autoboot_script /work/lua/n1.lua 2>&1 | grep -v -E "^Average|^ALSA" > $L/mame.log || true
+    "$PY" tools/nchargen.py check $L || true
+    "$PY" tools/nfm.py check $CLIPS/game020/adlib.txt $CLIPS/game076/adlib.txt $L ;;
   boot)   # the start as the player sees it: snapshots every BOOT_STEP s from the LOADM to the intro (lua/boot.lua),
           # in build/boot/<LABEL>; MACHINE=coco3h runs it on MAME's 6309, RAM=128K on a machine too small
     L=build/boot/${LABEL:-now}
@@ -283,8 +317,10 @@ case $what in
     # (step N7d1) the title on a card with no saved game (lua/n1.lua N1_TITLE0): the message, then EXIT TO DOS
     docker_run sh -c "chdman createhd -f -c none -i $O/CARD0.IMG -o $O/CARD0.chd -chs \$(cat $O/chs0.txt) -ss 512 > /dev/null"
     rm -rf $O/title0 && mkdir -p $O/title0
+    if [ "${FM:-1}" = 1 ]; then sndenv="N1_FM=$("$PY" tools/nfm.py taps $O/fm/sndf.lst)"
+    else sndenv="N1_SNDM=$("$PY" tools/nsound.py mixtaps $O/sndm.lst)"; fi
     docker_run env N1_OUT=/work/$O/title0 N1_TITLE0=1 N1_PTR="$ptr" N1_SEEDAT=0x$(awk '/Symbol: _r_seed / {print $NF}' $O/rules.map) \
-      N1_SNDM="$("$PY" tools/nsound.py mixtaps $O/sndm.lst)" \
+      "$sndenv" \
       mame ${MACHINE:-coco3} -rompath /work/roms -ramsize 512K -ext multi -ext:multi:slot1 ide -ext:multi:slot4 fdc \
         -flop1 /work/$O/BOOT.DSK -hard3 /work/$O/CARD0.chd -video none -sound none -nothrottle -skip_gameinfo -window \
         -nvram_directory /tmp/mame -cfg_directory /tmp/mame -homepath /tmp/mame -diff_directory /tmp/mamediff \
@@ -293,7 +329,11 @@ case $what in
     grep -q "^TITLE0 ok" $O/title0/title0.txt 2>/dev/null || { echo "n1: EXIT TO DOS did not start Disk BASIC"; rc=1; }
     "$PY" tools/nchargen.py check $O/title0 || rc=1    # (step N7d2) then character creation, from the boot again
     "$PY" tools/nchargen.py golden || rc=1             # and its model against the PC's golden screens
-    "$PY" tools/nsound.py mixcheck $O/title0 || rc=1    # (step N8b) its sound against the DOS port's player
+    if [ "${FM:-1}" = 1 ]; then                         # (the FM experiment) its sound against the mixer's model
+      "$PY" tools/nfm.py check $CLIPS/game020/adlib.txt $CLIPS/game076/adlib.txt $O/title0 || rc=1
+    else
+      "$PY" tools/nsound.py mixcheck $O/title0 || rc=1  # (step N8b) its sound against the DOS port's player
+    fi
     exitcheck || rc=1                                  # (step N7e) N7's exit test
     soundcheck || rc=1                                 # (step N8a) the dungeon's sound
     introcheck || rc=1                                 # (step N8c) the intro, its marks and its sound

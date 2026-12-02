@@ -244,11 +244,20 @@ void c_snd_on(void)
     u8 *s;
 
     at = t_file(F_SNDM);
+#ifdef FM_SOUND
+    /* (the FM experiment: src/kern/sndf.asm, tools/nfm.py) FMM.BIN in SNDM.BIN's place: blocks $14 to $18, then $03 */
+    if (at == 0 || !t_read(at, 0x14, 80) || !t_read(at + 80, 0x03, 16)) {
+        return;
+    }
+    m5 = (u8)(MMU5 & 0x3F);
+    MMU5 = 0x14;
+#else
     if (at == 0 || !t_read(at, 0x14, 32)) {
         return;
     }
     m5 = (u8)(MMU5 & 0x3F);
     MMU5 = 0x15;
+#endif
     s = (u8 *)0xBE00;
     for (k = 0; k < 512; k++) {
         ((u8 *)0x0200)[k] = s[k];
@@ -257,10 +266,15 @@ void c_snd_on(void)
     for (k = 0; k < 0x38; k++) {                /* the mixer's state from nothing (src/kern/sndm.asm) */
         ((u8 *)0)[k] = 0;
     }
-    *(u8 *)0x0006 = 71;                         /* (tk: the first tick's samples) */
     *(u8 *)0xFEF4 = 0x7E;                       /* the FIRQ's jump in the constant page: sndm.asm's entry */
     *(u16 *)0xFEF5 = 0x0203;
+#ifdef FM_SOUND
+    *(u8 *)0x0012 = 53;                         /* (tk: the first tick's samples, sndf.asm's TICK_N) */
+    *(u8 *)0xFF95 = (u8)(4 - *(u8 *)0x0067);    /* the timer every 4 lines (the count 4 - s_k, calib's) */
+#else
+    *(u8 *)0x0006 = 71;                         /* (tk: the first tick's samples) */
     *(u8 *)0xFF95 = (u8)(3 - *(u8 *)0x0067);    /* the timer every 3 lines (the count 3 - s_k, calib's) */
+#endif
     *(u8 *)0xFF94 = 0;
     *(u8 *)0xFF90 = 0x7C;                       /* (MMU, IRQ and FIRQ on, the constant page: r_boot's; it cannot be read) */
     *(u8 *)0xFF93 = 0x20;                       /* the timer's FIRQ */

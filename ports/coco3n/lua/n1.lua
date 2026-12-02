@@ -73,6 +73,39 @@ do
       end)}
   end
 end
+-- (the FM experiment) N1_FM "CHAIN2 VON KLEV KTAB VSTEP": character creation's FM mixer (src/kern/sndf.asm), while the
+-- start runs: at each tick's last write (chain's jump, its low byte) the live voices ("F" then "voice:table:level:step"
+-- each, from the tick's block in slot 3) and each request of the start's C ("R kind", S_RQ $30), to fm.txt
+do
+  local c2, von, klev, ktab, vstep = string.match(os.getenv("N1_FM") or "", "(%x+) (%x+) (%x+) (%x+) (%x+)")
+  if c2 then
+    c2, von, klev, ktab, vstep = tonumber(c2, 16), tonumber(von, 16), tonumber(klev, 16), tonumber(ktab, 16),
+      tonumber(vstep, 16)
+    local fl = assert(io.open(out .. "/fm.txt", "w"))
+    fm_acks = 0
+    local function started() return sp:read_u8(0xFE) == 0x4E and sp:read_u8(0xFF) == 0x31 end
+    local function w16(a) return (sp:read_u8(a) << 8) | sp:read_u8(a + 1) end
+    fm_taps = {
+      sp:install_write_tap(c2, c2, "fmtick", function(o, d, mk)
+        if started() or sp:read_u8(0x33) ~= 1 or (sp:read_u8(0xFFA3) & 0x3F) ~= 0x14 then return end
+        local t = {"F", string.format("%.5f %d", m.time:as_double(), fm_acks)}
+        fm_acks = 0
+        for v = 0, 8 do
+          if sp:read_u8(von + v) ~= 0 then
+            t[#t + 1] = string.format("%d:%d:%d:%d", v, w16(ktab + 2 * v), sp:read_u8(klev + v), w16(vstep + 2 * v))
+          end
+        end
+        fl:write(table.concat(t, " ") .. "\n")
+        fl:flush()
+      end),
+      sp:install_read_tap(0xFF93, 0xFF93, "fmack", function(o, d, mk) fm_acks = fm_acks + 1; return d end),
+      sp:install_write_tap(0x30, 0x30, "fmreq", function(o, d, mk)
+        if (d == 0xA1 or d == 0xA2 or d == 0xA3) and not started() then
+          fl:write(string.format("R %d\n", d - 0xA0)); fl:flush()
+        end
+      end)}
+  end
+end
 if os.getenv("N1_PROF") then                 -- (a profile) the CPU's place and slots 1 to 4 each frame: prof.txt
   local pf = assert(io.open(out .. "/prof.txt", "w"))  -- (tools/nprof.py names them)
   emu.register_periodic(function()

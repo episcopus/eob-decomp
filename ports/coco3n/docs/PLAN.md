@@ -1899,6 +1899,43 @@ from START.IMG (a first full check found 408 of the main session's screens chang
   start found a race in the harness: a key pressed while the start still drew went to FlushKeyBuffer, as on the PC.
   The harness now presses a key only after a look the start begins after it asks (lua/n1.lua tpress).
 
+**The FM experiment: the AdLib's music on the DAC (the host's request, 2026-12-01; branch `port/coco3-fm`).** the host
+asked whether the CoCo, which synthesizes its sound in software, could play the AdLib's own music instead of the Tandy
+arrangement. Character creation's is done; the intro's is next.
+
+The 6809 cannot run the OPL2 (per voice and sample, two operators of log-sine and exponential lookups, the modulator's
+output added to the carrier's phase) for eight voices. But a voice is periodic in its note's phase at any moment: both
+operators run at multiples (or a half) of the note's frequency and start together at a key-on. So the host runs the
+chip and the CoCo plays its voices as wavetables. `tools/fm/fmscan.cpp` is ymfm's YM3812 (the DOS port's reference
+model): `trace` replays a chip log and gives, at each tick of the AdLib driver (72.8 a second), every channel's patch,
+note, and both operators' attenuations as the chip applies them (envelope, total level, key scaling); `wave` plays a
+patch held at a given modulator level and gives the harmonics of a period. `tools/nfm.py` reduces the log: per tick
+the eight loudest voices (a channel keeps its slot), each a base table (the period's harmonics below 0.45 of the
+sample rate at its note, 64 int8 samples, one of 13 harmonic counts), a level (1.5 dB steps), a phase step, and the
+vibrato and tremolo the chip's LFOs give it, which the CoCo runs. The music is the AdLib driver's own writes
+(`ports/dos/sound/capture.py`, the 8088 model running Westwood's driver); the click (4Ch) is on channel 8, which the
+music never uses, so it has a ninth voice and nothing is shared.
+
+The mixer (`src/kern/sndf.asm`, in sndm.asm's place with its requests and entries, built when `FM=1`, the default on
+this branch): a FIRQ every 4 lines (3,925 a second), each live voice a 16-bit phase stepped and a read of its 64-byte
+table in low RAM ($0C00, the dungeon's view's map's room), the values (each voice's swing from 0, so that silence is
+the DAC's bottom, where the stick's reads mute it) summed and held to 255; 94 cycles a sample and 29 a live voice. The
+tick runs with the samples going on under it: the streams' events, then each voice whose base table or level changed
+has its table copied from the base through its level's row of a table of 32 rows (block $15), two bytes a turn; the
+voices' code blocks are written one at a time with the FIRQ masked. A tick that comes due while one still runs is done
+right after it. Memory during the start: blocks $14 (the tick's code and the low code's image), $15 (the rows), $16 to
+$18 and $03 (166 base tables, 10.6 KB; the music's stream, 17 KB; the click's, 28 bytes): FMM.BIN, 48 KB, on the card
+as SNDM.BIN.
+
+Proof (`scripts/n1.sh fm`, and `check` with FM=1): the character creation session from the boot, the mixer's live
+voices at each of its 36,212 ticks (each one's base table, level and step) against `nfm.py`'s model of the mixer given
+the same 33 requests: none different; the session's screens still the model's. MAME counts 3,924.9 samples and 72.83
+ticks a second (the first version lost a sample a tick to the masked patch and slowed the ticks when a tick's copies
+ran long: 1.8% flat and 8% slow). Against the AdLib's render on ymfm, the median correlation of the spectra (60 Hz to
+1.9 kHz, 93 ms frames): MAME's output 0.885, the model 0.903, the Tandy arrangement 0.24 to 0.43. The cost: about 59%
+of the CPU while the music plays (6.2 voices live on average; 71% with eight), against the Tandy mixer's 42%; the start
+waits on keys, so it shows only in its drawing. Listening files: `build/fm/listen/`.
+
 ### 4.9 The start's screen and the Hitachi 6309 (after the host's first play, 2026-11-30)
 
 the host asked for a start like poolrad's port's (its steps 8.9i and 8.13) and for what a 6309 can do for the game.
