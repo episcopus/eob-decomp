@@ -2042,6 +2042,30 @@ mode still speeds it); the intro's six TFM copies are memory to memory and stay.
 intro's mark 2 as its 6809 does, byte for byte. Rule for later patches: no TFM from a device's register with
 interrupts on.
 
+### 4.10 Real hardware: the card beside HDB-DOS (N9a, 2026-12-01)
+
+The emulators' card image starts at the card's sector 0. the host's SuperIDE card is HDB-DOS's (its 256 virtual drives
+from the offset $052DDC = 339,420, drives 4 and 5 in use, NitrOS-9 below the offset), so the image cannot go there.
+As the poolrad port's step 8.12 (played on this machine at the first try), the game takes a run of free HDB-DOS drives
+and reads them itself (`docs/CARD.md` is the guide):
+
+- The card's base. `src/kern/ide.asm`'s `setlba` adds CARD_BASEH:CARD_BASEL (the card sector of the image's sector 0)
+  to every sector the kernel, boot1's copy and the intro read or write; 0 on the emulators' cards, the same bytes as
+  before but for the helper (7 fewer). Every file's place stays the image's own (tools/card.py), so nothing else
+  changes. boot1 checks that the directory's first name is GAME.BIN (`No game data at this card's place` if not).
+- The Multi-Pak. boot1 selected the IDE's slot 1 for I/O and slot 4's ROM ($30), Quit Game both on 4 ($33): Disk
+  BASIC's boot disk on the emulators. On the card the SuperIDE's slot for both (IDE_SLOT, default 1: $00), so Quit
+  Game ends at HDB-DOS: MPI_RUN (boot1.asm) and MPI_QUIT (save.c), set by the build.
+- `scripts/n1.sh card` (`make n1-card`): the whole build again in build/card with those constants (the slow parts'
+  caches copied from build/n1), then `tools/ncard.py pack`: EOBIDE.IMG, the boot drive (BOOT.DSK, each 256-byte
+  sector in the first half of a card sector, the HDB-DOS manual's layout) and the card image padded to whole drives,
+  22 drives from IDE_DRIVE (default 210: poolrad's game has 200 to 205), and ide.env (the place).
+- `tools/ncard.py` (after poolrad's `ide_card.py`): map (the drives in use, a free run), check (the card's size, drive
+  4's directory where the offset puts it, the game's drives empty or an older build's), write (and read back), saves,
+  pull (SAVE.DAT, SAVELV.DAT and the PC's EOBDATA.SAV by nsave.py export). An update keeps the card's saved game.
+
+Proof: `make n1-card-check` (a build at card sector 130,851, $1FF23, past 65,536: the base's high byte and its carry) passed the whole check in MAME on a disk with the image there: 515 snapshots, none differing, the saves, the scripts, the title with no save, character creation, the exit test, the sound, the intro's 21 marks; the sectors before the image still zeros after. The real build (card sector 472,350) boots to the intro's mark 2 in XRoar on the 6809 and the 6309, its screen the standard build's byte for byte. The standard build (base 0) passes the whole check on both CPUs. `tools/ncard.py` on a fake 256 MB card laid out as the host's (drives 4 and 200 to 205 in use): map, check, write and read back, an update keeping a saved game, --fresh-saves, pull, the refusals (data in the run, another offset, a smaller card). Not proven: `LOADM"BOOT:210"` from HDB-DOS (no emulator has it), and anything on the CoCo itself.
+
 ## 5. How each piece is proven
 
 The project's rule holds here: evidence or it did not happen, and tools write the verdicts.
@@ -2067,7 +2091,7 @@ The project's rule holds here: evidence or it did not happen, and tools write th
 | N6 | the level scripts (Westwood's bytecode, 26 opcodes), timers, level state | the scripts' effects equal the decomp's on every level. Done (2026-11-28): N6a to N6d (section 4.6) |
 | N7 | camp, rest, saves (native; a host tool imports a PC `EOBDATA.SAV`), character generation | a save from the PC loads and plays the same. Section 4.7's steps: N7a done, the camp's Game Options (Save Game, Load Game, Drop Character, Quit Game); N7b done, Scribe Scrolls; N7c0 done, the harness's checks to a card overlay; N7c1 done, the event panels' rules; N7c2 done, the NPC pictures; N7c3 done, the faces from the card; N7c4a done, the portals' animation; N7c4b done, the ending; N7d1 done, the title; N7d2a done, character creation's pickers; N7d2b done, a member made; N7d3 done, the new game; N7d4 done, the pointer on the start's screens; N7e done, the exit test (a PC save loads and plays the same on the CoCo, the CoCo's save loads in the PC's game: `tools/nexit.py`). N7 is done (2026-11-30) |
 | N8 | sound (the speaker effects on the DAC, `../coco3/docs/SOUND-STUDY.md`), the intro and the ending (cold, packed) | listened to by the host. Section 4.8's steps: N8a done, the dungeon's sound (the speaker's songs, the timer shared with the split, the game's calls); N8b done, character creation's music and clicks (the Tandy design mixed on the DAC); N8c done, the intro (INTRO.EXE's calls replayed, its Tandy sound with the noise). N8 is done (2026-11-30) but for the host's listening. After his first play: the start's screen and the 6309's native mode and patches (section 4.9) |
-| N9 | real hardware: HDB-DOS on the SuperIDE, XRoar's and the CoCo's GIME revisions | played on the host's CoCo 3 |
+| N9 | real hardware: HDB-DOS on the SuperIDE, XRoar's and the CoCo's GIME revisions | played on the host's CoCo 3. N9a done: the card beside HDB-DOS (section 4.10, `docs/CARD.md`) |
 
 ## 7. What carries over from ports/coco3, and what does not
 

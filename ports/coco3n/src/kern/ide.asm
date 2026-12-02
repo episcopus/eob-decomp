@@ -26,6 +26,13 @@ D_LBA2          EQU     IDE_ADDR+5
 D_HEAD          EQU     IDE_ADDR+6
 D_CMD           EQU     IDE_ADDR+7
 D_LATCH         EQU     IDE_ADDR+8
+* (step N9a) The card's base: the card sector of the image's sector 0, added to every sector read or written (setlba). 0
+* on the emulators' cards; on a CompactFlash card that HDB-DOS also uses, the first sector of the HDB-DOS virtual drive
+* after the boot drive (scripts/n1.sh card: CARD_BASEH, the bits 23 to 16, and CARD_BASEL, the bits 15 to 0)
+        IFNDEF  CARD_BASEH
+CARD_BASEH      EQU     0
+CARD_BASEL      EQU     0
+        ENDC
 
         SECTION code
         EXPORT  ide_init
@@ -66,12 +73,7 @@ ide_read
         sta     D_HEAD
         lda     ,s
         sta     D_CNT
-        lda     <ide_lba+2
-        sta     D_LBA0
-        lda     <ide_lba+1
-        sta     D_LBA1
-        lda     <ide_lba
-        sta     D_LBA2
+        lbsr    setlba
         lda     #$20                    READ SECTORS
         sta     D_CMD
 @s      lbsr    drq
@@ -150,6 +152,16 @@ h63idee         EQU     *
 @e      leas    1,s
         rts
 
+* setlba: ide_lba plus the card's base (CARD_BASEH, CARD_BASEL) to the LBA registers. Takes D.
+setlba  ldd     <ide_lba+1
+        addd    #CARD_BASEL
+        stb     D_LBA0
+        sta     D_LBA1
+        lda     <ide_lba
+        adca    #CARD_BASEH
+        sta     D_LBA2
+        rts
+
 * ide_write: one sector from X to LBA ide_lba. Carry clear: written, X past the data; set: B = the
 * status. Takes D, X, Y.
 ide_write
@@ -159,12 +171,7 @@ ide_write
         sta     D_HEAD
         lda     #1
         sta     D_CNT
-        lda     <ide_lba+2
-        sta     D_LBA0
-        lda     <ide_lba+1
-        sta     D_LBA1
-        lda     <ide_lba
-        sta     D_LBA2
+        lbsr    setlba
         lda     #$30                    WRITE SECTORS
         sta     D_CMD
         lbsr    drq
