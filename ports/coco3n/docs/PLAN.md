@@ -1901,7 +1901,7 @@ from START.IMG (a first full check found 408 of the main session's screens chang
 
 **The FM experiment: the AdLib's music on the DAC (the host's request, 2026-12-01; branch `port/coco3-fm`).** the host
 asked whether the CoCo, which synthesizes its sound in software, could play the AdLib's own music instead of the Tandy
-arrangement. Character creation's is done; the intro's is next.
+arrangement. Character creation's and the intro's are done.
 
 The 6809 cannot run the OPL2 (per voice and sample, two operators of log-sine and exponential lookups, the modulator's
 output added to the carrier's phase) for eight voices. But a voice is periodic in its note's phase at any moment: both
@@ -1919,10 +1919,10 @@ music never uses, so it has a ninth voice and nothing is shared.
 The mixer (`src/kern/sndf.asm`, in sndm.asm's place with its requests and entries, built when `FM=1`, the default on
 this branch): a FIRQ every 4 lines (3,925 a second), each live voice a 16-bit phase stepped and a read of its 64-byte
 table in low RAM ($0C00, the dungeon's view's map's room), the values (each voice's swing from 0, so that silence is
-the DAC's bottom, where the stick's reads mute it) summed and held to 255; 94 cycles a sample and 29 a live voice. The
+the DAC's bottom, where the stick's reads mute it) summed and held to 255; about 90 cycles a sample and 27 a live voice. The
 tick runs with the samples going on under it: the streams' events, then each voice whose base table or level changed
 has its table copied from the base through its level's row of a table of 32 rows (block $15), two bytes a turn; the
-voices' code blocks are written one at a time with the FIRQ masked. A tick that comes due while one still runs is done
+voices' code blocks are two lists, the one at rest rewritten and turned to when the live voices change. A tick that comes due while one still runs is done
 right after it. Memory during the start: blocks $14 (the tick's code and the low code's image), $15 (the rows), $16 to
 $18 and $03 (166 base tables, 10.6 KB; the music's stream, 17 KB; the click's, 28 bytes): FMM.BIN, 48 KB, on the card
 as SNDM.BIN.
@@ -1932,27 +1932,47 @@ voices at each of its 36,212 ticks (each one's base table, level and step) again
 the same 33 requests: none different; the session's screens still the model's. MAME counts 3,924.9 samples and 72.83
 ticks a second (the first version lost a sample a tick to the masked patch and slowed the ticks when a tick's copies
 ran long: 1.8% flat and 8% slow). Against the AdLib's render on ymfm, the median correlation of the spectra (60 Hz to
-1.9 kHz, 93 ms frames): MAME's output 0.885, the model 0.903, the Tandy arrangement 0.24 to 0.43. The cost: about 59%
-of the CPU while the music plays (6.2 voices live on average; 71% with eight), against the Tandy mixer's 42%; the start
-waits on keys, so it shows only in its drawing. Listening files: `build/fm/listen/`.
+1.9 kHz, 93 ms frames): MAME's output 0.885, the model 0.903, the Tandy arrangement 0.42 to 0.43. The cost was not measured:
+by its cycles the first version's sample code took 59% of the CPU (6.2 voices live on average) with the tick's work on
+top, against the Tandy sample code's 42%; the start waits on keys, so it shows only in its drawing. Listening files: `build/fm/listen/`.
 
-**The FM experiment: the intro (2026-12-01).** The AdLib driver's writes for the intro come from Westwood's own
-driver given the intro's 51 sound calls at their places on the CoCo's timeline (`tools/nfmcap.py`: INTRO.EXE's rebuild
-on the 8088 model with every request of its own skipped and ours put in the driver's queue, gQueueRing, at its timer
-interrupt; the keyboard polls were too rare, up to 89 s late). The reduction is chargen's with a 3 dB modulator step
-(480 base tables, 31 KB), a gain of 170, and at most two table copies a tick (`cap_copies`: the rest a tick or more
-later; the opening's chords asked for up to eight, and ticks that long overran, lost ticks put the music 2.5 s behind
-and starved the drawing). The mixer is `sndf.asm` assembled with INTRO (its tick counts the intro's clock, at $1A);
-`intro.asm` with FM_SOUND loads the 11 blocks of its sound into $14 to $17, $28, $29 and $2B to $2F (the interface's; not $2A, which holds one of
-boot1's 6309 patches: `rescr`
-reads them back from START.IMG after the screens, the header's next eight) and starts it.
+**The FM experiment: the intro, the faster mixer (2026-12-02, after the host's first play on his CoCo 3: the music
+fine, the intro too slow, the opening's bass crackling).** The AdLib driver's writes for the intro come from Westwood's
+own driver given the intro's 51 sound calls at their places on the CoCo's timeline (`tools/nfmcap.py`: INTRO.EXE's
+rebuild on the 8088 model with every request of its own skipped and ours put in the driver's queue, gQueueRing, at its
+timer interrupt). The mixer is `sndf.asm` assembled with INTRO (its tick counts the intro's clock, at $1A); `intro.asm`
+with FM_SOUND loads its sound's blocks into $14 to $17, $28, $29 and $2B to $2F (the interface's; not $2A, which holds
+one of boot1's 6309 patches: `rescr` reads them back from START.IMG after the screens, the header's next eight).
 
-Proof (`scripts/n1.sh intro` with FM=1): all 21 marks the model's; the mixer's 16,446 ticks the model's, none lost (72.83
-to 72.95 a second throughout); MAME's output against the AdLib's render of the same calls 0.766 (the model 0.845).
-The cost: the intro takes 227.5 s instead of 150.1 s (the PC: 149.4), the mixer taking about half of the CPU against
-the Tandy mixer's third; its timeline (`tools/intro_timing_fm.txt`, from the PC's, one build, then `introtime` twice)
-has the player at most 8.9 s late. The timeline depends on where the music falls (its load slows the scenes under it),
-so a pass of `introtime` must start from a build packed with the file it maps back through.
+The crackle. The opening's bass is a voice at 17 Hz (a carrier of multiple 0 or 1 at half the pitch) at nearly full
+level, its swing in the harmonics at 17 and 34 Hz that no speaker here plays: what was heard of it was its table's 64
+steps (a change of value 1,088 times a second), the moves of its offset with every level (each voice went from 0) and
+the sums it pushed past the DAC's top (429 samples). The mixer's error against the same voices with no limit but the
+sample rate, 2 to 33 s: 8.2 dB under the music before; with a fixed middle 12.7; with tables of 256 as well 18.3 (128:
+16.4); the six bits of the DAC cost 0.2 dB. So: harmonics below 38 Hz are left out (LOWEST), a note below 110 Hz has a
+table of 128 (LOWF), the intro's values are about 128 and a list's start takes the live voices' 128s off (it reads no
+stick, so silence can be the DAC's middle), and the gain rose from 170 to 230 (two samples clip in the whole intro).
+
+The speed. A sample every 5 lines (3,140 a second, FM_ILINES) and the five loudest voices of what is heard (none more
+than 24 dB under the loudest, a voice that plays stays until another is 4.5 dB louder, FM_IVOICES; by the spectra's
+correlation five are as near the AdLib as eight); a voice 27 cycles instead of 29; the tick does the voices with an
+event or an LFO alone, writes a step where its block is and builds a new list only when the live voices change (in the
+list at rest, so no sample waits), and copies half as many tables (0.8 a tick). Before, the busy scenes had under a third
+of the CPU the Tandy mixer leaves them.
+
+| the intro in MAME (6809) | seconds | late at most |
+|---|---:|---:|
+| Tandy | 150.1 | |
+| FM, 4 lines, 8 voices (the first) | 227.5 | 8.9 |
+| FM, 5 lines, 5 voices (now) | 151.5 | 2.9 |
+
+By the timing run alone: 4 lines and 5 voices 149.9 s, 4 and 6 154.4 s, 5 and 5 149.9 s. MAME's output against the
+AdLib's render, the same measure: 0.882 (before 0.815); the first 30 s 0.783 (0.722).
+
+Proof (`scripts/n1.sh intro` with FM=1): all 21 marks the model's; the mixer's 10,917 ticks the model's, none lost (72.82
+a second, no gap over 19 ms), 3,140 samples a second. The timeline (`tools/intro_timing_fm.txt`) is from the PC's (its
+header alone), one build, then `introtime` once; a pass of `introtime` must start from a build packed with the file it
+maps back through.
 
 ### 4.9 The start's screen and the Hitachi 6309 (after the host's first play, 2026-11-30)
 

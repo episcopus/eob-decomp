@@ -1651,7 +1651,8 @@ vsync   lda     $FF02
 * --- the mixer -------------------------------------------------------------------------------------------------------
         IFDEF   FM_SOUND
 * snd_on: (the FM experiment, src/kern/sndf.asm INTRO) the sample's code to $0200 from the sound's first block (its last
-* 512 bytes), the mixer's state from nothing, the intro's stream asked for, the timer every 4 lines
+* 512 bytes), the mixer's state from nothing, the intro's stream asked for, the timer every FM_LINES lines
+        INCLUDE fm/fmp.inc              (tools/nfm.py: FM_LINES, FM_TICK)
 FM_LOW          EQU     $14             the sound's first four blocks: the tick's, the levels' rows, two of data
 FM_HIGH         EQU     $28             the rest of its data ($28, $29, $2B to $2F)
 snd_on  lda     $FFA4
@@ -1671,7 +1672,7 @@ snd_on  lda     $FFA4
 @z      clr     ,x+
         cmpx    #$48
         blo     @z
-        lda     #53                     (tk: sndf.asm's TICK_N)
+        lda     #FM_TICK                (tk: sndf.asm's TICK_N)
         sta     <$12
         lda     #$A1                    the intro's stream (S_RQ)
         sta     <$30
@@ -1681,7 +1682,7 @@ snd_on  lda     $FFA4
         sta     $FEF4
         ldd     #$0203
         std     $FEF5
-        lda     #4
+        lda     #FM_LINES
         suba    <s_k
         sta     $FF95
         clr     $FF94
