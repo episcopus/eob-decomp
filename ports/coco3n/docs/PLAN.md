@@ -1943,7 +1943,8 @@ interrupt; the keyboard polls were too rare, up to 89 s late). The reduction is 
 (480 base tables, 31 KB), a gain of 170, and at most two table copies a tick (`cap_copies`: the rest a tick or more
 later; the opening's chords asked for up to eight, and ticks that long overran, lost ticks put the music 2.5 s behind
 and starved the drawing). The mixer is `sndf.asm` assembled with INTRO (its tick counts the intro's clock, at $1A);
-`intro.asm` with FM_SOUND loads the 12 blocks of its sound into $14 to $17 and $28 to $2F (the interface's: `rescr`
+`intro.asm` with FM_SOUND loads the 11 blocks of its sound into $14 to $17, $28, $29 and $2B to $2F (the interface's; not $2A, which holds one of
+boot1's 6309 patches: `rescr`
 reads them back from START.IMG after the screens, the header's next eight) and starts it.
 
 Proof (`scripts/n1.sh intro` with FM=1): all 21 marks the model's; the mixer's 16,446 ticks the model's, none lost (72.83

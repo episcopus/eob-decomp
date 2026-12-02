@@ -685,8 +685,8 @@ DWIN = 0xA000
 BLK = 0x2000
 
 
-INTRO_DBLK = [0x16, 0x17] + list(range(0x28, 0x30))   # the intro's (src/kern/intro.asm FM_SOUND: $28 to $2F read
-#                                                    back from START.IMG as it ends)
+INTRO_DBLK = [0x16, 0x17, 0x28, 0x29] + list(range(0x2B, 0x30))   # the intro's (src/kern/intro.asm FM_SOUND: $28 to
+#                    $2F are read back from START.IMG as it ends; not $2A, which holds one of boot1's 6309 patches)
 
 
 def layout(norm, streams, dblk=None):

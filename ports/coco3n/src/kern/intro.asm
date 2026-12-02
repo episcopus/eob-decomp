@@ -132,15 +132,21 @@ start   pshs    y,u                     (the C caller's)
         lbcs    quit
         IFDEF   FM_SOUND
         lda     #FM_LOW                 (the FM experiment) the sound: its first four blocks to $14 to $17, the rest
-        ldb     #4                      to $28 on (the interface's, which rescr reads back from START.IMG)
-        ldx     H_SND
+        ldb     #4                      to $28, $29 and $2B on (the interface's, which rescr reads back from
+        ldx     H_SND                   START.IMG; not $2A, which holds one of boot1's 6309 patches)
         lbsr    rdblks
         lbcs    quit
         lda     #FM_HIGH
-        ldb     H_SNDN
-        subb    #4
+        ldb     #2
         ldx     H_SND
         leax    64,x
+        lbsr    rdblks
+        lbcs    quit
+        lda     #FM_HIGH+3
+        ldb     H_SNDN
+        subb    #6
+        ldx     H_SND
+        leax    96,x
         lbsr    rdblks
         lbcs    quit
         ELSE
@@ -1480,12 +1486,14 @@ rescr   clr     <ide_lba                the directory's first sector
         ldx     #fmblks
         lda     fmk
         lda     a,x
+        cmpa    #FM_HIGH+2              ($2A was left alone)
+        beq     @k
         sta     $FFA4
         ldx     #$8000
         ldb     #16
         jsr     IDE_READ
         lbcs    @x
-        ldb     #16
+@k      ldb     #16
         inc     fmk
         lda     fmk
         cmpa    #8
@@ -1645,7 +1653,7 @@ vsync   lda     $FF02
 * snd_on: (the FM experiment, src/kern/sndf.asm INTRO) the sample's code to $0200 from the sound's first block (its last
 * 512 bytes), the mixer's state from nothing, the intro's stream asked for, the timer every 4 lines
 FM_LOW          EQU     $14             the sound's first four blocks: the tick's, the levels' rows, two of data
-FM_HIGH         EQU     $28             the rest of its data (to $2F)
+FM_HIGH         EQU     $28             the rest of its data ($28, $29, $2B to $2F)
 snd_on  lda     $FFA4
         anda    #$3F
         pshs    a
