@@ -17,6 +17,9 @@
 * the levels' table (block $15 at $8000) where the base or the level (with the tremolo) changed, its step with the
 * vibrato; then the voices' blocks written, each with the FIRQ masked. The streams and the base tables are the data's
 * blocks (DBLK), one at a time in slot 5 ($A000).
+*
+* With INTRO defined it is the intro's (src/kern/intro.asm FM_SOUND): one stream, the whole intro's, which its snd_on
+* asks for; the tick also counts the intro's clock.
         INCLUDE fmd.inc                 tools/nfm.py: TICK_N, TICK_F, VIB_N, TREM_N, the streams' starts
 
 NV              EQU     9               the voices: the music's eight, the click's
@@ -25,6 +28,10 @@ tk              EQU     $12             samples to the next tick
 tkf             EQU     $13             and its fraction (/256)
 tbusy           EQU     $14             a tick runs
 tpend           EQU     $18             ticks due and not yet done
+        IFDEF   INTRO
+clk             EQU     $1A             (the intro, src/kern/intro.asm FM_SOUND) word: its clock, the ticks since its
+*                                       start
+        ENDC
 ms3             EQU     $15             slots 3 to 5 while a tick runs
 ms4             EQU     $16
 ms5             EQU     $17
@@ -54,6 +61,12 @@ tick    lda     <tkf
         lda     #TICK_N
         adca    #0
         sta     <tk
+        IFDEF   INTRO
+        inc     <clk+1                  (the intro's clock: a tick due)
+        bne     tclk
+        inc     <clk
+tclk
+        ENDC
         lda     <tpend                  (a tick due while one runs is done right after it: the ticks keep time;
         cmpa    #4                      four behind, one is dropped, so that the start still runs)
         bhs     tcnt

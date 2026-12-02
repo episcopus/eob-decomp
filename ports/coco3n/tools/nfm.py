@@ -314,6 +314,51 @@ def reduce(log: str, fs: float, k: int, norms: dict, waves: Waves, qm: int = 2) 
     return out
 
 
+def cap_copies(rows, cmax: int):
+    """at most CMAX voices a tick whose table must be copied (a new base or a new level): the CoCo's tick copies each
+    at about 900 cycles, and a tick that runs past the next one's time costs the intro its drawing and, past four,
+    the music its ticks. The rest keep what they had and take theirs at a later tick: new notes first, then the
+    largest change of level"""
+    out, cur = [], [None] * (len(rows[0]) if rows else 0)
+    pend_rst = [False] * len(cur)
+    for row in rows:
+        want = []
+        for s, v in enumerate(row):
+            c = cur[s]
+            if v is None:
+                continue
+            if c is None or v[0] != c[0] or v[1] != c[1]:
+                new = c is None or v[0] != c[0] or v[5]
+                want.append((0 if new else 1, -abs(v[1] - (c[1] if c else 0)), s))
+        take = {s for _, _, s in sorted(want)[:cmax]}
+        nrow = []
+        for s, v in enumerate(row):
+            c = cur[s]
+            if v is None:
+                nrow.append(None)
+                cur[s] = None
+                pend_rst[s] = False
+                continue
+            if c is None or v[0] != c[0] or v[1] != c[1]:
+                if s in take:
+                    nv = (v[0], v[1], v[2], v[3], v[4], v[5] or pend_rst[s])
+                    pend_rst[s] = False
+                elif c is None:
+                    nrow.append(None)                # (a new voice a tick later)
+                    pend_rst[s] = True
+                    continue
+                else:
+                    pend_rst[s] = pend_rst[s] or v[5]
+                    nv = c[:5] + (False,) if v[0] != c[0] else (c[0], c[1], v[2], v[3], v[4], False)
+            else:
+                nv = v[:5] + (v[5] or pend_rst[s],)
+                pend_rst[s] = False
+            nrow.append(nv)
+            cur[s] = nv
+        out.append(nrow)
+    return out
+
+
 def norm_tables(norms: dict, waves: Waves, fs: float) -> list[list[int]]:
     """each base table: TLEN int8, the period with the harmonics under 0.45 FS at its note, 127 a full carrier"""
     out = [None] * len(norms)
@@ -640,9 +685,14 @@ DWIN = 0xA000
 BLK = 0x2000
 
 
-def layout(norm, streams):
+INTRO_DBLK = [0x16, 0x17] + list(range(0x28, 0x30))   # the intro's (src/kern/intro.asm FM_SOUND: $28 to $2F read
+#                                                    back from START.IMG as it ends)
+
+
+def layout(norm, streams, dblk=None):
     """the data's bytes (the base tables from 0, then each stream) and each stream's start (its block's index, its
     address in the window)"""
+    dblk = dblk or DBLK
     d = bytearray()
     for t in norm:
         d += bytes(x & 0xFF for x in t)
@@ -650,8 +700,8 @@ def layout(norm, streams):
     for st in streams:
         starts.append((len(d) >> 13, DWIN + (len(d) & (BLK - 1))))
         d += st
-    if len(d) > len(DBLK) * BLK:
-        raise SystemExit("nfm: the data is %d bytes, more than %d blocks" % (len(d), len(DBLK)))
+    if len(d) > len(dblk) * BLK:
+        raise SystemExit("nfm: the data is %d bytes, more than %d blocks" % (len(d), len(dblk)))
     return bytes(d), starts
 
 
@@ -679,30 +729,61 @@ def cmd_chargen(a) -> int:
     if a.ref:
         print("nfm: envelope correlation with %s: %.3f" % (a.ref, corr(envelope(a.out), envelope(a.ref))))
     if a.dir:
-        d = Path(a.dir)
-        d.mkdir(parents=True, exist_ok=True)
-        data, ((mb, ma), (cb, ca)) = layout(norm, [ms, cs])
-        tn, tf = tick_samples(fs)
-        (d / "fmd.inc").write_text("\n".join([
-            "* fmd.inc (tools/nfm.py chargen; do not edit)",
-            "TICK_N          EQU     %d" % tn,
-            "TICK_F          EQU     %d" % tf,
-            "VIB_N           EQU     %d" % VIB_N,
-            "TREM_N          EQU     %d" % TREM_N,
-            "M_BLK           EQU     %d" % mb,
-            "M_ADDR          EQU     $%04X" % ma,
-            "C_BLK           EQU     %d" % cb,
-            "C_ADDR          EQU     $%04X" % ca, ""]))
-        rows = ["* fmdt.inc (tools/nfm.py chargen; do not edit)",
-                "DBLK    FCB     " + ",".join("$%02X" % b for b in DBLK)]
-        for name, tab in (("VIBT", VIB), ("TREMT", TREM)):
-            rows.append(name)
-            for r in tab:
-                rows.append("        FCB     " + ",".join("$%02X" % (v & 0xFF) for v in r))
-        (d / "fmdt.inc").write_text("\n".join(rows) + "\n")
-        (d / "data.bin").write_bytes(data.ljust(len(DBLK) * BLK, b"\0"))
-        (d / "vol.bin").write_bytes(bytes(v & 0xFF for row in vol for v in row))
-        print("nfm: %s: the data %d bytes of %d" % (d, len(data), len(DBLK) * BLK))
+        write_dir(Path(a.dir), fs, norm, vol, [ms, cs], DBLK)
+    return 0
+
+
+def write_dir(d: Path, fs: float, norm, vol, streams, dblk):
+    """the mixer's includes (fmd.inc: the counts and the streams' starts; fmdt.inc: DBLK and the LFOs' rows) and its
+    data (data.bin: the base tables and the streams, in DBLK's blocks; vol.bin: the levels' rows)"""
+    d.mkdir(parents=True, exist_ok=True)
+    data, ((mb, ma), (cb, ca)) = layout(norm, streams, dblk)
+    tn, tf = tick_samples(fs)
+    (d / "fmd.inc").write_text("\n".join([
+        "* fmd.inc (tools/nfm.py; do not edit)",
+        "TICK_N          EQU     %d" % tn,
+        "TICK_F          EQU     %d" % tf,
+        "VIB_N           EQU     %d" % VIB_N,
+        "TREM_N          EQU     %d" % TREM_N,
+        "M_BLK           EQU     %d" % mb,
+        "M_ADDR          EQU     $%04X" % ma,
+        "C_BLK           EQU     %d" % cb,
+        "C_ADDR          EQU     $%04X" % ca, ""]))
+    rows = ["* fmdt.inc (tools/nfm.py; do not edit)",
+            "DBLK    FCB     " + ",".join("$%02X" % b for b in dblk)]
+    for name, tab in (("VIBT", VIB), ("TREMT", TREM)):
+        rows.append(name)
+        for r in tab:
+            rows.append("        FCB     " + ",".join("$%02X" % (v & 0xFF) for v in r))
+    (d / "fmdt.inc").write_text("\n".join(rows) + "\n")
+    (d / "data.bin").write_bytes(data.ljust(len(dblk) * BLK, b"\0"))
+    (d / "vol.bin").write_bytes(bytes(v & 0xFF for row in vol for v in row))
+    print("nfm: %s: the data %d bytes of %d" % (d, len(data), len(dblk) * BLK))
+
+
+INTRO_QM, INTRO_GAIN = 4, 170.0         # the intro's modulator step (3 dB: its tables fit) and gain (its peaks fit)
+INTRO_CMAX = 2                          # the intro's copies a tick (cap_copies)
+
+
+def intro_form(log: str, lines: int = 4, gain: float = INTRO_GAIN):
+    fs = fs_of(lines)
+    waves = Waves()
+    norms: dict = {}
+    rows = cap_copies(reduce(log, fs, MUS_SLOTS, norms, waves, INTRO_QM), INTRO_CMAX)
+    norm = norm_tables(norms, waves, fs)
+    return fs, rows, norm, vol_table(gain), encode(rows, MUS_SLOTS)
+
+
+def cmd_intro(a) -> int:
+    """the intro's sound (tools/nfmcap.py's log: the AdLib driver given INTRO.EXE's calls on the CoCo's timeline) in
+    the CoCo's form; its WAV as the mixer plays it; the mixer's includes and data in DIR (src/kern/sndf.asm INTRO)"""
+    fs, rows, norm, vol, st = intro_form(a.log, a.lines, a.gain)
+    lv, mx = play([(0, Stream(st, 0))], norm, vol, fs, MUS_SLOTS + 1, len(rows) + 2)
+    write_wav(a.out, lv, fs)
+    print("nfm: the intro %d ticks, %d bytes; %d base tables (%d bytes); %d copies (%.2f a tick); %s: %.1f s, "
+          "%d samples held at the DAC's top" % (len(rows), len(st), len(norm), len(norm) * TLEN, mx.copies,
+                                                 mx.copies / len(rows), a.out, len(lv) / fs, mx.clips))
+    write_dir(Path(a.dir), fs, norm, vol, [st, bytes([0, 0])], INTRO_DBLK)
     return 0
 
 
@@ -725,7 +806,7 @@ def cmd_pack(a) -> int:
         blk14[o:o + n] = seg
         i += 5 + n
     img = bytes(blk14) + (d / "vol.bin").read_bytes() + (d / "data.bin").read_bytes()
-    assert len(img) == 6 * BLK
+    assert len(img) % BLK == 0
     Path(a.out).write_bytes(img)
     print("nfm: %s, %d KB" % (a.out, len(img) // 1024))
     return 0
@@ -747,7 +828,11 @@ def cmd_check(a) -> int:
     """the session's ticks (lua/n1.lua N1_FM, fm.txt) against the mixer's model given the same requests: at each tick
     the live voices, each one's table (its base and its level with the tremolo) and its step ("F TIME ACKS voice:table:level:step
     ...", TIME MAME's seconds, ACKS the FIRQs since the last tick)"""
-    fs, mus, clk, norm, vol, ms, cs = chargen_form(a.music, a.click, a.lines, a.gain)
+    if a.intro:
+        fs, _, norm, vol, ms = intro_form(a.music, a.lines)
+        cs = bytes([0, 0])
+    else:
+        fs, mus, clk, norm, vol, ms, cs = chargen_form(a.music, a.click, a.lines, a.gain)
     mx = Mixer(norm, vol, fs, MUS_SLOTS + 1)
     streams = {}
     n = bad = reqs = 0
@@ -813,8 +898,16 @@ def main(argv=None) -> int:
     h.add_argument("session")
     h.add_argument("--lines", type=int, default=4)
     h.add_argument("--gain", type=float, default=210.0)
+    h.add_argument("--intro", action="store_true", help="the intro's: MUSIC its log, CLICK unused")
+    i = sub.add_parser("intro")
+    i.add_argument("log")
+    i.add_argument("out")
+    i.add_argument("dir")
+    i.add_argument("--lines", type=int, default=4)
+    i.add_argument("--gain", type=float, default=INTRO_GAIN)
     a = ap.parse_args(argv)
-    return {"model": cmd_model, "chargen": cmd_chargen, "pack": cmd_pack, "taps": cmd_taps, "check": cmd_check}[a.cmd](a)
+    return {"model": cmd_model, "chargen": cmd_chargen, "pack": cmd_pack, "taps": cmd_taps, "check": cmd_check,
+            "intro": cmd_intro}[a.cmd](a)
 
 
 if __name__ == "__main__":

@@ -18,6 +18,9 @@ O=build/n1
 CMOC_FLAGS="-O2 -fomit-frame-pointer"   # CMOC's flags as the bake-off chose (docs/PLAN.md 4.5)
 what=${1:-build}
 [ "${FM:-1}" = 1 ] && CMOC_FLAGS="$CMOC_FLAGS -DFM_SOUND"
+# the intro's timeline on the CoCo (scripts/n1.sh introtime): the FM mixer takes more of the CPU, so its own
+ITIMING=tools/intro_timing.txt
+[ "${FM:-1}" = 1 ] && ITIMING=tools/intro_timing_fm.txt
 
 # (the FM experiment) the OPL2 tool on ymfm, the chargen music's reduction, the mixer, FMM.BIN
 CLIPS=$ROOT/../dos/build/sound/clips
@@ -109,10 +112,22 @@ build() {
   # pictures in the CoCo's colours, the sound), its player assembled with the kernel's ide_read, INTRO.DAT
   mkdir -p $O/intro
   [ -f $O/intro/rec.pkl ] || "$PY" tools/nintro.py record $O/intro/rec.pkl
-  "$PY" tools/nintro.py pack $O/intro/rec.pkl $O/intro/x tools/intro_timing.txt
+  "$PY" tools/nintro.py pack $O/intro/rec.pkl $O/intro/x $ITIMING
+  local idef=""
+  if [ "${FM:-1}" = 1 ]; then
+    # (the FM experiment) the AdLib driver given the intro's calls on the CoCo's timeline (tools/nfmcap.py), reduced
+    # (tools/nfm.py intro), the mixer assembled for the intro (src/kern/sndf.asm INTRO): snd.bin in the Tandy's place
+    mkdir -p $O/intro/fm
+    "$PY" tools/nfmcap.py intro $O/intro/rec.pkl $ITIMING $O/intro/fm/intro.txt
+    "$PY" tools/nfm.py intro $O/intro/fm/intro.txt $O/intro/fm/intro.wav $O/intro/fm
+    docker_run lwasm --6809 -fdecb -I$O/intro/fm -Isrc/kern --define=INTRO -o $O/intro/fm/sndf.decb \
+      --list=$O/intro/fm/sndf.lst --symbols src/kern/sndf.asm
+    "$PY" tools/nfm.py pack $O/intro/fm/sndf.decb $O/intro/fm $O/intro/snd.bin
+    idef=--define=FM_SOUND
+  fi
   "$PY" tools/nintro.py ops $O/intro
   "$PY" tools/nintro.py inc $O/intro/intro.inc
-  docker_run lwasm --6309 -fdecb -I$O/intro -Isrc/kern --define=IDE_READ=$((16#$(awk '/Symbol: ide_read /{print $NF}' $O/n1.map))) \
+  docker_run lwasm --6309 -fdecb -I$O/intro -Isrc/kern $idef --define=IDE_READ=$((16#$(awk '/Symbol: ide_read /{print $NF}' $O/n1.map))) \
     -o $O/intro/intro.decb --list=$O/intro/intro.lst --symbols src/kern/intro.asm
   "$PY" tools/nintro.py dat $O/intro/intro.decb $O/intro $O/INTRO.DAT
   "$PY" tools/bank.py $O/GAME.BIN $O/START.IMG $("$PY" tools/nrules.py banks $O) 19:6000=$O/SOUND.BIN
@@ -190,16 +205,23 @@ soundcheck() {
 introcheck() {
   docker_run sh -c "chdman createhd -f -c none -i $O/CARD.IMG -o $O/CARD.chd -chs \$(cat $O/chs.txt) -ss 512 > /dev/null"
   rm -rf $O/intro/s && mkdir -p $O/intro/s
-  docker_run env N1_OUT=/work/$O/intro/s N1_INTRO=1 ${N1_INTRODBG:+N1_INTRODBG=1} ${N1_INTROPROF:+N1_INTROPROF=1} ${N1_INTROTIME:+N1_INTROTIME=1} N1_INTROSND="$("$PY" tools/nintro.py taps $O/intro/intro.lst)" \
+  local sndenv
+  if [ "${FM:-1}" = 1 ]; then sndenv="N1_FM=$("$PY" tools/nfm.py taps $O/intro/fm/sndf.lst)"
+  else sndenv="N1_INTROSND=$("$PY" tools/nintro.py taps $O/intro/intro.lst)"; fi
+  docker_run env N1_CLK=$([ "${FM:-1}" = 1 ] && echo 26 || echo 10) N1_OUT=/work/$O/intro/s N1_INTRO=1 ${N1_INTRODBG:+N1_INTRODBG=1} ${N1_INTROPROF:+N1_INTROPROF=1} ${N1_INTROTIME:+N1_INTROTIME=1} "$sndenv" \
     mame ${MACHINE:-coco3} -rompath /work/roms -ramsize 512K -ext multi -ext:multi:slot1 ide -ext:multi:slot4 fdc \
       -flop1 /work/$O/BOOT.DSK -hard3 /work/$O/CARD.chd -video none -sound none -nothrottle -skip_gameinfo -window \
       -nvram_directory /tmp/mame -cfg_directory /tmp/mame -homepath /tmp/mame -diff_directory /tmp/mamediff \
-      -seconds_to_run ${INTRO_SECS:-700} -autoboot_script /work/lua/n1.lua 2>&1 | grep -v -E "^Average|^ALSA" > $O/intro.log
+      ${WAV:+-wavwrite /work/$O/intro/s/intro.wav} -seconds_to_run ${INTRO_SECS:-700} -autoboot_script /work/lua/n1.lua 2>&1 | grep -v -E "^Average|^ALSA" > $O/intro.log
   grep "^n1:" $O/intro.log
   local rc=0
   if [ -n "${N1_INTROTIME:-}" ]; then return 0; fi
   "$PY" tools/nintro.py check $O/intro $O/intro/s || rc=1
-  "$PY" tools/nintro.py sndcheck $O/intro/rec.pkl $O/intro/s tools/intro_timing.txt || rc=1
+  if [ "${FM:-1}" = 1 ]; then
+    "$PY" tools/nfm.py check --intro $O/intro/fm/intro.txt - $O/intro/s || rc=1
+  else
+    "$PY" tools/nintro.py sndcheck $O/intro/rec.pkl $O/intro/s $ITIMING || rc=1
+  fi
   return $rc
 }
 
@@ -258,9 +280,9 @@ case $what in
     tail -2 $L/play.txt ;;
   sound) soundcheck ;;
   intro) introcheck ;;
-  introtime)   # (step N8c) the intro's timing measured on the CoCo (tools/intro_timing.txt), then the build again
+  introtime)   # (step N8c) the intro's timing measured on the CoCo ($ITIMING), then the build again
     N1_INTROTIME=1 introcheck
-    "$PY" tools/nintro.py timing $O/intro $O/intro/s tools/intro_timing.txt
+    "$PY" tools/nintro.py timing $O/intro $O/intro/s $ITIMING
     build ;;
   check)  # NOBUILD=1: the last build; MAIN_ONLY=1: the main session alone; PROF=1: with lua/n1.lua's N1_PROF
     [ -n "${NOBUILD:-}" ] || build

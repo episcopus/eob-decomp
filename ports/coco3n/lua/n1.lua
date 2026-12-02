@@ -356,6 +356,7 @@ if os.getenv("N1_INTRO") then
     end)
   end
   local n0 = sp:read_u8(0x2009)
+  intro_clk = tonumber(os.getenv("N1_CLK") or "10")   -- the intro's clock: $0A, or (the FM experiment) $1A
   while tmagic() == 0x494E and m.time:as_double() - t1 < 600 do
     local n = sp:read_u8(0x2009)
     if n ~= n0 then
@@ -363,16 +364,16 @@ if os.getenv("N1_INTRO") then
       emu.wait(0.04)
       local k = sp:read_u8(0x2008)
       m.screens[":screen"]:snapshot(out .. "/" .. string.format("I%02d.png", k))
-      il:write(string.format("M %d %d %.3f\n", k, (sp:read_u8(0x0A) << 8) | sp:read_u8(0x0B), m.time:as_double() - t1))
+      il:write(string.format("M %d %d %.3f\n", k, (sp:read_u8(intro_clk) << 8) | sp:read_u8(intro_clk + 1), m.time:as_double() - t1))
       il:flush()
       sp:write_u8(0x200B, n)
     end
     if os.getenv("N1_INTROPROF") then
-      il:write(string.format("P %04X %d\n", m.devices[":maincpu"].state["PC"].value, (sp:read_u8(0x0A) << 8) | sp:read_u8(0x0B)))
+      il:write(string.format("P %04X %d\n", m.devices[":maincpu"].state["PC"].value, (sp:read_u8(intro_clk) << 8) | sp:read_u8(intro_clk + 1)))
     end
     if os.getenv("N1_INTRODBG") and math.floor((m.time:as_double() - t1) * 2) ~= math.floor((m.time:as_double() - t1 - 0.01) * 2) then
       il:write(string.format("D pc %04X clk %d mmu %02X %02X %02X %02X %02X %02X\n", m.devices[":maincpu"].state["PC"].value,
-        (sp:read_u8(0x0A) << 8) | sp:read_u8(0x0B), sp:read_u8(0xFFA1), sp:read_u8(0xFFA2), sp:read_u8(0xFFA3),
+        (sp:read_u8(intro_clk) << 8) | sp:read_u8(intro_clk + 1), sp:read_u8(0xFFA1), sp:read_u8(0xFFA2), sp:read_u8(0xFFA3),
         sp:read_u8(0xFFA4), sp:read_u8(0xFFA5), sp:read_u8(0xFFA6)))
       il:flush()
     end

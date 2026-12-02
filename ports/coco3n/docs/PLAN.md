@@ -1936,6 +1936,23 @@ ran long: 1.8% flat and 8% slow). Against the AdLib's render on ymfm, the median
 of the CPU while the music plays (6.2 voices live on average; 71% with eight), against the Tandy mixer's 42%; the start
 waits on keys, so it shows only in its drawing. Listening files: `build/fm/listen/`.
 
+**The FM experiment: the intro (2026-12-01).** The AdLib driver's writes for the intro come from Westwood's own
+driver given the intro's 51 sound calls at their places on the CoCo's timeline (`tools/nfmcap.py`: INTRO.EXE's rebuild
+on the 8088 model with every request of its own skipped and ours put in the driver's queue, gQueueRing, at its timer
+interrupt; the keyboard polls were too rare, up to 89 s late). The reduction is chargen's with a 3 dB modulator step
+(480 base tables, 31 KB), a gain of 170, and at most two table copies a tick (`cap_copies`: the rest a tick or more
+later; the opening's chords asked for up to eight, and ticks that long overran, lost ticks put the music 2.5 s behind
+and starved the drawing). The mixer is `sndf.asm` assembled with INTRO (its tick counts the intro's clock, at $1A);
+`intro.asm` with FM_SOUND loads the 12 blocks of its sound into $14 to $17 and $28 to $2F (the interface's: `rescr`
+reads them back from START.IMG after the screens, the header's next eight) and starts it.
+
+Proof (`scripts/n1.sh intro` with FM=1): all 21 marks the model's; the mixer's 16,446 ticks the model's, none lost (72.83
+to 72.95 a second throughout); MAME's output against the AdLib's render of the same calls 0.766 (the model 0.845).
+The cost: the intro takes 227.5 s instead of 150.1 s (the PC: 149.4), the mixer taking about half of the CPU against
+the Tandy mixer's third; its timeline (`tools/intro_timing_fm.txt`, from the PC's, one build, then `introtime` twice)
+has the player at most 8.9 s late. The timeline depends on where the music falls (its load slows the scenes under it),
+so a pass of `introtime` must start from a build packed with the file it maps back through.
+
 ### 4.9 The start's screen and the Hitachi 6309 (after the host's first play, 2026-11-30)
 
 the host asked for a start like poolrad's port's (its steps 8.9i and 8.13) and for what a 6309 can do for the game.

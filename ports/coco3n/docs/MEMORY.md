@@ -536,3 +536,8 @@ SNDM.BIN on the card) in physical blocks $14 (the tick's code at $6000 while a t
 slot 5), all free while the start runs (its banks $00 to $02, its screen $04 to $07, its pages $08 to $13). The
 sample's code (284 bytes) at $0200, the voices' tables (9 of 64 bytes) at $0C00 to $0E3F, the dungeon's view's map's
 room; its variables the direct page $00 to $18 and the requests' $30 to $37 as before.
+
+The intro with FM=1: the sound's 12 blocks (FM image, 96 KB in INTRO.DAT) in $14 (the tick's code), $15 (the rows),
+$16 and $17 and $28 to $2F (the data), the interface's eight read back from START.IMG as the intro ends (`rescr`); the
+intro's clock is the direct page's $1A.
+

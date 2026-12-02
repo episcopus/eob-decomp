@@ -28,7 +28,11 @@ ph2             EQU     $04
 nph             EQU     $06             the noise's shift clock (its phase)
 tk              EQU     $08             samples to the next tick
 tkf             EQU     $09
+        IFDEF   FM_SOUND
+clk             EQU     $1A             word: the ticks since the start (the clock: src/kern/sndf.asm INTRO's)
+        ELSE
 clk             EQU     $0A             word: the ticks since the start (the clock)
+        ENDC
 spos            EQU     $0C             word: the stream's next byte ($A000 window: sblk at $A000, the next at $C000)
 sblk            EQU     $0E
 sidle           EQU     $0F             ticks left with no change
@@ -126,11 +130,26 @@ start   pshs    y,u                     (the C caller's)
         ldx     H_OPS
         lbsr    rdblks
         lbcs    quit
+        IFDEF   FM_SOUND
+        lda     #FM_LOW                 (the FM experiment) the sound: its first four blocks to $14 to $17, the rest
+        ldb     #4                      to $28 on (the interface's, which rescr reads back from START.IMG)
+        ldx     H_SND
+        lbsr    rdblks
+        lbcs    quit
+        lda     #FM_HIGH
+        ldb     H_SNDN
+        subb    #4
+        ldx     H_SND
+        leax    64,x
+        lbsr    rdblks
+        lbcs    quit
+        ELSE
         lda     #SND_BLK                the sound
         ldb     H_SNDN
         ldx     H_SND
         lbsr    rdblks
         lbcs    quit
+        ENDC
         clra                            the page sets: page n set n, the spare 4
         ldx     #sets
 @p      sta     a,x
@@ -1400,10 +1419,10 @@ rescr   clr     <ide_lba                the directory's first sector
         ldx     #$8000
         ldb     #1
         jsr     IDE_READ
-        bcs     @x
+        lbcs    @x
         lda     $8020+22                entry 1 there
         anda    #1
-        beq     @x
+        lbeq    @x
         ldd     $8020+14
         std     scrs+1
         lda     $8020+13
@@ -1412,14 +1431,22 @@ rescr   clr     <ide_lba                the directory's first sector
         ldx     #$8000
         ldb     #1
         jsr     IDE_READ
-        bcs     @x
+        lbcs    @x
         ldx     #$8001                  the screens' blocks first, in order
         lda     #$30
 @h      cmpa    ,x+
-        bne     @x
+        lbne    @x
         inca
         cmpa    #$38
         blo     @h
+        IFDEF   FM_SOUND
+        ldu     #fmblks                 (the FM experiment: the next eight, the interface's $28 to $2F, which held
+        ldb     #8                      the sound)
+@g      lda     ,x+
+        sta     ,u+
+        decb
+        bne     @g
+        ENDC
         lda     #$30
         sta     rdb
         ldb     #1                      (the first block after the header)
@@ -1435,12 +1462,35 @@ rescr   clr     <ide_lba                the directory's first sector
         ldx     #$8000
         ldb     #16
         jsr     IDE_READ
-        bcs     @x
+        lbcs    @x
         ldb     #16                     (the next block's sectors)
         inc     rdb
         lda     rdb
         cmpa    #$38
         blo     @b
+        IFDEF   FM_SOUND
+        clr     fmk
+@f      clra
+        addd    scrs+1
+        std     scrs+1
+        lda     scrs
+        adca    #0
+        sta     scrs
+        lbsr    scrlba
+        ldx     #fmblks
+        lda     fmk
+        lda     a,x
+        sta     $FFA4
+        ldx     #$8000
+        ldb     #16
+        jsr     IDE_READ
+        lbcs    @x
+        ldb     #16
+        inc     fmk
+        lda     fmk
+        cmpa    #8
+        blo     @f
+        ENDC
 @x      rts
 * scrlba: ide_lba = scrs
 scrlba  ldd     scrs+1
@@ -1591,6 +1641,60 @@ vsync   lda     $FF02
         rts
 
 * --- the mixer -------------------------------------------------------------------------------------------------------
+        IFDEF   FM_SOUND
+* snd_on: (the FM experiment, src/kern/sndf.asm INTRO) the sample's code to $0200 from the sound's first block (its last
+* 512 bytes), the mixer's state from nothing, the intro's stream asked for, the timer every 4 lines
+FM_LOW          EQU     $14             the sound's first four blocks: the tick's, the levels' rows, two of data
+FM_HIGH         EQU     $28             the rest of its data (to $2F)
+snd_on  lda     $FFA4
+        anda    #$3F
+        pshs    a
+        lda     #FM_LOW
+        sta     $FFA4
+        ldx     #$9E00
+        ldu     #$0200
+@c      ldd     ,x++
+        std     ,u++
+        cmpx    #$A000
+        blo     @c
+        puls    a
+        sta     $FFA4
+        ldx     #0
+@z      clr     ,x+
+        cmpx    #$48
+        blo     @z
+        lda     #53                     (tk: sndf.asm's TICK_N)
+        sta     <$12
+        lda     #$A1                    the intro's stream (S_RQ)
+        sta     <$30
+        lda     #1                      (S_LIVE, for the harness)
+        sta     <$33
+        lda     #$7E                    the FIRQ to $0203
+        sta     $FEF4
+        ldd     #$0203
+        std     $FEF5
+        lda     #4
+        suba    <s_k
+        sta     $FF95
+        clr     $FF94
+        lda     #$7C
+        sta     $FF90
+        lda     #$20
+        sta     $FF93
+        lda     $FF93
+        lda     $FF01                   the DAC to the sound's output, the sound on
+        anda    #$F7
+        sta     $FF01
+        lda     $FF03
+        anda    #$F7
+        sta     $FF03
+        lda     $FF23
+        ora     #$08
+        sta     $FF23
+        andcc   #$BF
+        rts
+
+        ELSE
 * snd_on: the sample's code to $0200 (the image's last 512 bytes), the stream's start, the timer every 3 lines
 snd_on  ldx     #$3E00
         ldu     #$0200
@@ -1642,6 +1746,7 @@ snd_on  ldx     #$3E00
         andcc   #$BF
         rts
 
+        ENDC
 snd_off jsr     $0200
         ldd     savfj
         std     $FEF4
@@ -1649,6 +1754,7 @@ snd_off jsr     $0200
         sta     $FEF6
         rts
 
+        IFNDEF  FM_SOUND
 * tick: (from the FIRQ, slots 5 and 6 kept) the stream's next tick: its changes to the code and the sums
 tick    lda     <sidle
         beq     @r
@@ -1777,6 +1883,7 @@ sums    ldd     #$DC00+ph0              a silent tone: its phase not stepped (BR
         rts
 
 * the variables
+        ENDC
 savs    FDB     0
 savmmu  RMB     6
 savfj   RMB     3
@@ -1833,6 +1940,10 @@ rdb     FCB     0
 scrs    FCB     0,0,0
 rdn     FCB     0
 rdx     FDB     0
+        IFDEF   FM_SOUND
+fmblks  RMB     8                       (rescr: the blocks START.IMG names after the screens)
+fmk     FCB     0
+        ENDC
         INCLUDE introt.asm              (tools/nintro.py inc: rowoff, y * 160; keep, a shape byte's kept nibbles)
 
 CODE_END
@@ -1840,6 +1951,7 @@ CODE_END
         ERROR   the player reaches the header's buffer
         ENDC
 
+        IFNDEF  FM_SOUND
 * the sample (copied to $0200 by snd_on): three tones and the noise, their halves an index into sumtab
         ORG     $0200
         jmp     sstop                   $0200: the sound off
@@ -1927,4 +2039,5 @@ sstop   orcc    #$40
 LOW_END
         IFGT    LOW_END-$0400
         ERROR   the sample's code passes $03FF
+        ENDC
         ENDC
