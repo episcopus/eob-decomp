@@ -20,6 +20,8 @@ behaviour, as the C64 port kept them for the C64. Everything that does not depen
 | `make n1` | bake level 1, assemble the program and the loader, the boot disk and the card (`build/n1`) |
 | `make n1-check` | the same booted in headless MAME (Disk BASIC, `LOADM"BOOT":EXEC`), a walk and 40 places over the level, each redraw timed, each screen against the baker's pixel for pixel, each move against the decomp's rule |
 | `make n1-play` | the same in an XRoar window: UP forward, DOWN back, LEFT and RIGHT sideways, F1 and F2 turn; `CPU=6309` on XRoar's Hitachi 6309 |
+| `make n1-card` | (step N9a) the game for a SuperIDE's CompactFlash card beside HDB-DOS, `build/card/EOBIDE.IMG`; `tools/ncard.py` puts it on the card (`docs/CARD.md`) |
+| `make n1-card-check` | the same at a test place on the card (past 65,536 sectors) and the whole check on it in MAME |
 | `MACHINE=coco3h scripts/n1.sh check` | the check on MAME's 6309 machine (native mode and its patches, `src/boot/p6309.asm`) |
 | `scripts/n1.sh boot` | the start as the player sees it: a snapshot every `BOOT_STEP` seconds from the LOADM to the intro (`build/boot/LABEL`); `MACHINE=coco3h`, `RAM=128K` |
 | `scripts/n1.sh repro` | a play note reproduced: `PLAY="p:cell:dir f:i c:jx,jy,b k:KEY w:s s:name ..."` (lua/n1.lua N1_PLAY), snapshots in `build/repro/LABEL`; `TRACE=1` with `t:name`/`t:off` |

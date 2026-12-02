@@ -1423,3 +1423,29 @@ time.
 The fix is to put the game's card reads back on the plain loop, which native mode still speeds up. The boot loader
 keeps its TFM read since it runs with interrupts off. With that, the intro's logo in XRoar on the 6309 is identical to
 the 6809's.
+
+## The card beside HDB-DOS (2026-12-01)
+
+With the port playing well, the next step is my real CoCo 3. The emulators' card image starts at sector 0 of the
+CompactFlash card, but my SuperIDE card belongs to HDB-DOS: 256 virtual floppy drives starting at sector 339,420, my
+own disks in drives 4 and 5, and NitrOS-9 below that.
+
+So I did what the poolrad port did in its step 8.12, which booted on this same machine the first time: the game takes
+a run of free HDB-DOS drives (210 to 231) and reads them itself. Drive 210 is a normal disk with BOOT.BIN, so HDB-DOS
+can LOADM it, and the card image fills drives 211 to 231.
+
+The card driver now adds a base sector, built into the game, to every read and write; it is 0 on the emulators' cards.
+The loader says "No game data at this card's place" instead of crashing if the directory isn't there. The Multi-Pak
+selects point at the SuperIDE's slot for both I/O and ROM, so Quit Game ends at HDB-DOS's OK prompt.
+
+`make n1-card` builds build/card/EOBIDE.IMG, and tools/ncard.py puts it on the card: it maps which drives are in use,
+checks that the card is the right one and the place is free, writes and reads back, keeps the saved game on an
+update, and pulls a saved game to the PC.
+
+To prove it, a test build placed the image at card sector 130,851, past 65,536 so the base's high byte and carry are
+used, and ran the whole MAME check: 515 screens identical, the saves, the exit test, the intro, and the sectors before
+the image still zeros. The real build, at sector 472,350, boots to the intro in XRoar on both CPUs with the same screen
+as the standard build. The card tool passed its tests on a fake 256 MB card laid out like mine.
+
+What is left unproven is the LOADM from HDB-DOS itself, since no emulator has HDB-DOS, and anything on the CoCo. The
+steps are in docs/CARD.md.

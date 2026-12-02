@@ -304,7 +304,12 @@ void r_drop(s8 who)
    two selects on slot 4 again (step N7d2: boot1 put the I/O select on the IDE card's slot 1, so Disk BASIC's floppy
    reads went to the card: ?IO ERROR at the next LOADM), $71 cleared (a cold start), the ROM mapped, a 6309 back in the
    6809's mode (k_cpu, boot1.asm: Disk BASIC's NMI handler drops a 6809's frame, poolrad's port's step 8.9h; LDMD #0,
-   whose bytes CMOC's assembler is given), through the reset vector */
+   whose bytes CMOC's assembler is given), through the reset vector. (Step N9a) On a card for HDB-DOS both selects go
+   to the SuperIDE's slot instead (scripts/n1.sh card IDE_SLOT=n: MPI_QUIT, as boot1.asm's MPI_RUN), whose ROM is
+   HDB-DOS: Quit Game ends at HDB-DOS's OK */
+#ifndef MPI_QUIT
+#define MPI_QUIT 51                             /* $33 */
+#endif
 void r_quit(void)
 {
 #ifdef RULES_HOST
@@ -327,7 +332,7 @@ void r_quit(void)
         sta     $FFA6
         inca
         sta     $FFA7
-        lda     #$33
+        lda     #MPI_QUIT
         sta     $FF7F
         clr     $0071
         sta     $FFDE

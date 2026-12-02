@@ -18,6 +18,12 @@
 * its op stream fills them and its end reads them back, so the loading screen lives in block $37.
         INCLUDE rt.inc
         INCLUDE splash.inc
+* (step N9a) The Multi-Pak's slots ($FF7F: the ROM's in bits 5 and 4, the I/O's in 1 and 0): the emulators' boot disk
+* has the IDE in slot 1 and Disk BASIC's ROM in slot 4, $30; a card for HDB-DOS (scripts/n1.sh card IDE_SLOT=n) both
+* on the SuperIDE's slot, so that HDB-DOS's ROM is there again after Quit Game (src/rules/save.c MPI_QUIT)
+        IFNDEF  MPI_RUN
+MPI_RUN         EQU     $30
+        ENDC
 
 BUF             EQU     $7200           two sectors: the directory; then INTRO.DAT's header, START.IMG's
 TMP             EQU     $8000           GAME.BIN as the card has it (all-RAM mode: the RAM under the ROM)
@@ -64,7 +70,7 @@ boot1   orcc    #$50
         lda     $FF92
         lda     $FF93
         clr     $FF40                   the floppy drive's motor off (Disk BASIC left it on; nothing there without a controller)
-        lda     #$30                    a Multi-Pak: the IDE in slot 1 for $FF40-$FF5F, the ROM slot 4 as it was (nothing there without one)
+        lda     #MPI_RUN                a Multi-Pak: the IDE's slot for $FF40-$FF5F (nothing there without one)
         sta     $FF7F
 *       A Hitachi 6309 runs in its native mode: the same instructions in fewer cycles. The test: W set to $1234 (TFR D,W,
 *       which a 6809, with no W, ignores), then read back (TFR W,Y: $FFFF on a 6809). Poolrad's step 8.9h read W alone,
@@ -109,7 +115,16 @@ boot1   orcc    #$50
         ldb     #2
         lbsr    ide_read
         lbcs    fail
-        ldd     #2                      the sectors to the intro's first picture: these
+        ldd     BUF                     (step N9a) the directory's first name is GAME.BIN: else the card has no game where
+        cmpd    #$4741                  "GA": this build looks (CARD_BASEH, CARD_BASEL: src/kern/ide.asm)
+        bne     @nd
+        ldd     BUF+2
+        cmpd    #$4D45                  "ME"
+        beq     @gd
+@nd     ldy     #l_nodat
+        lbsr    puts
+        lbra    stop
+@gd     ldd     #2                      the sectors to the intro's first picture: these
         std     tot
         lda     BUF+F_INTRO*32+22       the intro on the card: its header's blocks, and the screens are not read
         anda    #1
@@ -437,6 +452,11 @@ l_ide16 fdb     13*80+15*2
 l_noide fdb     13*80+15*2
         fcb     T_RED
         fcc     "no IDE card answers"
+        fcb     0
+        fdb     $FFFF
+l_nodat fdb     17*80+4*2
+        fcb     T_RED
+        fcc     "No game data at this card's place"
         fcb     0
         fdb     $FFFF
 l_err   fdb     17*80+4*2

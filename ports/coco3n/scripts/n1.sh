@@ -9,13 +9,35 @@
 #                           the host's mouse is the right joystick port: the pointer, and a click on the arrows walks);
 #                           SAVE=file starts from another PC saved game, CARRY=item with that item on the pointer,
 #                           CPU=6309 on XRoar's Hitachi 6309 (boot1 puts it in its native mode, with its patches)
+#   scripts/n1.sh card      (step N9a) the game for a SuperIDE's CompactFlash card beside HDB-DOS (build/card/EOBIDE.IMG,
+#                           tools/ncard.py puts it on the card); TEST=1 its proof in MAME
 # KEYS="UP F2 ..." for check: the keys pressed, one redraw each (default: a walk of level 1's first corridors,
 # then N through the other eleven levels and P back to level 1, a step and a turn on each);
 # then POKES (default 40) places over the level where the harness sets the party and redraws.
 source "$(dirname "$0")/lib.sh"
 cd "$ROOT"
-O=build/n1
-CMOC_FLAGS="-O2 -fomit-frame-pointer"   # CMOC's flags as the bake-off chose (docs/PLAN.md 4.5)
+O=${N1_OUT:-build/n1}                   # (step N9a) build/card, build/cardtest: scripts/n1.sh card
+CMOC_FLAGS="-O2 -fomit-frame-pointer${MPI_QUIT:+ -DMPI_QUIT=$MPI_QUIT}"   # CMOC's flags as the bake-off chose (docs/PLAN.md 4.5)
+# (step N9a) a card for HDB-DOS: CARD_BASE, the card sector of the image's sector 0 (src/kern/ide.asm); MPI_RUN and MPI_QUIT,
+# the Multi-Pak's selects (src/boot/boot1.asm, src/rules/save.c); CARD_PREFIX, the sectors before the image on MAME's disk
+IDEDEF="${CARD_BASE:+--define=CARD_BASEH=$((${CARD_BASE:-0} >> 16)) --define=CARD_BASEL=$((${CARD_BASE:-0} & 65535))}"
+
+# MAME's disk SRC (a card image) as the CHD DST: after CARD_PREFIX sectors of zeros when set (the card's base), the
+# geometry CHS (tools/card.py --chs: cylinders of 63 sectors, one head) longer by as many cylinders
+mkchd() {
+  local src=$1 chs; chs=$(cat $3)
+  if [ -n "${CARD_PREFIX:-}" ]; then
+    src=$(dirname $2)/disk-$(basename $1)
+    { head -c $((CARD_PREFIX * 512)) /dev/zero; cat $1; } > $src
+    chs="$((${chs%%,*} + CARD_PREFIX / 63)),${chs#*,}"
+  fi
+  docker_run sh -c "chdman createhd -f -c none -i $src -o $2 -chs $chs -ss 512 > /dev/null"
+}
+# a disk read back from MAME: the card image again, after CARD_PREFIX's sectors (which must still be zeros)
+unprefix() {
+  [ -n "${CARD_PREFIX:-}" ] || return 0
+  "$PY" -c "import sys; b = open(sys.argv[1], 'rb').read(); n = int(sys.argv[2]) * 512; assert b[:n].count(0) == n, 'n1: the game wrote before its card base'; open(sys.argv[1], 'wb').write(b[n:])" $1 $CARD_PREFIX
+}
 what=${1:-build}
 [ "${FM:-1}" = 1 ] && CMOC_FLAGS="$CMOC_FLAGS -DFM_SOUND"
 # the intro's timeline on the CoCo (scripts/n1.sh introtime): the FM mixer takes more of the CPU, so its own
@@ -71,7 +93,7 @@ build() {
     "$PY" tools/nchargen.py dat $O/CHARGEN.DAT      # (step N7d2) character creation's pages and shapes, the nineteenth
   fi
   docker_run sh -c "set -e
-    lwasm --6809 -fobj -Isrc/kern -o $O/ide.o src/kern/ide.asm
+    lwasm --6809 -fobj -Isrc/kern $IDEDEF -o $O/ide.o src/kern/ide.asm
     lwasm --6809 -fobj -I$O -Isrc/kern -Isrc/rules -o $O/n1.o --list=$O/n1.lst --symbols src/kern/n1.asm
     lwasm --6809 -fobj -I$O -Isrc/kern -o $O/ui.o --list=$O/ui.lst --symbols src/kern/ui.asm
     lwasm --6809 -fobj -I$O -Isrc/kern -o $O/text.o --list=$O/text.lst --symbols src/kern/text.asm
@@ -99,8 +121,8 @@ build() {
   "$PY" tools/n6309.py inc $O/n1.map $O/rules.map $O/k6309.inc
   docker_run sh -c "set -e
     lwasm --6309 -fdecb -I$O -o $O/p6309.bin --list=$O/p6309.lst --symbols src/boot/p6309.asm
-    lwasm --6309 -fobj -Isrc/kern --define=IDE_6309 -o $O/ideb.o src/kern/ide.asm
-    lwasm --6309 -fobj -Isrc/kern -I$O -o $O/boot1.o --list=$O/boot1.lst --symbols src/boot/boot1.asm
+    lwasm --6309 -fobj -Isrc/kern --define=IDE_6309 $IDEDEF -o $O/ideb.o src/kern/ide.asm
+    lwasm --6309 -fobj -Isrc/kern -I$O ${MPI_RUN:+--define=MPI_RUN=$MPI_RUN} -o $O/boot1.o --list=$O/boot1.lst --symbols src/boot/boot1.asm
     lwlink --format=decb --script=src/boot/boot1.link --map=$O/boot1.map -o $O/BOOT1.BIN $O/boot1.o $O/ideb.o"
   "$PY" tools/n6309.py list $O/p6309.bin
   "$PY" tools/nboot.py splash $O/BOOT1.BIN $O/BOOT.BIN
@@ -154,13 +176,13 @@ exitleg() {   # name input Wa Wb
   "$PY" tools/nsave.py import $L/a/EOBDATA.SAV $L/SAVE.DAT
   "$PY" tools/nsave.py levels $L/a/EOBDATA.SAV $L/LEVELS.TMP
   "$PY" tools/card.py image $L/CARD.IMG --file GAME.BIN=$O/GAME.BIN --file START.IMG=$O/START.IMG --file LEVELS.PAK=$O/LEVELS.PAK --file SAVE.DAT=$L/SAVE.DAT --file RULES3B.BIN=$O/RULES3B.IMG --file RULES3C.BIN=$O/RULES3C.IMG --file RULES3D.BIN=$O/RULES3D.IMG --file LEVMON.BIN=$O/LEVMON.BIN --file LEVELS.TMP=$L/LEVELS.TMP --file RULES3E.BIN=$O/RULES3E.IMG --file SAVELV.DAT=$L/LEVELS.TMP --file TESTS.BIN=$O/TESTS.IMG --file PANELS.BIN=$O/PANELS.BIN --file PANELS.DAT=$O/PANELS.DAT --file NPCS.BIN=$O/NPCS.BIN --file PARTY.BIN=$O/PARTY.BIN --file TITLE.BIN=$O/TITLE.BIN --file TITLE.DAT=$O/TITLE.DAT --file CHARGEN.DAT=$O/CHARGEN.DAT --file NEW.DAT=$O/NEW.DAT --file SNDM.BIN=$O/SNDM.BIN --file INTRO.DAT=$O/INTRO.DAT --chs $L/chs.txt > /dev/null
-  docker_run sh -c "chdman createhd -f -c none -i $L/CARD.IMG -o $L/CARD.chd -chs \$(cat $L/chs.txt) -ss 512 > /dev/null"
+  mkchd $L/CARD.IMG $L/CARD.chd $L/chs.txt
   docker_run env N1_OUT=/work/$L/shots N1_KEYS="$4" N1_EXIT="$("$PY" tools/n1check.py saves)" \
     mame ${MACHINE:-coco3} -rompath /work/roms -ramsize 512K -ext multi -ext:multi:slot1 ide -ext:multi:slot4 fdc \
       -flop1 /work/$O/BOOT.DSK -hard3 /work/$L/CARD.chd -video none -sound none -nothrottle -skip_gameinfo -window \
       -nvram_directory /tmp/mame -cfg_directory /tmp/mame -homepath /tmp/mame -diff_directory /tmp/mamediff \
       -seconds_to_run 300 -autoboot_script /work/lua/n1.lua 2>&1 | grep -v -E "^Average|^ALSA" > $L/mame.log
-  docker_run sh -c "chdman extracthd -f -i $L/CARD.chd -o $L/card-after.img > /dev/null"
+  docker_run sh -c "chdman extracthd -f -i $L/CARD.chd -o $L/card-after.img > /dev/null"; unprefix $L/card-after.img
   "$PY" tools/card.py extract $L/card-after.img $L/card-after > /dev/null
   "$PY" tools/nsave.py export $L/card-after/SAVE.DAT $L/card-after/SAVELV.DAT $L/C2.SAV || return 1
   "$PY" tools/nexit.py pc $L/C2.SAV $L/c || return 1
@@ -188,7 +210,7 @@ exitcheck() {
 # against the model's (tools/nsound.py dac), a WAV of each for listening ($O/snd/song-ADDR.wav)
 soundcheck() {
   "$PY" tools/nsound.py check || return 1
-  docker_run sh -c "chdman createhd -f -c none -i $O/CARD.IMG -o $O/CARD.chd -chs \$(cat $O/chs.txt) -ss 512 > /dev/null"
+  mkchd $O/CARD.IMG $O/CARD.chd $O/chs.txt
   rm -rf $O/snd && mkdir -p $O/snd
   docker_run env N1_OUT=/work/$O/snd N1_TITLE="ENTER" N1_PTR="$("$PY" tools/nchargen.py ptr)" N1_KEYS=" " \
     N1_SND="$("$PY" tools/nsound.py specs)" N1_SNDT="$("$PY" tools/nsound.py taps $O/snd.lst)" N1_SNDONLY=1 \
@@ -203,7 +225,7 @@ soundcheck() {
 
 # (step N8c) the intro played whole from the boot (lua/n1.lua N1_INTRO), each mark's screen against the op stream
 introcheck() {
-  docker_run sh -c "chdman createhd -f -c none -i $O/CARD.IMG -o $O/CARD.chd -chs \$(cat $O/chs.txt) -ss 512 > /dev/null"
+  mkchd $O/CARD.IMG $O/CARD.chd $O/chs.txt
   rm -rf $O/intro/s && mkdir -p $O/intro/s
   local sndenv
   if [ "${FM:-1}" = 1 ]; then sndenv="N1_FM=$("$PY" tools/nfm.py taps $O/intro/fm/sndf.lst)"
@@ -245,7 +267,7 @@ case $what in
           # in build/boot/<LABEL>; MACHINE=coco3h runs it on MAME's 6309, RAM=128K on a machine too small
     L=build/boot/${LABEL:-now}
     rm -rf $L && mkdir -p $L
-    docker_run sh -c "chdman createhd -f -c none -i $O/CARD.IMG -o $O/CARD.chd -chs \$(cat $O/chs.txt) -ss 512 > /dev/null"
+    mkchd $O/CARD.IMG $O/CARD.chd $O/chs.txt
     docker_run env BOOT_OUT=/work/$L BOOT_STEP=${BOOT_STEP:-0.5} BOOT_LIMIT=${BOOT_LIMIT:-20} BOOT_AFTER=${BOOT_AFTER:-0} \
       mame ${MACHINE:-coco3} -rompath /work/roms -ramsize ${RAM:-512K} -ext multi -ext:multi:slot1 ide -ext:multi:slot4 fdc \
         -flop1 /work/$O/BOOT.DSK -hard3 /work/$O/CARD.chd -video none -sound none -nothrottle -skip_gameinfo -window \
@@ -257,7 +279,7 @@ case $what in
           # MACHINE=coco3h on MAME's 6309. On its own card (build/prof/LABEL), the last build's
     L=build/prof/${LABEL:-${MACHINE:-coco3}}
     rm -rf $L && mkdir -p $L
-    docker_run sh -c "chdman createhd -f -c none -i $O/CARD.IMG -o $L/CARD.chd -chs \$(cat $O/chs.txt) -ss 512 > /dev/null"
+    mkchd $O/CARD.IMG $L/CARD.chd $O/chs.txt
     docker_run env N1_OUT=/work/$L N1_PROF=1 N1_PTR="$("$PY" tools/nchargen.py ptr)" ${TRACE:+N1_TRACE=1} \
       N1_KEYS="${KEYS:-UP UP F2 UP UP UP F1 F1 UP UP DOWN LEFT RIGHT F2 F2 UP UP UP F1 UP UP UP UP F2 UP UP}" \
       mame ${MACHINE:-coco3} ${TRACE:+-debug -debugger none} -rompath /work/roms -ramsize 512K -ext multi -ext:multi:slot1 ide -ext:multi:slot4 fdc \
@@ -270,7 +292,7 @@ case $what in
           # saved game loaded from the title, the clock running; snapshots in build/repro/LABEL, the last build's card
     L=build/repro/${LABEL:-now}
     rm -rf $L && mkdir -p $L
-    docker_run sh -c "chdman createhd -f -c none -i $O/CARD.IMG -o $L/CARD.chd -chs \$(cat $O/chs.txt) -ss 512 > /dev/null"
+    mkchd $O/CARD.IMG $L/CARD.chd $O/chs.txt
     monsat=$(awk '/^L_MONS/ {sub(/\$/, "0x", $3); print $3}' $O/level.inc)
     docker_run env N1_OUT=/work/$L N1_PTR="$("$PY" tools/nchargen.py ptr)" N1_KEYS=" " N1_MONSAT="$monsat" N1_PLAY="$PLAY" ${WATCH:+N1_WATCH=$WATCH} ${MEM:+N1_PLAYMEM="$MEM"} \
       N1_PLAYSTEP=${STEP:-0.1} mame ${MACHINE:-coco3} ${TRACE:+-debug -debugger none} -rompath /work/roms -ramsize 512K -ext multi -ext:multi:slot1 ide \
@@ -286,7 +308,7 @@ case $what in
     build ;;
   check)  # NOBUILD=1: the last build; MAIN_ONLY=1: the main session alone; PROF=1: with lua/n1.lua's N1_PROF
     [ -n "${NOBUILD:-}" ] || build
-    docker_run sh -c "chdman createhd -f -c none -i $O/CARD.IMG -o $O/CARD.chd -chs \$(cat $O/chs.txt) -ss 512 > /dev/null"
+    mkchd $O/CARD.IMG $O/CARD.chd $O/chs.txt
     rm -rf $O/shots && mkdir -p $O/shots
     pokes=$("$PY" tools/n1check.py pokes ${POKES:-40})
     doors=$("$PY" tools/n1check.py doors ${DOORS:-1 4 8 10})
@@ -319,7 +341,7 @@ case $what in
     "$PY" tools/n1check.py $O/shots || rc=1
     "$PY" tools/nrules.py check $O/shots/rules.txt $O/shots/timed.txt $O/shots/mtest.txt || rc=1
     # (step N7a) the card as the session left it: the save it wrote, the levels the load copied back
-    docker_run sh -c "chdman extracthd -f -i $O/CARD.chd -o $O/card-after.img > /dev/null"
+    docker_run sh -c "chdman extracthd -f -i $O/CARD.chd -o $O/card-after.img > /dev/null"; unprefix $O/card-after.img
     rm -rf $O/card-after && "$PY" tools/card.py extract $O/card-after.img $O/card-after > /dev/null
     "$PY" tools/nrules.py saves $O/shots/saves.txt $O/card-after || rc=1
     "$PY" tools/nrules.py scribe $O/shots/scribe.txt "$("$PY" tools/n1check.py scribe)" || rc=1
@@ -327,7 +349,7 @@ case $what in
     grep -q "^ENDING ok" $O/shots/ending.txt 2>/dev/null || { echo "n1: the ending did not start Disk BASIC again"; rc=1; }
     # (step N6) the scripts' check, a session of its own from the boot (lua/n1.lua N1_STEST), on a fresh card: the main
     # session wrote LEVELS.TMP (step N6c), and MAME writes the card's image itself
-    docker_run sh -c "chdman createhd -f -c none -i $O/CARD.IMG -o $O/CARD.chd -chs \$(cat $O/chs.txt) -ss 512 > /dev/null"
+    mkchd $O/CARD.IMG $O/CARD.chd $O/chs.txt
     rm -rf $O/stest && mkdir -p $O/stest
     docker_run env N1_OUT=/work/$O/stest N1_KEYS=" " N1_STEST="$("$PY" tools/nrules.py stest)" N1_MAZEAT="$maze" N1_FLAGSAT="$flagsat" N1_QUIT="$saves" \
       mame ${MACHINE:-coco3} -rompath /work/roms -ramsize 512K -ext multi -ext:multi:slot1 ide -ext:multi:slot4 fdc \
@@ -337,7 +359,7 @@ case $what in
     "$PY" tools/nrules.py stest $O/stest/stest.txt || rc=1
     grep -q "^QUIT ok" $O/stest/quit.txt 2>/dev/null || { echo "n1: Quit Game did not start Disk BASIC again"; rc=1; }
     # (step N7d1) the title on a card with no saved game (lua/n1.lua N1_TITLE0): the message, then EXIT TO DOS
-    docker_run sh -c "chdman createhd -f -c none -i $O/CARD0.IMG -o $O/CARD0.chd -chs \$(cat $O/chs0.txt) -ss 512 > /dev/null"
+    mkchd $O/CARD0.IMG $O/CARD0.chd $O/chs0.txt
     rm -rf $O/title0 && mkdir -p $O/title0
     if [ "${FM:-1}" = 1 ]; then sndenv="N1_FM=$("$PY" tools/nfm.py taps $O/fm/sndf.lst)"
     else sndenv="N1_SNDM=$("$PY" tools/nsound.py mixtaps $O/sndm.lst)"; fi
@@ -368,5 +390,30 @@ case $what in
       -cart mpi -mpi-load-cart 0=ide -mpi-load-cart 3=rsdos -mpi-slot 3 \
       -load-fd0 $O/BOOT.DSK -no-disk-write-back -load-hd0 $O/CARD.IMG -type 'LOADM"BOOT":EXEC\r'
     ;;
-  *) echo "n1.sh: build, check, exit, sound, intro, boot or play" >&2; exit 2 ;;
+  card)   # (step N9a) the game for a CompactFlash card that HDB-DOS also uses (tools/ncard.py, docs/PLAN.md 4.10): built
+          # again in build/card with the card's place in it (CARD_BASE: the first sector of the drive after the boot
+          # drive), then EOBIDE.IMG (the boot drive with BOOT.BIN, then the card image in whole drives) and ide.env.
+          # IDE_HDB_OFFSET (339420 = $052DDC, the SuperIDE sheet's 256 MB card), IDE_DRIVE (the boot drive, default 210),
+          # IDE_SLOT (the SuperIDE's Multi-Pak slot, default 1: both selects there, so Quit Game ends at HDB-DOS); SAVE=
+          # a PC EOBDATA.SAV as for play (default the fixture's). TEST=1: build/cardtest, a place past 65,536 sectors
+          # (the base's high byte and its carry), the emulators' Multi-Pak, then the whole check on a MAME disk that
+          # holds the card image there (zeros before it, still zeros after)
+    if [ -n "${TEST:-}" ]; then
+      out=build/cardtest; off=128961; drv=2; slot=1; run=48; quit=51
+    else
+      out=build/card; off=${IDE_HDB_OFFSET:-339420}; drv=${IDE_DRIVE:-210}; slot=${IDE_SLOT:-1}
+      run=$(( (slot - 1) * 17 )); quit=$run
+    fi
+    base=$((off + drv * 630 + 630))
+    if [ ! -d $out ] && [ -d build/n1 ]; then      # the slow parts' caches from the last build (the intro's recording)
+      mkdir -p $out
+      rsync -a --exclude shots --exclude exit --exclude wav --exclude 'card-after*' --exclude stest --exclude title0 \
+        --exclude snd --exclude '*.chd' build/n1/ $out/
+    fi
+    N1_OUT=$out CARD_BASE=$base MPI_RUN=$run MPI_QUIT=$quit N1_SAVE=${SAVE:+$(realpath "$SAVE")} "$ROOT/scripts/n1.sh" build
+    "$PY" tools/ncard.py pack $out/BOOT.DSK $out/CARD.IMG $out/EOBIDE.IMG --hdb-offset $off --drive $drv --slot $slot
+    if [ -n "${TEST:-}" ]; then
+      NOBUILD=1 N1_OUT=$out CARD_BASE=$base CARD_PREFIX=$base MPI_RUN=$run MPI_QUIT=$quit "$ROOT/scripts/n1.sh" check
+    fi ;;
+  *) echo "n1.sh: build, check, exit, sound, intro, boot, play or card" >&2; exit 2 ;;
 esac
