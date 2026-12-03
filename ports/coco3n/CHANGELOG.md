@@ -6,12 +6,12 @@ is added or changed, the third for fixes (`docs/VERSIONING.md`).
 
 ## Unreleased
 
+## 1.1.0 - 2026-12-03
+
 ### Added
-- Play without a mouse or joystick, as on the PC: "Mouse is OFF" in the camp's Preferences, or M on the title screen. A white
-  frame marks one hand of one member: W, S, Z and A move it, U uses the item there, D drops it, T throws it, G picks one
-  up, M works the wall ahead.
-- The party's members change places: the right button on a name, then on another; or SHIFT and ALT with 1 to 6. BREAK
-  puts the member back.
+- Play without a mouse or joystick, as on the PC: "Mouse is OFF" in the camp's Preferences, or M on the title screen. A white frame marks one hand of
+  one member: W, S, Z and A move it, U uses the item there, D drops it, T throws it, G picks one up, M works the wall ahead.
+- The party's members change places: the right button on a name, then on another; or SHIFT and ALT with 1 to 6. BREAK puts the member back.
 
 ### Fixed
 - A level's messages ("Fallen rocks block the way.") no longer start with leftover characters of an earlier message.
