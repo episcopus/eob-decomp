@@ -30,7 +30,7 @@ import nrules  # noqa: E402
 O = ROOT / "build/n1"
 SYM = re.compile(r"Symbol: (\S+) \(\S*/(\w+)\.o\) = ([0-9A-F]+)")
 # the kernel's banked sections: the object, the block its slot holds, the range (src/kern/n1.link, tools/bank.py)
-KBANKS = (("text", 0x2A, 0x3800, 0x4000), ("ptr", 0x2A, 0x3800, 0x4000), ("inv", 0x29, 0x4000, 0x4900),
+KBANKS = (("text", 0x2A, 0x3800, 0x4000), ("ptr", 0x2A, 0x3800, 0x4000), ("inv", 0x29, 0x4000, 0x48C0),
           ("menu", 0x28, 0x5340, 0x6000), ("fx", 0x2F, 0x4900, 0x5000))
 
 

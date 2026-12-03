@@ -450,7 +450,11 @@ u8 r_use_slot(u8 who, u8 slot)
         if (*K_IMODE == 0) {
             r_use_wand(who, slot);              /* UseWandItem (0BD2:0EE8) */
         }
-    } else if (cls != 7 && cls != 17 && cls < 19) {
+    } else if (cls == 7) {                      /* (step N9b) food, with the mouse off: eaten (EatFood, the cursor's) */
+        if (r_mouse_off) {
+            r_eat();
+        }
+    } else if (cls != 17 && cls < 19) {
         return 1;
     }
     return 0;

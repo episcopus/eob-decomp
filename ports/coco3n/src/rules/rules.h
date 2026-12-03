@@ -56,6 +56,15 @@ void r_lost_item(u8 who);
 s16 r_remove_list(s16 *head, s8 key, s16 target);
 void r_click_slot(u8 slot);
 void r_eat(void);
+u8 r_can_place(s16 item, u8 who, u8 row);
+
+/* (step N9b) mapkey.c (bank 10), cursor.c (bank 8): the keyboard mode's keys; swap.c (bank 2): the members'
+   places changed */
+extern u8 r_pick_pos;
+extern s16 r_pick_first;
+void r_map_key(u8 key);
+void r_cursor(u8 dir);
+void r_swap(u8 slot);
 
 /* the game's data the rules read (tools/nrules.py gdata writes gdata.c from the game's files, bank 1): the item
    types (ITEMTYPE.DAT), gClassBaseBits (ds:1231) */
@@ -367,7 +376,14 @@ void r_spell_copy(u8 k, char *buf);
 #define CS_SIZE 0x94
 #define CAMP_FILL 0x84                          /* gPanelFillColour (SetUiPalette) */
 extern u8 r_cs[CS_SIZE];
-extern u8 r_marked, r_mouse_off;
+extern u8 r_marked;
+/* gMouseDisabled (ds:814A), step N9b: the kernel's, in its RAM (src/kern/ptr.asm K_MOFF), so that the pointer stays off
+   the screen too; 0 or 1 */
+#ifdef RULES_HOST
+extern u8 r_mouse_off;
+#else
+#define r_mouse_off (*(u8 *)0x1FAE)
+#endif
 extern s16 r_cx, r_cy;
 extern const u8 g_camp_msg[];
 extern const u16 g_camp_at[60];
@@ -432,7 +448,7 @@ u16 r_xtest(u8 *buf);
 /* (step N5b7) keys.c (bank 8) and gkeys.c: a key through the nodes (r_keypress); the kernel's key (src/kern/inv.asm
    pkey: the PC's key number, 0 none) */
 void r_keypress(u16 key);
-extern const u8 g_k1b[], g_k2b[], g_k3b[], g_ksp[], g_k5[];
+extern const u8 g_k1b[], g_k2b[], g_k3b[], g_ksp[], g_k4[], g_k5[];
 #define K_KEY ((u16 *)0x1FA9)
 #define K_BLOCKED ((u8 *)0x1FAD)                /* (step N8a) a move blocked (n1.asm: MoveBlocked's sound) */
 extern const u8 g_fl_pass[8], g_fl_fmask[4], g_fl_shift[4], g_fl_delta[8], g_fl_bx[6], g_fl_by[6], g_fl2_pass[44];
@@ -487,11 +503,13 @@ void h_call(u8 kind, u8 sound, s16 cell);
 #endif
 extern const s16 g_force_roll[36];
 extern const s8 g_w_view_to_cell[16];
-/* (step N7a) save.c (bank 10): the camp's Game Options; the card's sectors (src/kern/ide.asm card_read, card_write:
-   0, or the card's status) */
+/* (step N7a) savef.c (bank 13), save.c (bank 3), drop.c (bank 4): the camp's Game Options; the card's
+   sectors (src/kern/ide.asm card_read, card_write: 0, or the card's status) */
 void r_reset_level(void);
 u8 r_save_game(void);
-u8 r_load_game(u8 title);
+u8 r_load_game(void);
+u8 r_save_file(void);
+u8 r_load_file(void);
 #ifdef RULES_HOST
 void r_disk_now(void);                          /* (step N7a) the clock after the PC's files: the next G record's */
 #else
@@ -578,6 +596,8 @@ void r_winner(void);
 extern const u8 g_estr[];
 extern const u8 g_estr_at[];
 void r_remove_member(u8 who);
+void r_put_floor(s16 item);
+void r_push_item(s16 cell, s16 item, s8 at);
 /* (step N7c3) faces.c (bank 10): the faces' storages and the emptied places; face4.c (bank 4) and face5.c (bank 3):
    the fifth and sixth places' storages; k_pcopy (rcom.asm): bytes into a physical block */
 void r_member_art(u8 who);
@@ -622,10 +642,13 @@ void r_zero(u8 *d, u16 n);
 /* (and, step N5b6, the kernel's party: its cell and facing (src/kern/n1.asm cell, dir) and level; the view to draw
    again (gViewDirty); the level's maze, 4 bytes a cell, and gWallTypeFlags, L_MAZE and L_FLAGS in its tables) */
 #ifdef RULES_HOST
+extern u8 k_icur, k_iold;
 extern u8 k_imode, k_uimask, k_sel, k_dir, k_level, k_viewdirty;
 extern u16 k_cell;
 extern u8 k_maze[4096], k_flags[256];
 #define K_IMODE (&k_imode)
+#define K_ICUR (&k_icur)
+#define K_IOLD (&k_iold)
 #define K_UIMASK (&k_uimask)
 #define K_SEL (&k_sel)
 #define K_CELL (&k_cell)
@@ -636,6 +659,9 @@ extern u8 k_maze[4096], k_flags[256];
 #define K_FLAGS k_flags
 #else
 #define K_IMODE ((u8 *)0x19D0)
+#define K_IREQ ((u8 *)0x19D1)
+#define K_ICUR ((u8 *)0x19D3)                   /* gCursorSlot (inv.inc i_cur) */
+#define K_IOLD ((u8 *)0x1FAF)                   /* (step N9b) the cursor's old place, the only change to draw (inv.asm i_old) */
 #define K_UIMASK ((u8 *)0x10F1)
 #define K_SEL ((u8 *)0x1B08)
 #define K_PX ((u16 *)0x1B00)                    /* (step N5g) the pointer: ptr.asm p_x, p_y */

@@ -74,15 +74,24 @@ void r_heal(u8 who, s16 amount)
 u8 r_textwin;
 
 /* GetCurrentItem (0D1C:02DC) and SetCurrentItem (0D1C:0304): the item on the pointer, gMouseItem (the header's
-   mouseItem). With the mouse off (gMouseDisabled) they are the place under the keyboard's cursor instead: N5b7 */
+   mouseItem). With the mouse off (gMouseDisabled, step N9b) they are the place under the keyboard's cursor instead,
+   gInventoryMember's gCursorSlot, drawn again when set (RedrawMember, or DrawItemRow on the inventory) */
 s16 r_get_item(void)
 {
+    if (r_mouse_off) {
+        return G->chars[*K_SEL].items[*K_ICUR];
+    }
     return G->hdr.mouseItem;
 }
 
 void r_set_item(s16 n)
 {
-    G->hdr.mouseItem = n;
+    if (r_mouse_off) {
+        G->chars[*K_SEL].items[*K_ICUR] = n;
+        r_redraw(*K_SEL);
+    } else {
+        G->hdr.mouseItem = n;
+    }
 }
 
 static const char s_taken[] = " taken.\r";
@@ -106,5 +115,7 @@ void r_set_mouse_item(s16 item)
         }
         icon = G->items[item].icon;
     }
-    k_pointer(icon > 0 ? (u8)icon : 0);
+    if (!r_mouse_off) {                         /* (with the mouse off the pointer's shape stays) */
+        k_pointer(icon > 0 ? (u8)icon : 0);
+    }
 }

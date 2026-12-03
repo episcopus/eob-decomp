@@ -6,9 +6,9 @@
    minute. Here: the table and its runner, the members' timers (ApplyCharEffect 1414:05ED, SetCharEffectSlot 1414:0770,
    RearmCharEffects 1414:0B2E, ClearCharEffectSlot 1414:0C2D, AdvanceCharTimers ovl3:12F1), the food, and what the
    timers do: DamageCharacter (0DE8:09B9) with CheckPartyWiped (0DE8:093B), ApplyStatusEffect (0DE8:101A),
-   ClearPoisonEffect (0EF3:1CE8). (Step N5d) The monsters' (2 to 5 and 15: src/rules/monst.c). The other handlers are
-   later steps' and do nothing yet: the flights (1, N5e), the selected member's blink (0) and the moving door (12, N6), the animated walls
-   (13, N6); a spell's end (a negative kind) is spells.c's ExpireSpellEffect (step N5f). The kernel counts the ticks
+   ClearPoisonEffect (0EF3:1CE8). (Step N5d) The monsters' (2 to 5 and 15: src/rules/monst.c). The flights (1)
+   are fly.c's, the moving door (12) wall.c's, the member's blink (0) here (N9b); the animated walls (13, N6) do nothing
+   yet; a spell's end (a negative kind) is spells.c's ExpireSpellEffect (step N5f). The kernel counts the ticks
    (kern.c r_clock); the loop has the rules run r_effects only once the clock has passed r_due. */
 #include "rules.h"
 
@@ -49,6 +49,27 @@ void r_fx_init(void)
     fx_due();
 }
 
+/* BlinkSelected (1414:0000, step N9b): every nine ticks the member being moved (swap.c; gMovingMember, K_PARTY[194])
+   drawn with its name, then with "Swapping" */
+static u8 phase;                                /* gBlinkPhase (ds:5CAA) */
+
+static void blink(void)
+{
+    u8 who;
+
+    who = K_PARTY[194];
+    if (who == 0xFF) {
+        return;
+    }
+    phase ^= 1;
+    if (phase) {
+        K_PARTY[194] = 0xFF;
+    }
+    k_member(who);
+    k_blocks();
+    K_PARTY[194] = who;
+}
+
 /* ArmEffect (1414:05A4): effect `idx` armed (or not) and due a period from now */
 void r_arm(u8 idx, u8 active)
 {
@@ -76,6 +97,8 @@ static void run(u8 i, s16 arg)
         r_move_flights();                       /* MoveDDEffects (step N5e) */
     } else if (i == 12) {
         r_step_door(arg);                       /* StepDoor (step N6) */
+    } else if (i == 0) {
+        blink();                                /* BlinkSelected (step N9b) */
     }
 }
 

@@ -1,12 +1,13 @@
-/* camp.c: the camp's screens (step N5g, bank 2), src/EOV1.C: what the camp menu's Rest Party, Memorize Spells, Pray for
-   Spells and Exit do (RunCampMenu ovl1:1ACD, whose loop and other buttons are the kernel's: src/kern/menu.asm mcamp,
-   which calls r_camp), SelectPartyMember (ovl1:0416), AskYesNo (ovl1:243A), ShowMessageBox (ovl1:13F7) and, from the
-   resident code, DrawRowList (0D1C:0454), SortSpellSlots (0EF3:000E), FindCarriedSlot (0D1C:00F1) and IsWearingRing
-   (0D1C:0163) (the last four in the common bank: campc.c; SelectPartyMember in bank 8: select.c). They draw through
-   the kernel (kern.c c_build and the others; the PC's page 2 is the hidden screen, page 0 the one on view) and read the input through r_key and r_readkey: on the CoCo the pointer and its presses,
-   once a frame (the PC's loops spin without a wait: each of their passes with no key is the same pass again, so one
-   a frame does what they do); in the host build the PC's recorded calls (level D). The messages are gCampStrings'
-   (gcamp.c). Not here: the keys (N5b7: the mouse is always on, gMouseDisabled 0), the sounds (N8) */
+/* camp.c: the camp's screens (step N5g, bank 2), src/EOV1.C: what the camp menu's Rest Party, Memorize Spells, Pray
+   for Spells and Exit do (RunCampMenu ovl1:1ACD, whose loop and other buttons are the kernel's: src/kern/menu.asm
+   mcamp, which calls r_camp), SelectPartyMember (ovl1:0416), AskYesNo (ovl1:243A), ShowMessageBox (ovl1:13F7) and,
+   from the resident code, DrawRowList (0D1C:0454), SortSpellSlots (0EF3:000E), FindCarriedSlot (0D1C:00F1) and
+   IsWearingRing (0D1C:0163) (the last four in the common bank: campc.c; SelectPartyMember in bank 8: select.c). They
+   draw through the kernel (kern.c c_build and the others; the PC's page 2 is the hidden screen, page 0 the one on
+   view) and read the input through r_key and r_readkey: on the CoCo the pointer and its presses, once a frame (the
+   PC's loops spin without a wait: each of their passes with no key is the same pass again, so one a frame does what
+   they do); in the host build the PC's recorded calls (level D). The messages are gCampStrings' (gcamp.c). The keys:
+   keys.c and the kernel's menu.asm; with the mouse off (gMouseDisabled, step N9b) no hover */
 #include "rules.h"
 
 #define SHOWN 0
@@ -115,13 +116,53 @@ u8 r_ask(u8 message)
 }
 
 /* RunCampMenu's buttons that are the rules': 0FEh its start (each member's last damage and actions cleared and its
-   block drawn again: here only the blocks that change, the others' pixels being the same); 0 Rest Party (CampLoop:
-   1, monsters near, leaves the camp; else gNeedsRest cleared); 1 Memorize Spells and 2 Pray for Spells
-   (SpellSlotScreen on SelectPartyMember's pick); 6 Exit ("Your party needs to rest to gain spells." while
-   gNeedsRest); (step N7b) 3 Scribe Scrolls (scribe.c); (step N7a) 7 Load Game, 8 Save Game, 9 Drop Character, 10 Quit Game (save.c). After any, while members
-   were marked or the party is to be drawn again, every block drawn again and every member's slots sorted. The answer:
-   1 the camp left (a rest cut short, a game loaded) */
+   block drawn again: here only the blocks that change, the others' pixels being the same); 0 Rest Party (CampLoop: 1,
+   monsters near, leaves the camp; else gNeedsRest cleared); 1 Memorize Spells and 2 Pray for Spells (SpellSlotScreen
+   on SelectPartyMember's pick); 6 Exit ("Your party needs to rest to gain spells." while gNeedsRest); (step N7b) 3
+   Scribe Scrolls (scribe.c); (step N7a) 7 Load Game, 8 Save Game, 9 Drop Character, 10 Quit Game (savef.c, select.c,
+   save.c). After any, while members were marked or the party is to be drawn again, every block drawn again and every
+   member's slots sorted. The answer: 1 the camp left (a rest cut short, a game loaded) */
 static const u8 ovl[1] = {23};
+static const u8 sovl[1] = {26};                 /* (step N9b) the saved game's files: bank 13, savef.c */
+
+/* LoadGame (ovl3:15B9): its files (savef.c), then the level loaded (LoadLevel: its pack, its slot), the kernel's
+   tables and options (r_sync), the carried item (SetMouseItem; with the mouse off it goes to the floor of the party's
+   cell, a quarter of the two in front: EOV3's gMouseDisabled branch), the view to draw. 1 loaded (the camp left), else
+   0, the camp's overlay read back */
+u8 r_load_game(void)
+{
+    s16 item;
+
+    k_camp(sovl);
+    if (!r_load_file()) {
+        k_camp(ovl);
+        return 0;
+    }
+    *K_CELL = (u16)G->hdr.partyCell;
+    *K_DIR = (u8)G->hdr.partyDir;
+    k_lstate(22, (u8)G->hdr.curLevel);
+    r_level((u8)G->hdr.curLevel);
+    r_sync();
+    item = G->hdr.mouseItem;
+    if (!r_mouse_off) {
+        r_set_mouse_item(item);
+    } else if (item != 0) {
+        r_put_floor(item);
+        r_post();
+    }
+    *K_VIEWDIRTY = 1;
+    return 1;
+}
+
+u8 r_save_game(void)
+{
+    u8 ok;
+
+    k_camp(sovl);
+    ok = r_save_file();
+    k_camp(ovl);
+    return ok;
+}
 
 u8 r_camp(u8 button)
 {
@@ -166,7 +207,7 @@ u8 r_camp(u8 button)
         }
     } else if (button == 7) {                   /* (step N7a) Load Game: "Are you sure you want to load a game?"; */
         if (r_ask(0x37)) {                      /* loaded, the camp left; else "Unable to load your saved game!" */
-            if (r_load_game(0)) {
+            if (r_load_game()) {
                 return 1;
             }
             r_box(0x10);

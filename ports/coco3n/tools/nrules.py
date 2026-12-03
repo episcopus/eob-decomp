@@ -42,18 +42,18 @@ PAGE = 0x2000
 BANKS = (
     ("com", 0x1F, 0x8000, ("dice", "kern", "campc", "gcampc", "gkeys", "gposx", "startc"), ("rcom", "pblit")),
     ("b1", 0x1E, 0x6000, ("party", "items", "sync", "gdata", "sound", "gsnd"), ()),   # (step N8a: sound, gsnd)
-    ("b2", 0x1D, 0x6000, ("names", "gnames", "inv", "camp", "gcamp"), ()),
-    ("b3", 0x1C, 0x6000, ("floor", "gfloor", "clock", "enter", "fly", "gfly", "face5"), ()),
-    ("b4", 0x1B, 0x6000, ("monst", "gmons", "mlevel", "face4"), ()),
+    ("b2", 0x1D, 0x6000, ("names", "gnames", "inv", "camp", "gcamp", "swap"), ()),
+    ("b3", 0x1C, 0x6000, ("floor", "gfloor", "clock", "enter", "fly", "gfly", "face5", "save"), ()),
+    ("b4", 0x1B, 0x6000, ("monst", "gmons", "mlevel", "face4", "sort", "drop"), ()),
     ("b5", 0x3E, 0x6000, ("slots", "gslots", "rest", "select"), ()),
     ("b6", 0x3B, 0x6000, ("combat", "flight", "gcombat"), ()),
     ("b7", 0x3C, 0x6000, ("spells", "gspell"), ()),
-    ("b8", 0x3D, 0x6000, ("spellhit", "gspell2", "flash", "gflash", "keys"), ()),
+    ("b8", 0x3D, 0x6000, ("spellhit", "gspell2", "flash", "gflash", "cursor"), ()),
     ("b9", 0x1A, 0x6000, ("script", "spellui"), ()),   # (step N7b: the spell panel from bank 2)
-    ("b10", 0x27, 0x6000, ("burst", "gburst", "wall", "gwall", "save", "scribe", "faces"), ()),
+    ("b10", 0x27, 0x6000, ("burst", "gburst", "wall", "gwall", "scribe", "faces", "keys", "mapkey"), ()),
     ("b11", 0x3E, 0x6000, ("tests", "stest"), ()),     # (step N7c0) the harness's checks: TESTS.BIN, read into $3E
     ("b12", 0x3E, 0x6000, ("panels", "gpanel"), ()),          # (step N7c1) the event panels: PANELS.BIN, into $3E
-    ("b13", 0x3E, 0x6000, ("ending", "gending"), ()),         # (step N7c4b) the ending: after bank 12 in PANELS.BIN
+    ("b13", 0x3E, 0x6000, ("ending", "gending", "savef"), ()),         # (step N7c4b) the ending: after bank 12 in PANELS.BIN
     ("b14", 0x00, 0x6000, ("title", "gtitle"), ("ttext",)),           # (step N7d1) the start: TITLE.BIN, read at the boot into
     ("b15", 0x01, 0x6000, ("chargen", "gchargen", "cptr"), ()),   # the level's pool (startc.c r_title); (step N7d2) its
     ("b16", 0x02, 0x6000, ("chargen2", "gchargen2"), ()),     # character creation, TITLE.BIN's second and third pages
@@ -991,7 +991,7 @@ def gkeys() -> str:
     out = ["/* gkeys.c: written by tools/nrules.py gdata from the game's files (do not edit, never commit) */\n"
            '#include "rules.h"\n\n']
     for name, nodes in (("g_k1b", nui.map_nodes()), ("g_k2b", nui.inventory_nodes()), ("g_k3b", nui.info_nodes_coco()),
-                        ("g_ksp", nui.spell_nodes()), ("g_k5", nui.target_nodes())):
+                        ("g_ksp", nui.spell_nodes()), ("g_k4", nui.swap_nodes()), ("g_k5", nui.target_nodes())):
         t = nui.node_table(nodes)
         rows = []
         for i, n in enumerate(nodes):

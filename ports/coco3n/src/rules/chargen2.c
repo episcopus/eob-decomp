@@ -269,9 +269,9 @@ static s8 c_free(s16 start, u8 female, s8 delta)
     return (s8)slot;
 }
 
-/* PickPortrait (ovl0:0A5E): four free faces at (B0h + 20h i, 42h). (Step N7d4) As the PC with a mouse (the CoCo's
-   game runs with it on, gMouseDisabled 0): no frame; LEFT and RIGHT (or the arrows' nodes) turn the faces by one, a
-   press on a face takes it, ENTER takes the second (pos's first value) */
+/* PickPortrait (ovl0:0A5E): four free faces at (B0h + 20h i, 42h). (Step N7d4) With the mouse on: no frame; LEFT and
+   RIGHT (or the arrows' nodes) turn the faces by one, a press on a face takes it, ENTER takes the second (pos's first
+   value). (Step N9b) With it off a frame round face pos, which LEFT and RIGHT move, the faces turned past the ends */
 static void c_portrait(void)
 {
     u8 m = (u8)CV->member;
@@ -300,6 +300,9 @@ static void c_portrait(void)
         do {
             c_animate();
             key = c_key(0x15, 6);
+            if (r_mouse_off) {
+                c_row_list((s8)(pos + 10));
+            }
             switch (key) {
             case 0x8003:
             case 0x8004:
@@ -327,10 +330,21 @@ static void c_portrait(void)
                 break;
             }
         } while (key == 0);
+        if (r_mouse_off) {
+            c_row_list(-1);
+        }
         if (key == 1) {
-            slot = c_free(slot - 1, CV->female, -1);
+            if (pos == 0 || !r_mouse_off) {
+                slot = c_free(slot - 1, CV->female, -1);
+            } else {
+                pos--;
+            }
         } else if (key == 2) {
-            slot = c_free(slot + 1, CV->female, 1);
+            if (pos == 3 || !r_mouse_off) {
+                slot = c_free(slot + 1, CV->female, 1);
+            } else {
+                pos++;
+            }
         } else if (key == 3) {
             cur = pos;
         }

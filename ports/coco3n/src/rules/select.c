@@ -125,3 +125,38 @@ s8 r_select_member(u8 message)
     return sel;
 }
 
+/* DropCharacter (ovl1:0000): a member (SelectPartyMember's pick, -1 none) dropped; one of the front four has the
+   reserve's record (5's, else 4's) moved into its place; the reserve's block left empty (the PC paints it 0Ch, then
+   RunCampMenu reloads PLAYFLD under the blocks: the blocks drawn again here, step N7c the emptied one's picture); the
+   first member selected (SelectCharacter(0)); the effects rearmed */
+void r_drop(s8 who)
+{
+    u8 *a, *b;
+    u8 slot, t;
+    u16 k;
+
+    if (who < 0 || !r_member_is(who, 1)) {
+        return;
+    }
+    r_remove_member((u8)who);
+    slot = (u8)who;
+    if (who < 4) {
+        slot = r_member_is(5, 1) ? 5 : 4;
+        a = (u8 *)&G->chars[slot];              /* SwapBlocks (through gScratchBuf) */
+        b = (u8 *)&G->chars[(u8)who];
+        for (k = 0; k < sizeof(struct CharRec); k++) {
+            t = a[k];
+            a[k] = b[k];
+            b[k] = t;
+        }
+    }
+    k_member(slot);
+    k_member((u8)who);
+    if (*K_SEL != 0) {                          /* SelectCharacter(0) (0D1C:003F); BuildList1's nodes are the */
+        t = *K_SEL;                             /* kernel's, the same for any party */
+        *K_SEL = 0;
+        k_member(t);
+        k_member(0);
+    }
+    r_rearm();
+}

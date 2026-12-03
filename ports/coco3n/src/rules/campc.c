@@ -1,11 +1,13 @@
 /* campc.c: the camp's screens' helpers in the common bank (step N5g), which every bank calls: the input the screens
    read (r_key, r_readkey, r_wait1: the CoCo's; the host build's are the PC's recorded calls), FindCarriedSlot
-   (0D1C:00F1), IsWearingRing (0D1C:0163), SortSpellSlots (0EF3:000E), DrawRowList (0D1C:0454); and their tables
+   (0D1C:00F1), IsWearingRing (0D1C:0163), DrawRowList (0D1C:0454); and their tables
    (gcampc.c). The screens themselves: camp.c */
 #include "rules.h"
 
 u8 r_marked;                                    /* gMembersMarkedDisabled (ds:FD98) */
-u8 r_mouse_off;                                 /* gMouseDisabled (ds:814A) */
+#ifdef RULES_HOST
+u8 r_mouse_off;                                 /* gMouseDisabled (ds:814A); on the CoCo the kernel's K_MOFF (rules.h) */
+#endif
 s16 r_cx, r_cy;                                 /* gCursorX, gCursorY */
 
 #ifndef RULES_HOST
@@ -19,8 +21,12 @@ s16 r_key(u8 menu)
     u16 key;
 
     p = c_input(1);
-    r_cx = (s16)*K_PX;
-    r_cy = (s16)*K_PY;
+    r_cx = 0;                                   /* (step N9b) with the mouse off, where the PC's has gCursorX and */
+    r_cy = 0;                                   /* gCursorY without a mouse driver: ScribeScrolls' hover looks anyway */
+    if (!r_mouse_off) {
+        r_cx = (s16)*K_PX;
+        r_cy = (s16)*K_PY;
+    }
     first = menu == 3 ? 0 : (menu == 4 ? 7 : (menu == 5 ? 15 : 17));
     last = menu == 3 ? 7 : (menu == 4 ? 15 : (menu == 5 ? 17 : 19));
     key = *K_KEY;                               /* (step N5b7) a key (src/kern/inv.asm pkey): a node whose key word */
@@ -99,41 +105,6 @@ u8 r_wearing(u8 who, s8 value)
         }
     }
     return 0;
-}
-
-/* SortSpellSlots (0EF3:000E): the ten rows of six from the mage's slots (the cleric's are the last five) each bubble
-   sorted: the ready spells first, then the spent (a negative), then the empty */
-static s16 weight(s8 v)
-{
-    if (v == 0) {
-        return 0x50;
-    }
-    if (v < 0) {
-        return (s16)(-v + 0x28);
-    }
-    return v;
-}
-
-void r_sort_spells(u8 who)
-{
-    s8 *row, t;
-    u8 i, j, swapped;
-
-    row = G->chars[who].mageSpells;
-    for (i = 0; i < 10; i++) {
-        do {
-            swapped = 0;
-            for (j = 0; j < 5; j++) {
-                if (weight(row[j]) > weight(row[j + 1])) {
-                    t = row[j];
-                    row[j] = row[j + 1];
-                    row[j + 1] = t;
-                    swapped = 1;
-                }
-            }
-        } while (swapped);
-        row += 6;
-    }
 }
 
 /* DrawRowList (0D1C:0454): the frame round member `index`'s block (gSelectFrameRects), its colours stepping each tick

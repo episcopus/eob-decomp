@@ -87,6 +87,8 @@ i_nz            EQU     $19FB           a digit written
 iinit   clr     i_mode
         clr     i_req
         clr     i_cur
+        lda     #$FF
+        sta     i_old
         rts
 
 * irest: the play screen's own pixels of the inventory's area on the screen u_scr (the blocks go over them),
@@ -216,7 +218,19 @@ idraw   lda     p_sel
         mul
         addd    #INV
         std     i_p
-        ldx     #I_BG                   INVENT's panel
+        ldb     i_old                   (step N9b) the cursor moved, nothing else (cursor.c r_cursor): SetActionRow's
+        incb                            two places alone
+        beq     @all
+        decb
+        lda     #$FF
+        sta     i_old
+        tfr     b,a
+        ldb     #1
+        lbsr    irow
+        lda     i_cur
+        ldb     #1
+        lbra    irow
+@all    ldx     #I_BG                   INVENT's panel
         lbsr    idec
         clr     u_solid                 DrawMemberPortrait at (B5h, 3): dead, or the portrait and below 1 hit
         ldx     b_p                     point the unconscious face (the invisible one's fill is gPanelMode 0's)
@@ -668,10 +682,14 @@ irow    sta     i_r2
         bne     @s
         ldb     #8
 @s      stb     i_sz
-        lda     #PANEL_HI
-        sta     u_pa
-        lda     #PANEL_SH
-        sta     u_pb
+        ldx     #PANEL_HI*256+PANEL_SH  (step N9b: the cursor's place, with the mouse off, has its frame in 0Fh)
+        tst     p_moff
+        beq     @nw
+        lda     i_r2
+        cmpa    i_cur
+        bne     @nw
+        ldx     #$0F0F
+@nw     stx     u_pa                    (u_pb after it)
         lda     #PANEL_FILL
         sta     u_pf
         clr     u_pnf

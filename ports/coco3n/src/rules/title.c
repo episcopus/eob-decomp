@@ -705,6 +705,11 @@ u8 t_title(void)
             do {
                 t_frame();
                 sel = t_update(6, R6_LEFT, R6_TOP, TS_LOAD, 0xFFFF);
+                if (TV->unhandled == KEY_M) {   /* (step N9b) the mouse off, or on again: the CoCo's own, the PC's is
+                                                   asked for by its command line (src/E07C8.C) */
+                    r_mouse_off = !r_mouse_off;
+                    TV->unhandled = 0;
+                }
             } while (sel == -1);
             H_TMAGIC = 0;
             if (sel != 0) {

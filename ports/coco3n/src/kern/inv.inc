@@ -5,6 +5,8 @@ I_QUIV          EQU     28
 i_mode          EQU     $19D0           gPanelMode: 0 the party blocks, 1 the inventory of p_sel, 2 its character information
 i_req           EQU     $19D1           1: the screen's right part to draw again (ptr.asm pdisp, or the harness)
 i_cur           EQU     $19D3           gCursorSlot
+i_old           EQU     $1FAF           (step N9b) the place the cursor left ($FF: the whole right part is to be drawn)
+p_moff          EQU     $1FAE           gMouseDisabled (step N9b: src/rules/rules.h r_mouse_off; 0 the mouse is on)
 H_PNL           EQU     $10F9           written for the harness: 1 while the right part is drawn, then 0
 INFO            EQU     $1F00           the party's character information: 6 of 26 bytes (tools/nui.py info_record):
 I_STATS         EQU     0               the six stats, the strength's percentile, the armour class, the race, the

@@ -99,14 +99,30 @@ static u8 force(s16 id, u8 slot)
     return 1;
 }
 
-/* WallNicheAction: the items in the wall (the cell's place 8) taken or put, the cell's script run for it (8, 4); the
-   keyboard's way (gMouseDisabled, the quiver's row) is N5b7c's */
+/* WallNicheAction: the items in the wall (the cell's place 8) taken or put, the cell's script run for it (8, 4); (step
+   N9b) with the mouse off and the cursor on the quiver, the first item of the niche into it when it is an arrow (type
+   10h), else back, last */
 static u8 niche(s16 id, u8 k)
 {
     s16 item;
 
     if (!clicked(k)) {
         return 0;
+    }
+    if (r_mouse_off && *K_ICUR == 16) {
+        item = r_remove_list(&r_heads[id], 8, -1);
+        if (G->items[item].type == 0x10) {
+            r_insert_list(&G->chars[*K_SEL].items[16], -2, item, 0);
+            k_inv(*K_SEL);
+        } else {
+            k_msg("You can't put that item there.\r");
+            r_insert_list(&r_heads[id], id, item, 8);
+            if (item != 0 && G->items[item].nextLink != item) {
+                r_heads[id] = G->items[item].nextLink;
+            }
+        }
+        r_post();
+        return 1;
     }
     item = r_get_item();
     if (item == 0) {

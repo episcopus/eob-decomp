@@ -299,9 +299,7 @@ loop    lbsr    vsync
         bra     loop
 @nc     tsta
         beq     @kb
-        lbsr    act
-        inc     K_VDIRTY                (step N6) the rules' pass first, MoveParty's scripts, then the one draw
-        lbsr    hand
+        bsr     mvact
 @kb     lda     #$7F                    column 7: SPACE (row 3)
         sta     $FF02
         lda     $FF00
@@ -319,6 +317,9 @@ loop    lbsr    vsync
         lda     #19
         sta     h_req
 @sp     lbsr    scan
+        ldb     $1EFD                   (step N9b) lists 4 and 5 have no moves (K_SMODE: a member being moved, the
+        cmpb    #4                      target's prompt)
+        bhs     @none
         lda     <keys
         beq     @none
         eora    <prev
@@ -330,14 +331,17 @@ loop    lbsr    vsync
         blo     @next
         lda     <keys
 @act    clr     <hold
-        lbsr    act
-        inc     K_VDIRTY                (step N6) as the PC's MoveParty: the cells' scripts before the view is drawn
-        lbsr    hand
+        bsr     mvact
         bra     @next
 @none   clr     <hold
 @next   lda     <keys
         sta     <prev
         lbra    loop
+
+* mvact: A = keys: act, then (step N6) the rules' pass first, MoveParty's scripts, before the view's one draw
+mvact   bsr     act
+        inc     K_VDIRTY
+        lbra    hand
 
 * act: A = keys; the first of them moves or turns the party, or changes the level (a message the harness
 * asked for printed first)

@@ -181,6 +181,11 @@ u16 c_pointer(void)
     u8 m5, m6, b, nw, y;
     u16 x;
 
+    if (r_mouse_off) {                          /* (step N9b) no mouse: the pointer off (t_key's key took it off), */
+        TV->px = 0;                             /* where no list's row or node is */
+        TV->py = 0;
+        return 0;
+    }
     m5 = (u8)(MMU5 & 0x3F);
     m6 = (u8)(MMU6 & 0x3F);
     if (!TV->pread) {                           /* (a first reading, then one taken: pinit's steady stick) */

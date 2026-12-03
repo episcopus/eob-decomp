@@ -1,18 +1,17 @@
-/* keys.c: the keys through the nodes (step N5b7, bank 8): src/E16A5.C DispatchNodeEvent's key path (16A5:00BD) and
+/* keys.c: the keys through the nodes (step N5b7, bank 10): src/E16A5.C DispatchNodeEvent's key path (16A5:00BD) and
    the callbacks as a key reaches them (src/E0ACD.C OpenInventory 0ACD:0034, SelectPrevMember 008C, SelectNextMember
    00EB: gMatchedNodeKey). The kernel leaves a key newly down, as the PC's key number (src/kern/inv.asm pkey: K_KEY);
    r_press hands it here. It is offered to the nodes of the list the screen has, as src/kern/ptr.asm walks them for a
-   press: list 5 alone (the target's prompt, K_SMODE 5); the spell panel's then the screen's (K_SMODE 1); list 3a
-   (list 3b's first 19 in the CoCo's order) while the character information is up with the panel; else 1b, 2b or 3b.
-   A node whose key word +06 is the key takes it as the left button's press, +08 as the right's, and its callback
-   runs; a nonzero answer ends the walk. The kernel's callbacks are done here on its state (gInventoryMember, gPanelMode
-   and the redraw it asks for, the camp asked for), the rules' own as r_press does them. The nodes reached are logged
-   for the harness as pdisp logs a press's (p_n, p_log). The tables: gkeys.c, in the common bank (tools/nrules.py gkeys) */
+   press: list 5 alone (the target's prompt, K_SMODE 5), or list 4 (a member being moved, 4); the spell panel's then
+   the screen's (K_SMODE 1); list 3a (list 3b's first 19 in the CoCo's order) while the character information is up
+   with the panel; else 1b, 2b or 3b. A node whose key word +06 is the key takes it as the left button's press, +08 as
+   the right's, and its callback runs; a nonzero answer ends the walk. The kernel's callbacks are done here on its
+   state (gInventoryMember, gPanelMode and the redraw it asks for, the camp asked for), the rules' own as r_press does
+   them. The nodes reached are logged for the harness as pdisp logs a press's (p_n, p_log). The tables: gkeys.c, in
+   the common bank (tools/nrules.py gkeys) */
 #include "rules.h"
 
 #ifndef RULES_HOST
-#define K_IREQ ((u8 *)0x19D1)
-#define K_ICUR ((u8 *)0x19D3)
 #define K_CREQ ((u8 *)0x1FA0)
 #define P_N ((u8 *)0x1B0A)
 #define P_LOG ((u8 *)0x1B0B)
@@ -31,7 +30,12 @@ static u8 act(u8 kind, u8 arg, u8 button)
 
     if (kind == 1) {                            /* SelectClickedMember: the member, if there is one */
         if (r_member_is((s8)arg, 1)) {
+            old = *K_SEL;                       /* (SelectCharacter: the hand cursor, with the mouse off) */
             *K_SEL = arg;
+            if (r_mouse_off && old != arg) {
+                k_member(old);
+                k_member(arg);
+            }
             return 0;
         }
         return 1;
@@ -77,6 +81,8 @@ static u8 act(u8 kind, u8 arg, u8 button)
     } else if (kind == 17) {
         *K_SMODE = r_sp_open;
         r_cast_on_target((s8)arg);
+    } else if (kind == 20) {
+        r_swap(arg);                            /* (step N9b) PickOrSwapMember, CancelMemberSwap */
     }
     return 1;                                   /* (3: the others, later steps': the walk ends) */
 }
@@ -104,13 +110,20 @@ void r_keypress(u16 key)
 
     *P_N = 0;
     mode = *K_IMODE;
-    if (*K_SMODE == 5) {
-        walk(g_k5, key, 0xFF, 0);
-        return;
+    if (*K_SMODE >= 4) {
+        if (walk(*K_SMODE == 4 ? g_k4 : g_k5, key, 0xFF, 0)) {
+            return;
+        }
+    } else {
+        if (*K_SMODE == 1 && mode != 2 && walk(g_ksp, key, 0xFF, 0)) {
+            return;
+        }
+        if (walk(mode == 0 ? g_k1b : (mode == 1 ? g_k2b : g_k3b), key, (*K_SMODE == 1 && mode == 2) ? 18 : 0xFF, 1)) {
+            return;
+        }
     }
-    if (*K_SMODE == 1 && mode != 2 && walk(g_ksp, key, 0xFF, 0)) {
-        return;
+    if (r_mouse_off && key < 0x100) {           /* (step N9b) HandleMapKey, the key no node took */
+        r_map_key((u8)key);
     }
-    walk(mode == 0 ? g_k1b : (mode == 1 ? g_k2b : g_k3b), key, (*K_SMODE == 1 && mode == 2) ? 18 : 0xFF, 1);
 }
 #endif

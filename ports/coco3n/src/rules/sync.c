@@ -87,6 +87,7 @@ void k_inv(u8 who)
         p[K_I_QUIV] = (u8)r_scan_list(rec->items[16], -1, -1, 1);
     }
     if (who == *K_SEL) {
+        *K_IOLD = 0xFF;                         /* (the whole right part, not the cursor alone: r_cur_row) */
         *K_UIMASK |= 0x80;
     }
 }

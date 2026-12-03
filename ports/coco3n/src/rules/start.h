@@ -34,6 +34,7 @@
 #define KEY_LAST2 0x67
 #define KEY_BREAK 0x6E
 #define KEY_B 0x32
+#define KEY_M 0x34
 #define SHADOW 0x0C                             /* DrawShadowText's (082C:0898) */
 
 /* g_tstr's strings (tools/nrules.py TITLE_STRS) */

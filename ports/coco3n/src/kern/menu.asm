@@ -8,8 +8,8 @@
 * (ptr.asm ptick, whose pdisp leaves a press here while c_on is set) and one pass of the PC's loop runs: the menu
 * asked for built; a press on a button flashes it and acts; else the selectable button under the pointer is the
 * one to light; then it is lit. The buttons that act: the Exits, Preferences, Game Options, and the tunes, the
-* sounds and the bar graphs (the blocks drawn again, n1.asm mpanel). The mouse (which would leave keyboard play) is
-* flashed and does nothing; since step N7a Load Game, Save Game, Drop Character and Quit Game are the rules'
+* sounds and the bar graphs (the blocks drawn again, n1.asm mpanel); since step N9b the mouse (p_moff: the pointer
+* off or on, the blocks drawn again for the hand cursor, and with it off no hover); since step N7a Load Game, Save Game, Drop Character and Quit Game are the rules'
 * (src/rules/camp.c, save.c), and since N7b Scribe Scrolls (scribe.c). On the way
 * out the option field goes back on both screens; n1.asm's camp then draws the view (DrawViewFrame). Since step
 * N5g Rest Party, Memorize Spells, Pray for Spells and the Camp menu's Exit are the rules' (src/rules/camp.c
@@ -44,6 +44,7 @@ shown           EQU     $8D             n1.asm's (the direct page): the screen o
 H_FRAMES        EQU     $F6             and the vertical syncs seen (word)
 p_x             EQU     $1B00           ptr.asm's: the pointer
 p_y             EQU     $1B02
+p_lat           EQU     $1ED3           the presses the irq keeps
 u_x             EQU     $1030           ui.asm's
 u_y             EQU     $1032
 u_col           EQU     $1036
@@ -180,7 +181,9 @@ mpass   lda     c_next
         cmpa    m_ky
         beq     @end
 @hk     clr     m_kp
-@hm     lda     #1
+@hm     lda     p_moff                  (step N9b: none with the mouse off)
+        bne     @end
+        inca
         sta     m_hov
         lbsr    hit
         cmpa    #$FF
@@ -348,12 +351,19 @@ act     lda     m_i
         cmpa    #13
         beq     @so
         cmpa    #14                     the bar graphs, and the blocks again
-        bne     @x
+        bne     @mo
         lda     P_BARS
         eora    #1
         sta     P_BARS
-        lbsr    mpanel
+@bl     lbsr    mpanel
         bra     @pr
+@mo     cmpa    #15                     (step N9b) the mouse, and the blocks again (the hand cursor)
+        bne     @x
+        lbsr    pshoff
+        com     p_moff
+        lbsr    pshon
+        clr     p_lat
+        bra     @bl
 @tu     lda     #1
         bra     @tg
 @so     lda     #2
@@ -631,9 +641,12 @@ nodes   cmpa    #$FF
         ldy     8,x
         lda     5,x
         beq     @s
-        cmpa    #4                      the mouse: on (keyboard play is not done)
+        cmpa    #4                      4 the mouse (step N9b)
+        bne     @b3
+        tst     p_moff
         beq     @s
-        cmpa    #3
+        bra     @off
+@b3     cmpa    #3
         bne     @tp
         tst     P_BARS
         bne     @s

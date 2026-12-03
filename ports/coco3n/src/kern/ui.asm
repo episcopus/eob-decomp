@@ -84,6 +84,7 @@ u_pb            EQU     $1050
 u_pf            EQU     $1051
 u_pnf           EQU     $1052           1: no fill
 * the block (umember)
+p_sel           EQU     $1B08           ptr.asm's: gInventoryMember
 b_who           EQU     $1053
 b_p             EQU     $1054           word: the member's record
 b_x             EQU     $1056           word: the block's left on screen
@@ -820,7 +821,7 @@ umember sta     H_UI                    (for the harness: a block starts)
         sta     u_col
         ldx     #sswap
 @nm     lbsr    utext
-        lbsr    uport
+        bsr     uport
         clr     b_hand
         lbsr    uhand
         inc     b_hand
@@ -829,7 +830,7 @@ umember sta     H_UI                    (for the harness: a block starts)
         lbsr    uframe
         ldx     b_p                     the last damage: gThrownIcon3 and the number
         ldb     P_DMG,x
-        lble    @x
+        ble     @x
         lbsr    itoa
         stb     b_len
         ldd     b_x
@@ -859,9 +860,11 @@ umember sta     H_UI                    (for the harness: a block starts)
         ldx     #u_buf
         lbsr    utext
 @x      rts
+        SECTION cpage                   (step N9b: two pieces of data in the constant page, the program's being full)
 mblocky FCB     2,54,106
 sswap   FCC     "Swapping"
         FCB     0
+        SECTION code
 
 * uport: DrawMemberPortrait (1547:0544) at (x, y + 9): dead, invisible (filled in 0Ch), or the portrait
 * and, at hit points below 1, the unconscious icon over it
@@ -904,7 +907,8 @@ uport   ldd     b_x
 
 * uhand: DrawHandSlot (1547:07E7) for hand b_hand at (x + 32, y + 9 + 16 * hand): the panel, then the
 * last action's label, or the item's icon (or the empty hand's) and the shade when the hand cannot act.
-* (gMouseDisabled's cursor frame is not drawn: N4c)
+* With the mouse off (step N9b) the selected member's hand under the cursor has the panel's frame in 0Fh (DrawRect over
+* it)
 uhand   ldd     b_x
         addd    #32
         std     b_hx
@@ -916,10 +920,17 @@ uhand   ldd     b_x
         adda    b_y
         adda    #9
         sta     b_hy
-        lda     #PANEL_HI
-        sta     u_pa
-        lda     #PANEL_SH
-        sta     u_pb
+        ldx     #PANEL_HI*256+PANEL_SH
+        tst     p_moff
+        beq     @pn
+        lda     b_who
+        cmpa    p_sel
+        bne     @pn
+        lda     b_hand
+        cmpa    i_cur
+        bne     @pn
+        ldx     #$0F0F
+@pn     stx     u_pa                    (u_pb after it)
         lda     #PANEL_FILL
         sta     u_pf
         clr     u_pnf

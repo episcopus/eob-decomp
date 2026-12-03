@@ -140,9 +140,11 @@ place   lda     p_jy
         rts
 
 * ptick: a frame: the pointer moved to where the stick is, a press offered to the nodes. A = the move's
-* key bits (0 none). A press the irq kept (p_lat: made while the rules ran) is taken where the pointer was drawn
-* then, the stick read at the next look
-ptick   tst     p_lat
+* key bits (0 none). With the mouse off nothing is read but the keys. A press the irq kept (p_lat: made while the
+* rules ran) is taken where the pointer was drawn then, the stick read at the next look
+ptick   tst     p_moff                  (step N9b) the mouse off (gMouseDisabled): keys alone
+        bne     @kb
+        tst     p_lat
         bne     @bt
         bsr     stick
         bsr     place
@@ -170,7 +172,7 @@ ptick   tst     p_lat
         bne     @l
         bitb    #2
         bne     pdisp
-        jmp     kkey                    no press: a key (step N5b7, src/kern/n1.asm kkey, inv.asm pkey)
+@kb     jmp     kkey                    no press: a key (step N5b7, src/kern/n1.asm kkey, inv.asm pkey)
 @l      ldb     #1
         bra     pdisp
 
@@ -230,7 +232,8 @@ adc     clr     ,-s
         lsra
         rts
 
-K_SMODE         EQU     $1EFD           (step N5f) the rules' spell panel's nodes: 1 its, 5 the target's (rules.h)
+K_SMODE         EQU     $1EFD           (step N5f) the rules' nodes: 1 the spell panel's, 4 a member's being moved (N9b),
+*                                       5 the target's (rules.h)
 * pdisp: B = the press (1 the left button, 2 the right) at the pointer, offered to the screen's nodes in
 * order: list 1b's (U_NODES) on the map screen, list 2b's (I_NODES, in the inventory's page, which bank maps
 * at $4000) while the inventory is up, list 3b's (I_NODES3) on the character information (while the camp menu is
@@ -243,21 +246,23 @@ pdisp   stb     p_c
         tst     c_on                    the camp menu's loop up (menu.asm): the press is its
         beq     @g0
         stb     c_prs
-        clra
-        lbra    @end
+        lbra    @st
 @g0     lda     K_SMODE                 (step N5f) the spell panel up: its fourteen nodes first (list 1a's, and
         beq     @go                     list 2a's, whose two key nodes no press reaches), or the target's prompt:
-        cmpa    #1                      list 5 alone (the rules' K_SMODE); with the character information up,
+        cmpa    #1                      list 5 alone, or a member being moved: list 4 (K_SMODE); with the character information up,
         bne     @t                      none of them: list 3a
         ldb     i_mode
         cmpb    #2
         beq     @go
 @t      ldx     #I_NSP
         ldb     #14
-        cmpa    #5
-        bne     @s1
-        ldx     #I_N5
+        cmpa    #4
+        blo     @s1
+        ldx     #I_N4                   (step N9b)
         ldb     #7
+        cmpa    #4
+        beq     @s1
+        ldx     #I_N5
 @s1     stb     p_cnt
 @sp     lda     6,x
         anda    p_c
@@ -279,10 +284,9 @@ pdisp   stb     p_c
         dec     p_cnt
         bne     @sp
         lda     K_SMODE
-        cmpa    #5
-        bne     @go
-        clra
-        lbra    @end
+        cmpa    #1
+        beq     @go
+        lbra    @st
 @go     ldx     #U_NODES
         lda     #NNODES
         ldb     i_mode
@@ -435,11 +439,12 @@ pidx    ldx     #p_ra
         ldx     #p_rb
 @a      rts
 
-* pon: A = a screen: the pointer drawn on it at p_x, p_y (nothing if it is there already), what it covers
-* saved first
+* pon: A = a screen: the pointer drawn on it at p_x, p_y (nothing if it is there already, or with the mouse off), what it
+* covers saved first
 pon     sta     u_scr
         bsr     pidx
-        tst     ,x
+        lda     ,x
+        ora     p_moff                  (step N9b) none with the mouse off
         lbne    @x
         lbsr    uion
         inc     ,x

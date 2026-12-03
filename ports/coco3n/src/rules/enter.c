@@ -7,6 +7,10 @@
    then the message window chosen (SetTextWindow(7)). And (step N5c) the clock: at 1 (so the effects due at 0 run at
    the first pass, as the PC's first pass after a load runs them: the food's first point among them), the effects'
    table as the PC's data has it, the members' timers from the save's ticks left (AdvanceCharTimers) */
+#ifndef RULES_HOST
+static const u8 sovl[1] = {26};
+#endif
+
 void r_enter(void)
 {
 #ifndef RULES_HOST
@@ -18,7 +22,8 @@ void r_enter(void)
         v = (u8)(b ^ 0x80);
         K_SWAP[b] = (u8)(((u16)v << 4) | (v >> 4));
     }
-    r_levels_from_save();                       /* (step N7a) the saved levels back in LEVELS.TMP (save.c) */
+    k_camp(sovl);                               /* (step N9b: savef.c is in bank 13, read into $3E) */
+    r_levels_from_save();                       /* (step N7a) the saved levels back in LEVELS.TMP (savef.c) */
     r_w9col = 3;                                /* (step N7c1) text window 9 as the PC's data has it (gRegions[9]) */
     r_party_boot();                             /* (step N7c3) the faces' storages (faces.c) */
     r_w9a1 = 0x0F;
@@ -31,7 +36,9 @@ void r_enter(void)
     r_fx_init();
     r_advance_timers();
     r_sync();
-    r_set_mouse_item(G->hdr.mouseItem);
+    if (!r_mouse_off) {
+        r_set_mouse_item(G->hdr.mouseItem);
+    }
     r_level(*K_LEVEL);                          /* (LoadLevel: the cells' lists, step N5b6; the monsters, N5d) */
     r_textwin = 7;
     *K_VIEWDIRTY = 0;                           /* (the kernel draws the first view next; its RAM is not cleared) */

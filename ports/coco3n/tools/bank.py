@@ -9,7 +9,7 @@ uion), and the inventory's (src/kern/inv.asm, section uicode) at $4000, where n1
 (PHYS_UIC). boot1 would load every segment of GAME.BIN where the CPU's map puts it at boot, so this takes the
 segments between $2000 and $5FFF out of GAME.BIN and writes them into START.IMG's blocks (tools/nbake.py
 image: a header sector, the count and each block's physical number, then 16 sectors a block). The data
-page's tables end below $3800 and the inventory's data starts at $4900 (tools/nui.py INV_DATA); the bytes
+page's tables end below $3800 and the inventory's data starts at $48C0 (tools/nui.py INV_DATA); the bytes
 under the code must be zero before. Each PP:AAAA=FILE (step N5a) is one of the rules' banks, physical block PP
 mapped at AAAA while the rules run (src/rules/rules.inc), its binary split by tools/nrules.py map from the rules'
 one link: every segment of it goes to that block, none elsewhere.
@@ -24,7 +24,7 @@ PAGE = 8192
 # (two banks share the CPU's $4000: the inventory's page and, from step N4f, the camp menu's, PHYS_MENU, whose code
 # is linked at $5340 above its data (step N7b; $5400 before N7a), src/kern/menu.asm; a segment goes to the bank whose
 # code range holds it; from step N5h the effects' page, PHYS_FX, the last of the interface's shapes, its code at $4900 to $4FFF: src/kern/fx.asm)
-BANKS = ((0x2A, 0x2000, 0x3800, 0x4000), (0x29, 0x4000, 0x4000, 0x4900), (0x28, 0x4000, 0x5340, 0x6000),
+BANKS = ((0x2A, 0x2000, 0x3800, 0x4000), (0x29, 0x4000, 0x4000, 0x48C0), (0x28, 0x4000, 0x5340, 0x6000),
          (0x2F, 0x4000, 0x4900, 0x5000))
 
 

@@ -152,8 +152,12 @@ void k_view(u8 frames)
 void r_press(u8 kind, u8 slot, u8 y, u8 button)
 {
     u16 key;
+    static u8 last_dir;                         /* (step N9b) TurnLeft and TurnRight (0ACD:0593, 056C: the kernel's) */
 
     r_clock();
+    if (*K_DIR != last_dir) {
+        r_pick_pos = 0xFF;
+    }
     if ((s16)*K_CELL != r_party_cell) {
 #ifndef RULES_HOST
         if (*H_PLACE) {                         /* (the harness set the place: no step, no script) */
@@ -191,6 +195,8 @@ void r_press(u8 kind, u8 slot, u8 y, u8 button)
         r_click_view(button);                   /* (step N6d) ClickWallAhead, a press on the view */
     } else if (kind == 19) {
         r_activate_wall();                      /* SPACE: ActivateWallAhead */
+    } else if (kind == 20) {
+        r_swap(slot);                           /* (step N9b) PickOrSwapMember; 0FFh CancelMemberSwap */
     }
 #ifndef RULES_HOST
     key = *K_KEY;                               /* (step N5b7) a key the kernel read: through the nodes */
@@ -216,6 +222,7 @@ void r_press(u8 kind, u8 slot, u8 y, u8 button)
         r_fpost();                              /* (step N5h) the things in flight posted for the next view */
     }
 #endif
+    last_dir = *K_DIR;
 }
 
 /* (step N5h) a thing flies */

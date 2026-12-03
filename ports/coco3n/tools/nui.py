@@ -329,6 +329,8 @@ class Game:
     def __init__(self, lv, save: bytes):
         self.members = [Member(save[243 * i:243 * (i + 1)]) for i in range(6)]
         self.level, self.cell, self.facing = struct.unpack_from("<3H", save, 0x5B2)
+        for i, m in enumerate(self.members):
+            m.face = i                     # (step N9b) its picture, which goes with it when the members change places
         self.spell_flags = save[0x5BC]
         self.items = [save[0x5F2 + 14 * i:0x5F2 + 14 * (i + 1)] for i in range(500)]
         self.tunes_on, self.sound_on, self.bar_graphs_on = save[0x80EA:0x80ED]
@@ -770,7 +772,7 @@ def draw_member_portrait(pg: Page, g: Game, pics: Pictures, who: int):
     if m.effect_flags & 4 and g.panel_mode == 0:
         fill(pg, x, y, x + 0x1F, y + 0x1F, 0xC)
         return
-    shape(pg, pics.portraits[who], x, y)
+    shape(pg, pics.portraits[m.face], x, y)
     if m.hp < 1:
         shape(pg, pics.unconscious, x, y)
 
@@ -1287,7 +1289,9 @@ CALLBACKS = {(0x122E, 0x0933): "view", (0x0ACD, 0x078C): "select", (0x2102, 0x00
              # and list 3b's (step N4e): the spell menu's, whose callbacks cast (N5)
              (0x0EF3, 0x25BD): "level", (0x0EF3, 0x2929): "list", (0x0EF3, 0x2541): "unpanel",
              # and list 5's (step N5f): the target's prompt
-             (0x0EF3, 0x08CF): "target"}
+             (0x0EF3, 0x08CF): "target",
+             # and list 4's (step N9b): a member being moved
+             (0x0ACD, 0x0393): "unswap"}
 MOVE_BITS = {"UP": 0x01, "DOWN": 0x02, "LEFT": 0x04, "RIGHT": 0x08, "F1": 0x10, "F2": 0x20}   # src/kern/n1.asm's keys
 NODE_INACTIVE, NODE_LEFT_PRESS, NODE_RIGHT_PRESS = 0x0008, 0x0100, 0x1000   # src/EOB.H (NODE_FLAG_OFF_5E1C, 5E1E)
 
@@ -1383,16 +1387,39 @@ def target_nodes():
     return map_nodes(0x5462, 7)
 
 
+def swap_nodes():
+    """(step N9b) list 4 (gTable4, ds:5446): the six name strips (a right press, the keys 170h to 175h) and
+    CancelMemberSwap's, the party's side of the screen (6Eh), while a member is being moved"""
+    return map_nodes(0x5446, 7)
+
+
 def screen_nodes(g: Game):
     """the list the screen has: 1b on the map screen, 2b while the inventory is up, 3b the character information (in
     the CoCo's order: info_nodes_coco); with the spell panel up (g.spell_panel 1), 3a (3b's first 19); with 1b or
     2b src/kern/ptr.asm walks the panel's fourteen first (lists 1a and 2a: their two key nodes no press reaches, and
     no node of the panel meets one of the screen's), a press on one the rules' (N5f), so a click the model takes
-    reaches none of them (n1check.py checks)"""
+    reaches none of them (n1check.py checks); (step N9b) list 4 while a member is being moved, whose nodes the CoCo
+    does not log"""
+    if g.moving_member != -1:
+        return swap_nodes()
     nodes = {1: inventory_nodes, 2: info_nodes_coco}.get(g.panel_mode, map_nodes)()
     if getattr(g, "spell_panel", 0) == 1 and g.panel_mode == 2:     # (list 3a: the spell panel up, gFlag)
         return nodes[:19]
     return nodes
+
+
+def swap_members(g: Game, n: Node):
+    """(step N9b) PickOrSwapMember (0ACD:0264), CancelMemberSwap (0393): a member picked up, or it and this one changed
+    over (the whole records), this place's selected; or put back. RearmCharEffects is the clock's (not modelled)"""
+    if n.callback == "unswap":
+        g.moving_member = -1
+    elif member_is(g, n.slot, 1):
+        old = g.moving_member
+        if old == -1:
+            g.moving_member = n.slot
+        else:
+            g.members[old], g.members[n.slot] = g.members[n.slot], g.members[old]
+            g.moving_member, g.inventory_member = -1, n.slot
 
 
 def wall_ahead_handler(lv, cell: int, d: int) -> int:
@@ -1418,10 +1445,12 @@ def dispatch_click(nodes, g: Game, x: int, y: int, button: int, handler: int = 0
     information (gPanelMode 2, list 3b), whose spell menu nodes are refused here (they cast, N5)"""
     bit = NODE_LEFT_PRESS if button == 1 else NODE_RIGHT_PRESS
     calls, move = [], None
+    moving = g.moving_member != -1          # (list 4: not logged)
     for i, n in enumerate(nodes):
         if n.flags & NODE_INACTIVE or not n.flags & bit or not n.hit(x, y):
             continue
-        calls.append(i)
+        if not moving:
+            calls.append(i)
         cb = n.callback
         if cb == "view":
             if handler:
@@ -1473,6 +1502,9 @@ def dispatch_click(nodes, g: Game, x: int, y: int, button: int, handler: int = 0
         elif cb == "eat":
             r = n.key                       # FeedInventoryMember (0ACD:08D1), step N5b5
             eat(g)
+        elif cb in ("swap", "unswap"):
+            r = n.key                       # (step N9b)
+            swap_members(g, n)
         else:
             r = n.key
             if cb in MOVE_BITS:
@@ -1504,6 +1536,7 @@ def dispatch_key(nodes, g: Game, key: int, lim: int = 255):
     choose the member the key names, the second not when there is none); a nonzero answer ends the walk. Returns the
     nodes called. src/rules/keys.c is the CoCo's"""
     calls = []
+    moving = g.moving_member != -1
     for i, n in enumerate(nodes):
         if i > lim:
             break
@@ -1515,7 +1548,8 @@ def dispatch_key(nodes, g: Game, key: int, lim: int = 255):
             button = 2
         else:
             continue
-        calls.append(i)
+        if not moving:
+            calls.append(i)
         cb = n.callback
         if cb == "select":
             r = 0 if member_is(g, n.slot, 1) else 1
@@ -1540,11 +1574,88 @@ def dispatch_key(nodes, g: Game, key: int, lim: int = 255):
             camp_open(g)
         elif cb in ("level", "list", "unpanel", "target"):
             raise NotImplementedError("nui: a key on the spell menu's node %d (it casts: step N5)" % i)
+        elif cb in ("swap", "unswap"):
+            r = n.key
+            swap_members(g, n)
         else:
             r = n.key
         if r:
-            break
+            return calls
+    if g.mouse_disabled and key < 0x100:
+        map_key(g, key)
     return calls
+
+
+# ---- the keyboard mode (step N9b): HandleMapKey (0ACD:0D9D) with the mouse off, src/rules/mapkey.c and cursor.c
+
+SLOT_NEIGHBOURS = tuple(_DG[0x36D0:0x36D0 + 108])          # gSlotNeighbours: the place up, right, down, left of each
+FRONT_POS = tuple(_DG[0x373C:0x373C + 8])                  # gFrontPosByDir
+
+
+def move_cursor(g: Game, d: int):
+    """MoveKeyCursor (0ACD:0A34): MoveHandCursor (091C) on the party screen, SetActionRow (09EF) on the inventory"""
+    who = g.inventory_member
+    if g.panel_mode == 1:
+        g.cursor_slot = SLOT_NEIGHBOURS[4 * g.cursor_slot + d]
+    elif d & 1:
+        if member_is(g, who, 1):            # (QUIRK: the place left is the one tested)
+            g.inventory_member = who ^ 1
+    elif (d == 0) == (g.cursor_slot != 0):
+        g.cursor_slot = int(d != 0)
+    else:
+        while True:
+            who = (who + (-2 if d == 0 else 2)) % 6
+            if member_is(g, who, 1):
+                break
+        g.inventory_member, g.cursor_slot = who, int(d == 0)
+
+
+def put_down(g: Game):
+    """MoveListItem (0ACD:0A61) with thrown 0: the item under the cursor to the floor at the member's side of the front
+    of the cell (g.floor, g.cell, g.dir), its place emptied"""
+    m = g.members[g.inventory_member]
+    if g.cursor_slot == QUIVER:
+        raise NotImplementedError("nui: the quiver's list in the model")
+    item = m.items[g.cursor_slot]
+    if item and not g.items[item][2] & 0x20:
+        g.floor.insert(g.cell, item, FRONT_POS[2 * g.dir + (g.inventory_member & 1)])
+        m.items[g.cursor_slot] = 0
+        g.dirty, g.pick_pos = True, 0xFF
+    armour_class(g, g.inventory_member)
+
+
+def pick_up(g: Game):
+    """PickListItem (0ACD:0BA6) from a fresh start, the place under the cursor empty: the first item of the floor's
+    quarters in view"""
+    if getattr(g, "pick_pos", 0) != 0xFF or g.cursor_slot == QUIVER or g.members[g.inventory_member].items[g.cursor_slot]:
+        raise NotImplementedError("nui: PickListItem but from a fresh start with an empty place")
+    for pos in range(4):
+        cell = g.cell if pos < 2 else (g.cell + STEP_OFFSET[g.dir]) & 1023
+        item = g.floor.remove(cell, SLOT_KIND[g.dir][pos])
+        if item:
+            g.pick_pos = pos
+            if not can_place(g, item, g.inventory_member, g.cursor_slot):
+                raise NotImplementedError("nui: PickListItem's item refused")
+            g.msgs.append(item_name(g, item) + b" taken.\r")
+            g.members[g.inventory_member].items[g.cursor_slot] = item
+            g.dirty = True
+            break
+    armour_class(g, g.inventory_member)
+
+
+def map_key(g: Game, key: int):
+    """HandleMapKey's keys the MAME check presses: W, S, Z, A the cursor, D an item put down, G one picked up (the
+    others, M, U and T: Level D's, tools/nlevd.py)"""
+    if g.panel_mode == 2 and key != 0x34:
+        return
+    if key in (0x12, 0x20, 0x2E, 0x1F):
+        move_cursor(g, (0x12, 0x20, 0x2E, 0x1F).index(key))
+    elif key == 0x21:
+        put_down(g)
+    elif key == 0x23:
+        pick_up(g)
+    elif key in (0x34, 0x17, 0x15):
+        raise NotImplementedError("nui: HandleMapKey's key %02Xh" % key)
 
 
 # ---- the camp menu (step N4f): RunCampMenu (ovl1:1ACD) and the button lists it builds, src/EOV1.C
@@ -1697,8 +1808,8 @@ def camp_pass(g: Game, x: int, y: int, press: bool = False, key: int = 0):
     button flashes it and acts; else the selectable button under the pointer is the one to light; then it is
     lit (the one lit before let go, plainly). The buttons that act here: the menus' Exits, Preferences, Game
     Options, and the Preferences' tunes, sounds and bar graphs; (step N5g) Rest Party when there is nothing to rest for
-    (camp_rest). Memorize and Pray (the rules' screens, src/rules/slots.c) are not modelled; the others (scrolls, load,
-    save, drop, quit: step N7; the mouse, which would leave keyboard play, not yet done) are flashed and do nothing"""
+    (camp_rest). Memorize and Pray (the rules' screens, src/rules/slots.c) are not modelled; (step N9b) the mouse
+    (gMouseDisabled); the others (scrolls, load, save, drop, quit: step N7) are flashed and do nothing"""
     c = g.camp
     if c.next != -1:
         build_menu(g, c.next)
@@ -1708,10 +1819,10 @@ def camp_pass(g: Game, x: int, y: int, press: bool = False, key: int = 0):
     hit = None
     defs = camp_tables()[1]
     if press:
-        c.key_at = None
+        g.key_at = None
         hit = next((i for i in menu_buttons(c.cur) if defs[i].hit(x, y)), None)
     elif key:                                   # (step N5b7) a key, src/kern/menu.asm mkey
-        c.key_at = (x, y)
+        g.key_at = (x, y)
         hit = next((i for i in menu_buttons(c.cur) if defs[i].key and key in (defs[i].key, defs[i].key + 0x100)),
                    None)
         k = key & 0xFF
@@ -1756,8 +1867,12 @@ def camp_pass(g: Game, x: int, y: int, press: bool = False, key: int = 0):
         elif hit == 14:
             g.bar_graphs_on = int(not g.bar_graphs_on)
             c.next = MENU_PREFS
-    elif not key and getattr(c, "key_at", None) != (x, y):
-        c.key_at = None                         # (the hover waits for the pointer to move after a key)
+        elif hit == 15:
+            g.mouse_disabled = int(not g.mouse_disabled)    # (step N9b)
+            c.next = MENU_PREFS
+    elif not key and getattr(g, "key_at", None) != (x, y):
+        g.key_at = None                         # (the hover waits for the pointer to move after a key, m_kp: the
+                                                # camp left and opened again too)
         for i in menu_buttons(c.cur):
             d = defs[i]
             if not g.mouse_disabled and d.flags & 2 and d.over(x, y):
@@ -1810,14 +1925,15 @@ def node_table(nodes) -> bytes:
     and 12 the eat box (FeedInventoryMember); from N5b6 13 the floor (ClickFloorItem, the slot); from N5f the spell
     panel's 14 a level (SelectSpellLevel), 15 a row (HandleSpellList), 16 RedrawPartyPanel, 17 the target
     (CastSpellOnTarget, the slot, 0FFh ABORT); from N6d the view is 18 (ClickWallAhead: the rules take it, the walk
-    ended here, src/rules/wall.c r_click_view going on to the floor's nodes)"""
+    ended here, src/rules/wall.c r_click_view going on to the floor's nodes); from N9b 20 a member's name
+    (PickOrSwapMember, the slot, or 0FFh CancelMemberSwap)"""
     out = b""
     for n in nodes:
         mask = 0 if n.flags & NODE_INACTIVE else (1 if n.flags & NODE_LEFT_PRESS else 0) | (2 if n.flags & NODE_RIGHT_PRESS else 0)
         kind, arg = {"view": (18, 0), "select": (1, n.slot), "inventory": (4, n.slot), "next": (5, 0), "prev": (6, 0),
                      "close": (7, 0), "info": (8, 0), "camp": (9, 0), "hand": (10, n.slot), "slot": (11, n.slot), "eat": (12, 0),
                      "floor": (13, n.slot), "level": (14, n.slot), "list": (15, n.slot), "unpanel": (16, 0),
-                     "target": (17, n.slot & 0xFF)}.get(n.callback, (3, 0))
+                     "target": (17, n.slot & 0xFF), "swap": (20, n.slot), "unswap": (20, 0xFF)}.get(n.callback, (3, 0))
         if n.callback in MOVE_BITS:
             kind, arg = 2, MOVE_BITS[n.callback]
         out += struct.pack(">HHBBBBB", n.x, n.x + n.w, n.y, n.y + n.h, mask, kind, arg)
@@ -1865,7 +1981,7 @@ CODE_AT = 0x3800             # the data page's last 2 KB: the interface's banked
 MEMBER = 32                  # a member's record in the program's party table (src/kern/ui.asm P_ fields)
 NO_ITEM = 0xFF
 PHYS_UIC = 0x29              # the inventory's page (step N4d): its code at $4000 (src/kern/inv.asm), its data from INV_DATA
-INV_DATA = 0x4900            # (the window's eighth block, which no level uses: tools/nbake.py WIN_MAX is 5)
+INV_DATA = 0x48C0            # (the window's eighth block, which no level uses: tools/nbake.py WIN_MAX is 5)
 FX_PAGE = 4                  # (step N5h) the last shape page (PHYS_UI + 5, $2F) holds the effects' code (src/kern/fx.asm)
 FX_CODE, FX_END = 0x4900, 0x5000   # at $4900 to $4FFF, which no shape takes (tools/bank.py puts the code there)
 INV_REC = 32                 # a member's inventory in the program's table (src/kern/inv.asm I_ fields)
@@ -2075,6 +2191,7 @@ def ui_bake(lv, save: bytes, top, bottom, view, play: bytes, screen: bytes):
     check_lists()
     raw(5, "I_NSP", node_table(spell_nodes()))
     raw(5, "I_N5", node_table(target_nodes()))
+    raw(5, "I_N4", node_table(swap_nodes()))
     sym["NNODES3"] = 32
     raw(5, "I_CSLOT", bytes(v & 0xFF for v in CLASS_SLOTS))
     for name, names in (("I_NSTAT", STAT_NAMES), ("I_NRACE", RACE_NAMES), ("I_NCLASS", CLASS_NAMES),

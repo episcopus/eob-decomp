@@ -99,7 +99,7 @@ static const char s_there[] = "You cant put that item there.\r";
 /* CanPlaceItemInSlot: whether `item` may go to place `row` of the member: the armour's place (17) only for armour
    the class may wear ("<name> can't wear that type of armor."), never over an item whose flags have 20h, and only
    where the place takes the item's kind (the type's slot mask, its whole word here, against gSlotItemMask) */
-static u8 can_place(s16 item, u8 who, u8 row)
+u8 r_can_place(s16 item, u8 who, u8 row)
 {
     u16 mask;
 
@@ -136,7 +136,7 @@ void r_click_slot(u8 slot)
     who = *K_SEL;
     saved = G->chars[who].items[slot];
     item = r_get_item();
-    if (!can_place(item, who, slot)) {
+    if (!r_can_place(item, who, slot)) {
         return;
     }
     if (slot != 16) {

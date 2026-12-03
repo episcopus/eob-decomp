@@ -46,8 +46,8 @@ _k_msg  ldx     2,s
         beq     @e
         cmpy    #K_MBUF+63
         blo     @c
-        clr     ,y
-@e      ldx     #K_MBUF
+@e      clr     ,y                      (and the byte after its end: a colour code whose colour is 0, script.c's
+        ldx     #K_MBUF                 ShowTextOp, takes the end for it)
         ldy     #umsg
         jmp     kserv
 
@@ -125,6 +125,7 @@ calib   ldx     #0                      the direct page below ide.asm's
 @z      clr     ,x+
         cmpx    #$78
         blo     @z
+        clr     K_MOFF                  (step N9b) the mouse on (gMouseDisabled)
         lda     #$7C                    the GIME's interrupts on (the CPU's masked), polled
         sta     $FF90
         clr     $FF91                   the timer counts lines
