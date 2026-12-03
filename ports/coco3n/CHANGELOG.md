@@ -6,6 +6,16 @@ is added or changed, the third for fixes (`docs/VERSIONING.md`).
 
 ## Unreleased
 
+### Added
+- Play without a mouse or joystick, as on the PC: "Mouse is OFF" in the camp's Preferences, or M on the title screen. A white
+  frame marks one hand of one member: W, S, Z and A move it, U uses the item there, D drops it, T throws it, G picks one
+  up, M works the wall ahead.
+- The party's members change places: the right button on a name, then on another; or SHIFT and ALT with 1 to 6. BREAK
+  puts the member back.
+
+### Fixed
+- A level's messages ("Fallen rocks block the way.") no longer start with leftover characters of an earlier message.
+
 ## 1.0.0 - 2026-12-02
 
 The first release.
@@ -14,7 +24,7 @@ The first release.
 - The whole game, from the intro to the ending, on a CoCo 3 with 512 KB: all twelve levels, character creation, combat,
   magic, camp, one saved game, sound effects, and the AdLib's music in the intro and character creation.
 - A 6809 or a Hitachi 6309: the game finds out which and uses the 6309's native mode.
-- Play with a mouse or a joystick in the right port, or with the keyboard.
+- Play with a mouse or a joystick in the right port; the keyboard moves the party and works the menus.
 - CoCo SDC: one file, `EOB.DSK`, that starts by itself when it is mounted as drive 0.
 - XRoar: one data file and launchers for macOS, Linux and Windows.
 - SuperIDE or Glenside IDE: a card image that lives beside HDB-DOS on a CompactFlash card, built from the source

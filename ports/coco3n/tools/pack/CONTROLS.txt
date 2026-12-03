@@ -6,7 +6,16 @@ Controls
   SPACE               what is straight ahead: a door, a lever, a niche
   I                   the selected member's inventory (P: character information; BREAK closes it)
   ALT with 1 to 6     select a member; in the inventory, show that member
+  SHIFT, ALT, 1 to 6  pick up a member to move, then the place to swap with (or the right button on the names); BREAK
+                      puts the member back
   C                   camp (rest, memorize, pray, scribe, Game Options)
   ENTER, BREAK        yes and no, confirm and cancel (the PC's Enter and Esc)
+  Without a mouse     M on the title screen, or Mouse in the camp's Preferences, turns the pointer off (and on again). A
+                      white frame shows the hand (or the place, in the inventory) the keys work on:
+    W, Z, A, S        move it up, down, left, right
+    U                 use the item there (attack, cast, eat, read)
+    D, T              drop the item, throw it
+    G                 pick up an item from the floor (press again for the next one)
+    M                 what is straight ahead, as SPACE
   Any key             skips the intro
   Save and load are in the camp's Game Options. There is one saved game; a new save replaces it.

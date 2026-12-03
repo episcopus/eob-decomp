@@ -1202,7 +1202,7 @@ Proof (`N1_KEYPRESS`, the model `nui.camp_pass(key=)`, then a plain pass as afte
 UP moved the lit button; G opened Game Options; DOWN; BREAK brought the Camp menu back; BREAK left the camp. All 433
 shots and 222 presses are the model's.
 
-Deferred (the host, 2026-11-27): N5b7c, the mouse off (gMouseDisabled: "Mouse is ON", the item cursor, HandleMapKey's
+Deferred (the host, 2026-11-27; done 2026-12-03 as N9b, section 4.12): N5b7c, the mouse off (gMouseDisabled: "Mouse is ON", the item cursor, HandleMapKey's
 keys), about 1 KB of interface code with no page free for it (docs/MEMORY.md). The CoCo's pointer is always there
 and every screen takes the keys; N5b7c waits for M3's overlay (rarely run code read from the card), built when N6 or
 a later step first runs out of room. N5 is otherwise done; N6 is next.
@@ -1688,9 +1688,8 @@ row frame's colours, the name's cursor). A button newly down is a press, 41h or 
 gClickY). The PC's mouse paths: UpdateOptionList's hover (gHoverSelectsOption, 1 in EOB.EXE's data) and press in the
 list's box, else the press left for the caller; the node lists' boxes (206B:0000) in `c_key`, a press in one giving
 8000h plus its number (flags 1100h: both buttons); PickClass's BACK the pointer's only (over it, the buttons alone are
-read: the PC's ReadKey); PickAlignment's BACK a press left by the list; and, as the CoCo's game runs with the mouse on
-(gMouseDisabled 0: N5b7c, the mouse off, is still to come), PickPortrait's mouse path: no frame, LEFT and RIGHT turn the
-faces, a press takes one. The harness's pointer: its place at $2006 and $2008 (the head of the start's variables, after
+read: the PC's ReadKey); PickAlignment's BACK a press left by the list; and PickPortrait's mouse path: no frame, LEFT
+and RIGHT turn the faces, a press takes one (with the mouse off, since N9b, the PC's frame moved by the keys). The harness's pointer: its place at $2006 and $2008 (the head of the start's variables, after
 the clock), each title shot logged with it (PT=); `tools/nchargen.py ptr` gives the stick's readings for every place
 pressed; a shot waits for a whole idle look (the flag cleared and set again twice), as a draw under way at the last tick
 would otherwise be caught. Bank 15 has 627 bytes free, bank 14 728. Proof: the model with the pointer
@@ -2183,6 +2182,46 @@ rehearsal (2,903 private commits, 2,829 public ones) verifies clean, and `make d
 game, makes the same files byte for byte. `tools/distcheck.py`: 405 marks of the fixture, none found. Not proven: a real
 CoCo SDC, and VCC.
 
+### 4.12 Play without a mouse, and the members changing places (N9b, 2026-12-03)
+
+the host asked how the PC's game is played without a mouse and what the CoCo lacked. Two things were missing: the PC's
+keyboard mode (gMouseDisabled, ds:814A) and PickOrSwapMember (0ACD:0264).
+
+- The keyboard mode. The PC's is on when it finds no mouse driver (src/E07C8.C) or when the camp's Preferences say
+  "Mouse is OFF" (EOV1.C:1402). There is then no pointer; a frame in colour 0Fh marks gInventoryMember's place
+  gCursorSlot (a hand of the party screen, DrawHandSlot 1547:07E7; any place of the inventory, DrawItemRow 0BD2:0917),
+  GetCurrentItem and SetCurrentItem (0D1C:02DC, 0304) are that place, and HandleMapKey (0ACD:0D9D) takes the keys no
+  node took: W, S, Z, A the frame (MoveKeyCursor), U UseItemSlot, D and T MoveListItem, G PickListItem, M
+  ActivateWallAhead. All of it is in the rules (`mapkey.c`, `cursor.c`, `party.c`, `items.c`, `wall.c`, `camp.c`,
+  `chargen2.c`) and the kernel (`ptr.asm` reads the keys alone and draws no pointer; `ui.asm uhand` and `inv.asm irow`
+  the frame; `menu.asm` the button and no hover). The flag is low RAM $1FAE (K_MOFF, p_moff).
+- The inventory's cursor draws its two places alone, as SetActionRow does (i_old, $1FAF).
+- M on the title turns the mouse off or on: the CoCo's own. The PC asks its driver; nothing tells the CoCo whether a
+  joystick or a mouse is plugged in, and without it a game could not be started and steered with nothing in the port
+  but the keys (the pointer stays where the port reads, untested on a CoCo 3 with an empty port).
+- QUIRK kept: ScribeScrolls' hover (EOV1.C:1162) looks at the pointer with the mouse off too; the PC's is at 0, 0 without
+  a driver, so the CoCo's r_key gives 0, 0 (`campc.c`). A saved game loaded at the title with the mouse off keeps its
+  carried item out of reach until the mouse is on again (EnterMapScreen 0ACD:0F72); one loaded in the camp puts it on
+  the floor (LoadGame ovl3:15B9), as on the PC.
+- The members changing places. The right button on a name strip, or SHIFT, ALT and 1 to 6 (the PC's shift F1 to F6),
+  picks up a member: "Swapping" for its name, blinking every nine ticks (BlinkSelected 1414:0000), and list 4's nodes
+  alone (K_SMODE 4: the names, and the rest of the party's side or BREAK to cancel, CancelMemberSwap 0ACD:0393); the
+  next name changes the two records over (`swap.c`). No moves meanwhile: list 4 has none.
+- Room. The saving and loading went to bank 13 (`savef.c`, read from the card into $3E when wanted), the rest of save.c
+  apart: ShutdownGame to bank 3 (`save.c`; it must be in a block below $3C, which the ROM mode does not cover), the
+  members dropped to bank 4 (`drop.c`), SortSpellSlots too (`sort.c`). docs/MEMORY.md section 30.
+
+Proof. Level D's scene "keys" (`tools/nlevd.py`, `tools/levd/probe.c`): the decomp's port with the mouse off, 4 kinds of
+record (HandleMapKey k, PickOrSwapMember m, CancelMemberSwap n, the mouse switched O), replayed by the host build, all
+829,934 checkpoints of the run the same; the records of the mouse off that the goldens and playtests make are compared
+now, not left out. In MAME (`N1_KEYPRESS`, `tools/nui.py` map_key, swap_members): a member picked up and put back, two
+members changed over and back, the mouse turned off and on in the Preferences, the frame on the hands and in the
+inventory (its quiver too), an item put down and picked up, M on the title: every pixel the model's.
+
+Found on the way: a level's message came after leftover characters of an earlier one. ShowTextOp's colours end "02h 00h"
+(the fill's colour 0) and `k_msg` stopped its copy at that 0, so the text code took it for the colour and the stale
+byte after it for text. k_msg clears the byte after the end now (`rcom.asm`).
+
 ## 5. How each piece is proven
 
 The project's rule holds here: evidence or it did not happen, and tools write the verdicts.
@@ -2204,11 +2243,11 @@ The project's rule holds here: evidence or it did not happen, and tools write th
 | N3 | monsters in the view: pictures pre-scaled and pre-mirrored, masked blits; their records and movement | views with monsters against the host's. Done (section 4.3) but the movement, which is the rules' (N5) |
 | M2 | the memory plan's view changes (`docs/MEMORY.md`): decorations as sprites, monsters mirrored while drawn, one window | done: every level at most 34 pages, the same proofs |
 | N4 | the interface: portraits, panels, text and fonts, the pointer (save-under on two screens), the mouse and joystick, the inventory and character screens | the playtests' menus and screens on the CoCo against the host's. Done so far: N4a, the party blocks; N4b, the message window; N4c, the pointer and the mouse; N4d, the inventory; N4e, the character information; N4f, the camp menu's frames and buttons (section 4.4) |
-| N5 | the rules: characters, items, combat, spells, monsters' turns, in native C, with the host build beside the decomp's port | level D passes on the goldens and playtests. First N5.0, the compiler bake-off (section 4.5): CMOC chosen, with its GPLv3 runtime. N5a: the banks (common and switched, farcall), the game state's pages, the kernel's services from C, the page budget; the dice and the first party rules; level D's tool (`tools/nlevd.py`), every checkpoint the same. N5a is done. N5b (section 4.5's table): N5b1 done, the saved game as the state and the kernel's tables from it; N5b2 done, the carried item; N5b3 done, the hands; N5b4 and N5b5 done, the inventory's places and the eat box; N5b6 done, the floor. N5c done: the clock and the timed effects. N5d done: the monsters' turns. N5e's rules done: the party's blows, things in flight (not yet drawn while they fly). N5f's rules done: the spells; the spell panel done. N5g done: the camp's memorizing, praying and resting. N5h done: things in flight, bursts, the cone, the flashes and the flames drawn. Lists 2a and 3a done: the spell panel with the inventory or the information up. N5b7a and N5b7b done: the keys through the nodes, the camp's keys. Deferred: the mouse off (N5b7c), until M3's overlay |
+| N5 | the rules: characters, items, combat, spells, monsters' turns, in native C, with the host build beside the decomp's port | level D passes on the goldens and playtests. First N5.0, the compiler bake-off (section 4.5): CMOC chosen, with its GPLv3 runtime. N5a: the banks (common and switched, farcall), the game state's pages, the kernel's services from C, the page budget; the dice and the first party rules; level D's tool (`tools/nlevd.py`), every checkpoint the same. N5a is done. N5b (section 4.5's table): N5b1 done, the saved game as the state and the kernel's tables from it; N5b2 done, the carried item; N5b3 done, the hands; N5b4 and N5b5 done, the inventory's places and the eat box; N5b6 done, the floor. N5c done: the clock and the timed effects. N5d done: the monsters' turns. N5e's rules done: the party's blows, things in flight (not yet drawn while they fly). N5f's rules done: the spells; the spell panel done. N5g done: the camp's memorizing, praying and resting. N5h done: things in flight, bursts, the cone, the flashes and the flames drawn. Lists 2a and 3a done: the spell panel with the inventory or the information up. N5b7a and N5b7b done: the keys through the nodes, the camp's keys. The mouse off (N5b7c) is N9b |
 | N6 | the level scripts (Westwood's bytecode, 26 opcodes), timers, level state | the scripts' effects equal the decomp's on every level. Done (2026-11-28): N6a to N6d (section 4.6) |
 | N7 | camp, rest, saves (native; a host tool imports a PC `EOBDATA.SAV`), character generation | a save from the PC loads and plays the same. Section 4.7's steps: N7a done, the camp's Game Options (Save Game, Load Game, Drop Character, Quit Game); N7b done, Scribe Scrolls; N7c0 done, the harness's checks to a card overlay; N7c1 done, the event panels' rules; N7c2 done, the NPC pictures; N7c3 done, the faces from the card; N7c4a done, the portals' animation; N7c4b done, the ending; N7d1 done, the title; N7d2a done, character creation's pickers; N7d2b done, a member made; N7d3 done, the new game; N7d4 done, the pointer on the start's screens; N7e done, the exit test (a PC save loads and plays the same on the CoCo, the CoCo's save loads in the PC's game: `tools/nexit.py`). N7 is done (2026-11-30) |
 | N8 | sound (the speaker effects on the DAC, `../coco3/docs/SOUND-STUDY.md`), the intro and the ending (cold, packed) | listened to by the host. Section 4.8's steps: N8a done, the dungeon's sound (the speaker's songs, the timer shared with the split, the game's calls); N8b done, character creation's music and clicks (the Tandy design mixed on the DAC); N8c done, the intro (INTRO.EXE's calls replayed, its Tandy sound with the noise). N8d done, the AdLib's own music in the intro and character creation, listened to by the host on the CoCo 3 (2026-12-02). After his first play: the start's screen and the 6309's native mode and patches (section 4.9) |
-| N9 | real hardware: HDB-DOS on the SuperIDE, XRoar's and the CoCo's GIME revisions | played on the host's CoCo 3. N9a done: the card beside HDB-DOS (section 4.10, `docs/CARD.md`) |
+| N9 | real hardware: HDB-DOS on the SuperIDE, XRoar's and the CoCo's GIME revisions | played on the host's CoCo 3. N9a done: the card beside HDB-DOS (section 4.10, `docs/CARD.md`). N9b done: play without a mouse, the members changing places (section 4.12) |
 | 1.0 | the first release: the CoCo SDC and XRoar builds, the version, the repository ready to publish (section 4.11, `docs/RELEASE.md`) | published with the port video |
 
 ## 7. What carries over from ports/coco3, and what does not

@@ -136,7 +136,7 @@ and to use the extra memory as a cache when the machine has it (detected at boot
   `src/kern/ptr.asm` run from the last 2 KB of the interface's data page ($3800 to $3FFF while the interface draws;
   1,735 bytes used since N4f, 313 left); since N4d `src/kern/inv.asm` runs from a page of its own, physical $29
   (the window's eighth, which no level used; the window may now take 7), mapped at $4000 beside it: its code below
-  $4900 (1,941 bytes since N4e, 363 left), then its data and 9 of the item icons (5 more in the portraits' page). Both are put there by `tools/bank.py`.
+  $48C0 since N9b ($4900 before: 1,941 bytes since N4e, 363 left), then its data and 9 of the item icons (5 more in the portraits' page). Both are put there by `tools/bank.py`.
   The interface now takes eight pages ($28 to $2F) and the levels' pool 44: since N4f the camp menu
   (`src/kern/menu.asm`) runs from physical $28, the window's seventh (no level's window takes more than 5, so the
   window may now take 6), also mapped at $4000: its data from $4000, its code at $5400 (1,245 bytes, 1,827 free).
@@ -272,7 +272,7 @@ and the view's draw lists, and art in the level's colours. No page was free, so:
 | the rules | burst.c and gburst.c in the common bank (561 bytes left), fly.c and gfly.c in bank 3 (156), flash.c in bank 8 (814; SelectPartyMember went to bank 5, 61) | |
 | the resident program | 3 bytes more (slotsb, bmap), the stubs | 25 bytes |
 
-What is left for N5b7c, N6 to N8 (after N5b7b, 2026-11-27): 13 bytes resident, 2 in the effects' page, 287 in the
+What was left for N5b7c (built as N9b, section 30), N6 to N8 (after N5b7b, 2026-11-27): 13 bytes resident, 2 in the effects' page, 287 in the
 camp's page, 4 in the interface's code page, 215 in the inventory's; the rules' banks 61 to 695 bytes each (about 2.9 KB in all). M3's
 overlay (rarely run code read from the card) is still the way to find more.
 
@@ -348,7 +348,7 @@ The coldest code went to the card, as section 6's M3 planned:
 | the camp's page ($28) | 1 |
 | the resident program | 110 (the kernel's door stepping gone) |
 
-## 14. N7a: the camp's Game Options (2026-11-28)
+## 14. N7a: the camp's Game Options (2026-11-28; the files moved in N9b, section 30)
 
 - `src/rules/save.c` (Save Game, Load Game, Drop Character, Quit Game, the save's check) is in bank 10: 2.1 KB of code.
   It calls the card driver (`ide.asm card_read`, `card_write`) through two jumps in the common bank (`k_rsec`,
@@ -541,3 +541,25 @@ The intro (its voices' tables 5 of 128 bytes, $0C00 to $0E7F): the sound's 11 bl
 $16, $17, $28, $29 and $2B to $2F (the data), the interface's eight read back from START.IMG as the intro ends (`rescr`); the
 intro's clock is the direct page's $1A.
 
+
+## 30. N9b: play without a mouse, the members changing places (2026-12-03)
+
+The keyboard mode and the swap are about 1.6 KB of C, found by moving what is rarely run: the saved game's files
+(`savef.c`) to bank 13, which the card's PANELS.BIN holds and the camp reads into $3E (as the ending), ShutdownGame to
+bank 3, the members dropped (`drop.c`) and the spells' sort (`sort.c`) to bank 4. ShutdownGame must run from a physical
+block below $3C: the ROM mode reads the ROM for blocks $3C to $3F, so not from banks 5 to 8 or 11 to 13.
+
+| place | holds | free |
+|---|---|---|
+| the common bank | | 49 bytes |
+| b2 | swap.c | 108 |
+| b3 | save.c (ShutdownGame) | 188 |
+| b4 | sort.c, drop.c | 47 |
+| b8 | cursor.c | 130 |
+| b10 | keys.c, mapkey.c | 5 |
+| b13 | savef.c (with the ending) | 3,750 |
+| the inventory's page, $29 | its code to $48BF, its data from $48C0 (list 4's nodes, I_N4, among it) | 92 bytes of code |
+| the constant page | two pieces of ui.asm's data (`mblocky`, `sswap`) | 25 bytes |
+| the resident program | | 6 bytes |
+| low RAM $1FAE | gMouseDisabled (K_MOFF, p_moff) | |
+| low RAM $1FAF | the inventory's cursor's old place (K_IOLD, i_old; $FF none) | |

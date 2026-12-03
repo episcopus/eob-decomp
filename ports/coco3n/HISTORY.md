@@ -1517,3 +1517,32 @@ As proof, the whole check passes in MAME on the 6809 and the 6309 for both build
 ran the check against that. XRoar boots the release folder to the title screen.
 
 What is left is to try the SDC build on a real CoCo SDC. I will be publishing the port together with the video about it.
+
+## Playing without a mouse (2026-12-03)
+
+I wanted to know how the PC game was played when there was no mouse, and what that would mean for someone who had no
+mouse or joystick on their CoCo 3.
+
+The original game has a full keyboard mode, which is enabled by pressing the "Mouse is ON" button in the camp, or
+automatically when there's no mouse. The pointer disappears and a white frame appears around one hand of one of your
+party members. The W, S, Z and A keys move the frame around, the U key uses whatever item is under it, D drops it, T
+throws it, G picks one up from the floor, and M works the wall ahead.
+
+My port was missing this keyboard mode. The button did nothing, and in the dungeon you could not pick up, drop or throw
+anything using just the keys. Also, you could not change the order of the characters in the party, which is possible on
+the PC with a right click on the name, or using SHIFT with the F1 to F6 keys.
+
+Both are in now. On the CoCo, the SHIFT and ALT keys with 1 to 6 pick up the member and swap them, and the BREAK key
+cancels.
+
+The only thing I added that the PC does not have is the M key on the title screen to turn off the mouse, which is useful
+because the CoCo cannot detect whether a mouse is plugged in, where the PC asks its mouse driver.
+
+The tricky part was to make space. There were only a few bytes left in the parts of memory which must be there all the
+time, so I moved some code which is not often used, such as saving the game, to a page which is read from the disk on
+demand.
+
+I have not tested this on a real CoCo 3 with no joystick plugged in. But the host build of the rules now also plays a
+session of this mode's keys against the original, and there's not a single difference in the 829,934 checkpoints
+overall. Also, in MAME, the frame around the hand, the swapping of characters and the M key are the same as the model
+down to the pixel.
