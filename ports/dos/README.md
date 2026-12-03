@@ -1,8 +1,8 @@
 # ports/dos: Eye of the Beholder for the Tandy 1000 EX
 
 The DOS game rebuilt from `src/` by the pinned Turbo C++ 1.00, TASM and TLINK, with a patch series that makes it faster on
-a Tandy 1000 EX (8088 at 7.16 MHz, Tandy video and sound) and changes nothing about what the game does, except one patch
-that gives the Tandy new sound (`tandy-sound.patch`, below). Same method as
+a Tandy 1000 EX (8088 at 7.16 MHz, Tandy video and sound) and changes nothing about what the game does, except two
+patches: one gives the Tandy new sound (`tandy-sound.patch`, below), one skips the copy protection (`no-manual-check.patch`). Same method as
 `../../poolrad-decomp/ports/dos`, with two differences forced by this binary: a C translation is not used, and every unit
 keeps its original length (see below).
 
@@ -20,6 +20,7 @@ make -C ports/dos dist
 | `make game` | `build/game/EOB.EXE`, `INTRO.EXE`, `TGA.OVL`, `SN.DAT` and `SNSOUND.DAT`: the patches of `patches/series` |
 | `make ref` | `build/ref`: no patches; must link the original program (the reference) |
 | `make func` | the gate: both builds play `sessions/*.keys` on the program clock; screen, pages, DGROUP, sound and file reads must be the same at every checkpoint |
+| `make manual` | the copy protection is skipped: the stairs of levels 1 and 6, where ref asks for the word and game goes down |
 | `make prof` | 8088 model: what each action costs, ref against game (`BUS=4\|5\|6`: wait states on the bus, `SESSION=`) |
 | `make tandy` | DOSBox-X `machine=tandy`, headless: ref and game show the same screens through a real BIOS and DOS |
 | `make spans` | the timed effects: every spell burst and logo dissolve, ref against game |
@@ -51,6 +52,8 @@ The padding is the first thing this port learned. Code offsets are written as nu
 | `tga-convert.patch` | `CopyPage`, `GetSpriteCell`: the art-to-screen pixel packing unrolled, shifts by one bit instead of by `CL` | TGA.OVL |
 | `tandy-sound.patch` | On a Tandy the sounds the listening passes picked (`sound/picks.json`), the intro's, and the music arranged for the chip (`sound/arrange.py`): `LoadSoundDriver` opens `SN.DAT` and the intro's StartupGame `SNSOUND.DAT` (through `FileOpenSn`, new at the end of `E1C0E`), whose blocks hold them and their player (`sound/SNPLAY.ASM`: the music and three effects at once, the chip's channels shared by the AdLib's priority, 20h less the distance) in the AdLib driver's segment; `PlaySound` and `PlaySoundAtCell` pass the player the sound's distance, the nearest of the starts it has not taken up kept; `_SoundTick` calls the player when it is there. The only patch that changes what the game does: `make func` then compares the sounds asked for, not the chip writes, and checks every call of the player against its model (`sound/README.md`) | E177D, E1948, E1C0E, I0892 |
 | `tga-glyph2.patch` | `DrawGlyph` again: a two-word loop for even x, the row masks kept between glyphs of the same width and parity, the slow path's bookkeeping out of the fast path; `DrawPageSeg` shorter | TGA.OVL |
+
+| `no-manual-check.patch` (`../../port/patches/`, the same file the SDL port uses) | `FindWordPanel`: the word from the manual is not asked on the stairs down of levels 1 and 6; the die that picks it is still rolled. The routine returns before it draws, so its overlay entry, its string and every library routine it calls are still linked, and the data stays where it was. `make manual` takes both stairs on ref and game, where the two must differ: on the cycle clock, because on the program clock the wait of level 7's first panel stalls the reference too | EOV2 |
 
 The two new driver routines use export slots no other code calls (`SetTileSet`, `DrawMaskedCell16`, which do nothing on this driver). A driver routine was needed: compiling `IOV0.C` through the inline-assembler route shifted its string literals and broke the logo file table, which is a reason for any further patch to prefer the driver or an assembly unit over `#pragma inline` in a C unit with strings.
 
@@ -165,7 +168,7 @@ Each patch's share (cumulative, medians of paired work, same order as `patches/s
 | + dispatch-idle | 269 (1.23x) | 270 (1.16x) | 564 | 114 (1.40x) |
 | + view-columns | 209 (1.59x) | 202 (1.55x) | 564 | 114 |
 
-Sizes now: EOB.EXE 264,528 bytes (+64 from the reference), INTRO.EXE 88,080 (+48), TGA.OVL 14,161 (+2,721). The game needs about 3 KB more memory than the original (the driver's tables and three new routines; the first pass measured 16.6 KB of DOS free against 17.6 KB at the same point in the session, before this pass's 1 KB of driver code).
+Sizes now: EOB.EXE 264,560 bytes (+96 from the reference), INTRO.EXE 88,080 (+48), TGA.OVL 14,161 (+2,721). The game needs about 3 KB more memory than the original (the driver's tables and three new routines; the first pass measured 16.6 KB of DOS free against 17.6 KB at the same point in the session, before this pass's 1 KB of driver code).
 
 ## Where the time goes now, and what to try next
 

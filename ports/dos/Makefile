@@ -8,7 +8,7 @@ YMFM := $(ROOT)/tools/vendor/ymfm/src
 SOUND := build/sound
 CAPTURES := $(SOUND)/sfx-adlib.json $(SOUND)/sfx-tandy.json $(SOUND)/intro-adlib.json $(SOUND)/intro-tandy.json
 
-.PHONY: help game ref func prof spans tandy test dist play sound sn music sound-check clean
+.PHONY: help game ref func manual prof spans tandy test dist play sound sn music sound-check clean
 .DEFAULT_GOAL := help
 
 help:
@@ -16,10 +16,11 @@ help:
 	@echo "  make game    build/game/EOB.EXE, INTRO.EXE, TGA.OVL, SN.DAT and SNSOUND.DAT: the game, with patches/series"
 	@echo "  make ref     build/ref: the same, no patches: must be the original program"
 	@echo "  make func    the gate: the same game on ref and game, screen, pages, DGROUP, sound, file reads (SESSION=name)"
+	@echo "  make manual  the copy protection is skipped: the stairs of levels 1 and 6 on ref and game (no-manual-check.patch)"
 	@echo "  make prof    the 8088 model: what each action costs on the EX, ref against game (SESSION=name, BUS=4|5|6)"
 	@echo "  make spans   the timed effects: every spell burst and intro dissolve, ref against game"
 	@echo "  make tandy   DOSBox-X machine=tandy, headless: ref and game show the same screens (about 3 min)"
-	@echo "  make test    game, ref, func and tandy"
+	@echo "  make test    game, ref, func, manual and tandy"
 	@echo "  make dist    build/dist: the files to copy to the machine, with INSTALL.TXT and checksums"
 	@echo "  make play    DOSBox-X window on the Tandy machine, for a look (not a measurement)"
 	@echo "  make sound   the Tandy FM study: AdLib, today's Tandy and the mapper model side by side (sound/README.md)"
@@ -36,6 +37,9 @@ ref:
 func: game ref
 	$(PY) tools/func.py $(if $(SESSION),--session $(SESSION))
 
+manual: game ref
+	$(PY) tools/manual.py
+
 prof: game ref
 	EOB_BUS=$(or $(BUS),5) $(PY) tools/prof.py run --build ref --build game $(if $(SESSION),--session $(SESSION))
 	EOB_BUS=$(or $(BUS),5) $(PY) tools/prof.py diff ref game $(if $(SESSION),--session $(SESSION))
@@ -46,7 +50,7 @@ spans:
 tandy: game ref
 	$(PY) tools/dbx.py
 
-test: game ref func tandy
+test: game ref func manual tandy
 
 dist: game
 	rm -rf build/dist && mkdir -p build/dist
