@@ -122,13 +122,16 @@ def main(argv) -> int:
     stairs_k, by_stairs = 0, set()
     boxes, saved_at = 0, None
     titles = 0
+    tmoff = False
     for row in rows:
         name, cell, d, n = row[:4]
         cell, d, n = int(cell), int(d), int(n)
         tsel = next((e[3:] for e in row[4:] if e.startswith("TS=")), None)
         if tsel is not None:                    # (step N7d1) the title, before the first level
             tptr = next((tuple(int(v) for v in e[3:].split(",")) for e in row[4:] if e.startswith("PT=")), None)
-            bad += title_check(shots / name, tsel, tptr)
+            if name.endswith("-M.png"):         # (step N9b) M: the mouse off, or on again
+                tmoff = not tmoff
+            bad += title_check(shots / name, tsel, None if tmoff else tptr)
             titles += 1
             continue
         if name.endswith("ENDED.png"):          # (step N7c4b) the view after the ending's slide: what the pictures set
@@ -277,6 +280,8 @@ def main(argv) -> int:
                         if clicker.camp is not None:    # (and the loop's next pass: the menu asked for built)
                             nui.camp_pass(clicker, ptr[0], ptr[1])
                 elif code:
+                    clicker.floor, clicker.lv = levels[plv].floor, levels[plv].lv
+                    clicker.cell, clicker.dir = pc, pd
                     want_calls = nui.dispatch_key(nui.screen_nodes(clicker), clicker, code)
                 if not incamp and clicker.camp is not None:
                     nui.camp_pass(clicker, ptr[0], ptr[1])
@@ -340,7 +345,8 @@ def main(argv) -> int:
         if closed:
             tails = nui.tailed(game)
         if game is None and (clicker.panel_mode or tails or clicker.camp is not None
-                             or clicker.bar_graphs_on != base_bars or clicker.dirty):
+                             or clicker.bar_graphs_on != base_bars or clicker.dirty or clicker.mouse_disabled
+                             or clicker.moving_member != -1 or [m.face for m in clicker.members] != list(range(6))):
             game = clicker                    # the clicks' state: the inventory, the tails, the camp, the bars
         if game is not None:
             game.tails = tails
@@ -371,7 +377,7 @@ def main(argv) -> int:
             import nfx
             nfx.flash_screen(b, g, *flash)
             ptr = None
-        if ptr is not None:
+        if ptr is not None and not clicker.mouse_disabled:     # (step N9b: no pointer with the mouse off)
             pointer_over(g, b, *ptr)
         px = Image.open(shots / name).convert("RGB").load()
         diff = 0
@@ -687,9 +693,15 @@ def text_specs():
 def key_specs():
     """(step N5b7) lua/n1.lua's N1_KEYPRESS, after N1_CLICKS (the map screen up): k:row,col,mods (mods: 1 SHIFT, 2 ALT)
     and c:jx,jy,b. I (the inventory of the member selected), ALT+3 and ALT+2 (F3, F2: members 2 and 1 directly), ALT+6
-    (F6: member 5, none: refused), BREAK (Esc: closed); ALT+1 (F1: member 0 selected), SHIFT+ALT+1 (shift F1: the swap,
-    a later step's, ends the walk), Q and 1 (no node), C (the camp); in the camp (src/kern/menu.asm mkey) DOWN, DOWN, UP
-    (the button lit moved), G (Game Options), DOWN, BREAK (Esc: the Camp's menu again), BREAK (out of the camp)"""
+    (F6: member 5, none: refused), BREAK (Esc: closed); ALT+1 (F1: member 0 selected), SHIFT+ALT+1 and BREAK
+    (step N9b, shift F1: member 0 picked up, put back), Q and 1 (no node), C (the camp); in the camp (src/kern/menu.asm
+    mkey) DOWN, DOWN, UP (the button lit moved), G (Game Options), DOWN, BREAK (Esc: the Camp's menu again), BREAK (out
+    of the camp). (Step N9b) Members 0 and 1 changed over (SHIFT+ALT+1, Q, SHIFT+ALT+5 (none: refused), SHIFT+ALT+2; the
+    inventory of the place selected, shut) and back (SHIFT+ALT+2, SHIFT+ALT+1); then no mouse: C, DOWN four times, ENTER
+    (Preferences), M ("Mouse is OFF"), BREAK, BREAK; the hand cursor S, Z, Z, W, W, A (right, down to the second hand,
+    down to the member below, back up); an item put down (D) and picked up again (G); the inventory (I), its cursor Z, Z
+    (the quiver), W, S, S, D (its place empty or kept: nothing but the armour class worked out again), BREAK; the mouse on
+    again the same way"""
     import nui
 
     def key(name):
@@ -697,8 +709,13 @@ def key_specs():
 
     i_, q_, c_, one, three, two, six, brk = 9, 17, 3, 33, 35, 34, 38, 50   # the matrix's row * 8 + column
     up, down, g_ = 27, 28, 7
-    seq = [(i_, 0), (three, 2), (two, 2), (six, 2), (brk, 0), (one, 2), (one, 3), (q_, 0), (one, 0), (c_, 0),
-           (down, 0), (down, 0), (up, 0), (g_, 0), (down, 0), (brk, 0), (brk, 0)]
+    a_, d_, m_, s_, w_, z_, ent, five = 1, 4, 13, 19, 23, 26, 48, 37
+    mouse = [(c_, 0)] + [(down, 0)] * 4 + [(ent, 0), (m_, 0), (brk, 0), (brk, 0)]
+    seq = [(i_, 0), (three, 2), (two, 2), (six, 2), (brk, 0), (one, 2), (one, 3), (brk, 0), (q_, 0), (one, 0), (c_, 0),
+           (down, 0), (down, 0), (up, 0), (g_, 0), (down, 0), (brk, 0), (brk, 0),
+           (one, 3), (q_, 0), (five, 3), (two, 3), (i_, 0), (brk, 0), (two, 3), (one, 3)]
+    seq += mouse + [(s_, 0), (z_, 0), (z_, 0), (w_, 0), (w_, 0), (a_, 0), (d_, 0), (g_, 0), (i_, 0), (z_, 0), (z_, 0),
+                    (w_, 0), (s_, 0), (s_, 0), (brk, 0)] + mouse
     return " ".join("k:%d,%d,%d" % (k // 8, k % 8, m) for k, m in seq)
 
 
@@ -756,6 +773,7 @@ def click_specs():
     g = nui.Game(nb.Level(1), (nb.REPO / "eob" / "EOBDATA.SAV").read_bytes())
     base = nui.Game(nb.Level(1), (nb.REPO / "eob" / "EOBDATA.SAV").read_bytes())
     inv = nui.inventory_nodes()
+    unswap = nui.swap_nodes()[6]
 
     defs = nui.camp_tables()[1]
 
@@ -782,6 +800,8 @@ def click_specs():
         click(n)
         if n.callback in ("hand", "floor"):
             click(n)                                    # an item taken, then put back (steps N5b3, N5b6)
+        if g.moving_member != -1:
+            click(unswap, 2)                            # (step N9b) a member picked up, then put back
         if g.panel_mode:
             click(inv[30])                              # the portrait: closed
     click(nui.map_nodes()[12])                          # the first face: its inventory
@@ -827,7 +847,6 @@ def click_specs():
     btn(14)                                             # the bar graphs on
     btn(12)                                             # the tunes off
     btn(13)                                             # the sounds off
-    btn(15)                                             # the mouse (kept on)
     step((140, 95, 160, 110), 0)
     step((250, 100, 270, 110), 0)                       # out of the window
     btn(16)                                             # Exit: the Camp

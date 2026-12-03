@@ -114,6 +114,10 @@ PROBES = (
     ("DropCharacter", "EOV1", "void DropCharacter(s16 who)"),
     ("AgeCharTimers", "EOV3", "void AgeCharTimers(void)"),
     ("ScribeScrolls", "EOV1", "void ScribeScrolls(void)"),
+    # the keyboard mode, the members changing places (step N9b)
+    ("HandleMapKey", "E0ACD", "void HandleMapKey(s16 key)"),
+    ("PickOrSwapMember", "E0ACD", "s16 PickOrSwapMember(farptr action)"),
+    ("CancelMemberSwap", "E0ACD", "s16 CancelMemberSwap(farptr action)"),
 )
 # faults of the decomp's port that level D's copy corrects, until the decomp's own fix: (unit, the generated text,
 # what replaces it, why); a patch that finds nothing stops the build (fixed in the decomp: drop it). None now. The
@@ -666,6 +670,11 @@ def scenes(replay) -> tuple[list, dict]:
     sp.write_bytes(base)
     dirs["panels"] = replay.game_dir(OUT / "scene-panels-game", sp)
     jobs.append(("panels", playtest.parse("save panels\n" + start + moves + "wait 30000\n")))
+    # (step N9b) "keys": the same, on the floor scene's save, the probe (LEVD_KEYS: probe.c keys) with the mouse off
+    sp = saves / "keys.SAV"
+    sp.write_bytes(floor_save(base))
+    dirs["keys"] = replay.game_dir(OUT / "scene-keys-game", sp)
+    jobs.append(("keys", playtest.parse("save keys\n" + start + moves + "wait 30000\n")))
     return jobs, dirs
 
 
@@ -740,7 +749,9 @@ def cmd_run() -> int:
                                                                         else {"LEVD_SAVES": "1"}
                                                                         if n == "levd-saves"
                                                                         else {"LEVD_PANELS": "1"}
-                                                                        if n == "levd-panels" else {}))): n
+                                                                        if n == "levd-panels"
+                                                                        else {"LEVD_KEYS": "1"}
+                                                                        if n == "levd-keys" else {}))): n
                 for n, rs in jobs}
         for f in cf.as_completed(futs):
             r = f.result()
@@ -813,7 +824,7 @@ def cmd_check() -> int:
     print("%-24s" % "all" + "".join("%*s" % (w, "%d/%d" % tuple(total[k])) for k, _ in KINDS))
     print("(same/differ; the calls made: %s (the state rules', ClickFloorItem's and RebuildItemList's counted together); "
           "MemberIs, ItemClassAllowed, CanUseHand and ScanListItem one record a distinct call, %d of MemberIs's of "
-          "members -1 or 6, outside the party; %d calls not compared: the mouse off (N5b7), a remapped icon (N5f), "
+          "members -1 or 6, outside the party; %d calls not compared: a remapped icon (N5f), "
           "uses of later steps: attacks, spells, a spell's end)"
           % (", ".join("%s %d" % (n, c) for n, c in calls.items()), strays, skipped))
     print("(the scripts' opcodes run on the host build, FFh down to E6h: %s; the expressions' bytes, literals then DAh "

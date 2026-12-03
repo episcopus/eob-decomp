@@ -32,6 +32,7 @@ u8 k_party[196];
 u8 k_inv_t[192];
 u8 k_info_t[156];
 u8 k_uidirty;
+u8 k_icur, k_iold;
 u8 k_imode, k_uimask, k_sel, k_dir, k_level, k_viewdirty;
 u16 k_cell;
 u8 k_maze[4096], k_flags[256];
@@ -1139,7 +1140,7 @@ static void lv_monsters(const char *file, long line, char *s)
                     return;
                 }
             }
-            ans = r_load_game((u8)(a[0] == -1));
+            ans = a[0] == -1 ? r_load_file() : r_load_game();
         } else if (f == 'J') {
             ans = r_save_game();
         } else {
@@ -1176,6 +1177,32 @@ static void lv_monsters(const char *file, long line, char *s)
             return;
         }
         hf_have = 0;
+    } else if (f == 'k') {                      /* (step N9b) HandleMapKey */
+        k_icur = (u8)a[1];
+        r_pick_pos = (u8)a[2];
+        r_pick_first = (s16)a[3];
+        k_sel = (u8)a[4];
+        r_map_key((u8)a[0]);
+        if (k_icur != (u8)a[5] || r_pick_pos != (u8)a[6] || r_pick_first != (s16)a[7] || k_sel != (u8)sel) {
+            snprintf(what, sizeof what, "k(%d): the cursor at %d, gPickViewPos %d, gPickFirstItem %d, member %d after; the port's "
+                     "%d, %d, %d, %d", a[0], k_icur, r_pick_pos, r_pick_first, k_sel, a[5], a[6], a[7], sel);
+            lv_differ(file, line, kx, what);
+            return;
+        }
+    } else if (f == 'm' || f == 'n') {          /* PickOrSwapMember, CancelMemberSwap */
+        r_sp_open = (u8)a[1];
+        k_party[194] = (u8)a[2];
+        k_sel = (u8)a[4];
+        r_swap(f == 'm' ? (u8)a[0] : 0xFF);
+        if (k_party[194] != (u8)a[3] || k_sel != (u8)sel || k_smode != (a[3] == -1 ? 0 : 4)) {
+            snprintf(what, sizeof what, "%c(%d): member %d being moved, %d selected, the nodes' mode %d after; the port's %d, "
+                     "%d", f, a[0], (s8)k_party[194], k_sel, k_smode, a[3], sel);
+            lv_differ(file, line, kx, what);
+            return;
+        }
+        k_smode = 0;
+        k_party[194] = 0xFF;
+        r_sp_open = 0;
     } else if (strchr("KMRQVp", f)) {
         memcpy(r_cs, cs1, CS_SIZE);
         r_mouse_off = (u8)mouse;
@@ -1352,7 +1379,21 @@ static void lv_line(const char *file, long line, char *s)
 {
     char what[240];
     static u8 after[sizeof(struct GameState)];
+    static const char *o_file;
+    static int o_off, o_cur;                    /* (step N9b) the last O line's, as the records' calls start */
 
+    if (o_file != file) {
+        o_file = file;
+        o_off = o_cur = 0;
+    }
+    if (s[0] == 'O') {
+        if (sscanf(s, "O %d %d", &o_off, &o_cur) != 2) {
+            lv_differ(file, line, 7, "an unreadable O line");
+        }
+        return;
+    }
+    r_mouse_off = (u8)o_off;
+    k_icur = (u8)o_cur;
     if (s[0] == 'D') {
         unsigned seed, seed2;
         int c, n, b, a;
@@ -1521,8 +1562,8 @@ static void lv_line(const char *file, long line, char *s)
             lv_differ(file, line, 6, "unreadable record");
             return;
         }
-        if (off != 0 || ((G->items[item].flags & 0x80) && (flags & 1))) {
-            lv_skipped++;               /* the mouse off (N5b7) or the remapped icon (N5f): not compared yet */
+        if (((G->items[item].flags & 0x80) && (flags & 1))) {
+            lv_skipped++;               /* the remapped icon (N5f): not compared yet */
             return;
         }
         n = strcmp(text, "-") ? (int)strlen(text) / 2 : 0;
@@ -1531,12 +1572,16 @@ static void lv_line(const char *file, long line, char *s)
             return;
         }
         msg[n] = 0;
-        G->hdr.mouseItem = (s16)(item + 1);
+        G->hdr.mouseItem = (s16)(off != 0 ? after : item + 1);   /* (step N9b: the mouse off, it stays as it was) */
         r_textwin = region == 7 ? 7 : 0;
         k_msgbuf[0] = 0;
         k_icon = -1;
         r_set_mouse_item((s16)item);
         k = k_icon > 0 ? 8 : 0;
+        if (off != 0) {                         /* (step N9b: the mouse off, the pointer's shape left as it was: the
+                                                   hot spot not this call's) */
+            k = hx;
+        }
         if (G->hdr.mouseItem != after || strcmp(k_msgbuf, (char *)msg) || hx != k || hy != k) {
             snprintf(what, sizeof what, "SetMouseItem(%d): carried %d, hot spot %d, text \"%.40s\"; the port's %d, (%d, %d),"
                      " \"%.40s\"", item, G->hdr.mouseItem, k, k_msgbuf, after, hx, hy, (char *)msg);
@@ -1586,10 +1631,6 @@ static void lv_line(const char *file, long line, char *s)
             return;
         }
         msg[n] = 0;
-        if (off != 0) {
-            lv_skipped++;               /* the mouse off: N5b7 */
-            return;
-        }
         k_imode = (u8)panel;
         r_srand((u16)(seed >> 16), (u16)seed);
         r_textwin = region == 7 ? 7 : 0;

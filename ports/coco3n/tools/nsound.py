@@ -327,22 +327,15 @@ FS = 87 / (262 * LINE)            # a dense frame's samples: 87 in 262 lines (sr
 TICK_S = 12288 / 3579545.0        # the driver's tick, seconds
 
 
-def cmd_taps(lst: str) -> int:
-    """the FIRQ's patched operands (src/kern/snd.asm dlo, dinc, dhi), for lua/n1.lua N1_SNDT: from its listing (the
-    constant page's section at $FE00)"""
-    at = {}
-    for ln in Path(lst).read_text().splitlines():
-        p = ln.split()
-        for name in ("dlo", "dinc", "dhi"):
-            if len(p) > 3 and p[0].isalnum() and len(p[0]) == 4 and name in p[2:4] and p[p.index(name) - 1].endswith(")"):
-                at[name] = 0xFE00 + int(p[0], 16) + 1
+def cmd_taps(link_map: str) -> int:
+    """the FIRQ's patched operands (src/kern/snd.asm dlo, dinc, dhi), for lua/n1.lua N1_SNDT: from the linker's map (the
+    sound's code in the constant page is after the interface's data since step N9b)"""
+    import re
+    at = dict((k, int(v, 16) + 1) for k, v in re.findall(r"^Symbol: (dlo|dinc|dhi) \(\S*snd\.o\) = ([0-9A-F]{4})$",
+                                                         Path(link_map).read_text(), re.M))
     if len(at) != 3:
-        # the listing's columns: an address, the bytes, (file):line, the label
-        import re
-        for ln in Path(lst).read_text().splitlines():
-            m = re.match(r"([0-9A-F]{4}) \S+\s+\(.*?\):\d+\s+(dlo|dinc|dhi)\s", ln)
-            if m:
-                at[m.group(2)] = 0xFE00 + int(m.group(1), 16) + 1
+        print("nsound: no dlo, dinc and dhi in %s" % link_map, file=sys.stderr)
+        return 1
     print("%04X %04X %04X" % (at["dlo"], at["dinc"], at["dhi"]))
     return 0
 

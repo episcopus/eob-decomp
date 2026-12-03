@@ -75,6 +75,12 @@
    CampLoop (a[10] its answer) or Q SortSpellSlots(who); those records end with CS CS' IN mouse: eov1's globals ds:FD9A
    to ds:FE2D before and after, the input the call read (DispatchKeyWait's answers and the pointer, ReadKey's; runs
    of the same counted) and gMouseDisabled (ds:814A).
+   (step N9b) W's f may also be k HandleMapKey(a[0] the key; a[1] to a[4] gCursorSlot ds:F51A, gPickViewPos ds:EFB2,
+   gPickFirstItem ds:F3BA and gInventoryMember before, a[5] to a[7] the first three after) (0ACD:0D9D), m
+   PickOrSwapMember(a[0] the slot) (0ACD:0264) or n CancelMemberSwap (0393), with a[1] gFlag (ds:F3B9: the spell panel
+   up) before, a[2] gMovingMember (ds:FB34) before and after (a[3]), a[4] gInventoryMember before.
+     O off cursor                                before a record: gMouseDisabled and gCursorSlot as they were before its
+                                                 call, when they are not the last O line's (0 and 0 at first)
    Since step N5c the X records end with the clock as T has it, and the ticks after the call: TICKS EFX EFX' TICKS'
    (FlashPartyMembers takes 16 ticks of the PC's clock inside ApplyItemEffect).
      N name calls kept                           at the end: the calls of each, and how many were written
@@ -150,6 +156,12 @@ s16 REAL_SaveGame(void);
 void REAL_AgeCharTimers(void);
 s16 REAL_LoadGame(void);
 void REAL_DropCharacter(s16 who);
+void REAL_HandleMapKey(s16 key);
+s16 REAL_PickOrSwapMember(farptr action);
+s16 REAL_CancelMemberSwap(farptr action);
+void HandleMapKey(s16 key);
+s16 PickOrSwapMember(farptr action);
+s16 CancelMemberSwap(farptr action);
 s16 SaveGame(void);
 s16 LoadGame(void);
 void DropCharacter(s16 who);
@@ -452,6 +464,20 @@ static s16 peek16(u16 off)
     return (s16)(peek(TC_MKFP(tc_ds, off)) | peek(TC_MKFP(tc_ds, (u16)(off + 1u))) << 8);
 }
 
+/* (step N9b) the mouse off and the hand cursor, as they were before the record's call */
+static int o_off, o_cur;
+
+static void o_line(FILE *f, int off, int cur)
+{
+    if (off != o_off || cur != o_cur) {
+        o_off = off;
+        o_cur = cur;
+        fprintf(f, "O %d %d\n", off, cur);
+    }
+}
+
+#define CURSOR ((s8)peek(TC_MKFP(tc_ds, 0xF51A)))
+
 void SetMouseItem(s16 item)
 {
     FILE *f = file();
@@ -470,6 +496,7 @@ void SetMouseItem(s16 item)
     calls[6]++;
     if (f != 0 && kept[6] < CAP_X) {
         kept[6]++;
+        o_line(f, peek16(0x814A), CURSOR);
         fprintf(f, "P %d %d %d %d %d %d %d ", item, region, off, flags, peek16(0xFBCE), peek16(0x8158), peek16(0x815A));
         for (k = 0; k < 14; k++) {
             fprintf(f, "%02x", rec[k]);
@@ -530,6 +557,7 @@ static void x_record(char f_, s16 who, s16 arg, char *before, char *clock, unsig
 
     if (f != 0 && kept[7] < CAP_H) {
         kept[7]++;
+        o_line(f, peek16(0x814A), CURSOR);
         fprintf(f, "X %c %d %d %d %d %d %08x %08x%s", f_, who, arg, (s8)peek(TC_MKFP(tc_ds, 0xFB44)), peek16(0x811F),
                 peek16(0x814A), (unsigned)seed, (unsigned)peek32(TC_MKFP(tc_ds, RAND_SEED)), before);
         state(f);
@@ -604,6 +632,7 @@ s16 ClickFloorItem(farptr action)
     in_smi--;
     if (before != 0) {
         kept[7]++;
+        o_line(f, peek16(0x814A), CURSOR);
         fprintf(f, "Q %d %d %d %d %d %d %d %d %d %d %d %08x %08x%s", slot, cell, dir, front, wall, flags, h0, h1,
                 HEAD(cell), HEAD(ahead), peek16(0x811F), (unsigned)seed, (unsigned)peek32(TC_MKFP(tc_ds, RAND_SEED)),
                 before);
@@ -670,6 +699,7 @@ static void t_record(char f_, s16 who, s32 a, s16 b, s16 c, s16 d, s16 e, char *
 
     if (f != 0 && kept[8] < CAP_H) {
         kept[8]++;
+        o_line(f, peek16(0x814A), CURSOR);
         fprintf(f, "T %c %d %ld %d %d %d %d %d %d %d %08x %08x%s", f_, who, (long)a, b, c, d, e,
                 (s8)peek(TC_MKFP(tc_ds, 0xFB44)), peek16(0x811F), (s8)peek(TC_MKFP(tc_ds, 0xA99A)), (unsigned)seed,
                 (unsigned)peek32(TC_MKFP(tc_ds, RAND_SEED)), clock);
@@ -869,6 +899,7 @@ struct wbefore {
     char *clock;
     u32 seed;
     int vd, cnt;
+    int off, cur;                               /* (step N9b) gMouseDisabled, gCursorSlot */
     unsigned start;
     int k;                                      /* (step N6a) its count: kept[9], or kept[10] for the scripts' */
     char sx[640];                               /* (step N6a) the scripts' globals before */
@@ -921,6 +952,8 @@ static struct wbefore *w_take_k(int k)
     w->clock = t_before();
     w->seed = peek32(TC_MKFP(tc_ds, RAND_SEED));
     w->vd = peek(TC_MKFP(tc_ds, 0xDF4C));
+    w->off = peek16(0x814A);
+    w->cur = CURSOR;
     w->cnt = counts();
     w->start = smi_n;
     spell_globals(w->sg, sizeof w->sg);
@@ -946,6 +979,7 @@ static void w_record(struct wbefore *w, char f_, const s16 *a)
         free(w->pend);
     }
     kept[w->k]++;
+    o_line(f, w->off, w->cur);
     fprintf(f, "W %c", f_);
     for (i = 0; i < 11; i++) {
         fprintf(f, " %d", a[i]);
@@ -1445,6 +1479,8 @@ static int saves_done;                          /* (step N7a, saves below) */
 static void saves(void);
 static int panels_done;                         /* (step N7c1, panels below) */
 static void panels(void);
+static int keys_done;                           /* (step N9b, keys below) */
+static void keys(void);
 void ActivateWallAhead(void);
 void ClickWallAhead(s16 entry);
 
@@ -1531,6 +1567,10 @@ void MoveParty(s16 cell)
     if (!panels_done && getenv("LEVD_PANELS") != 0) {
         panels_done = 1;
         panels();
+    }
+    if (!keys_done && getenv("LEVD_KEYS") != 0) {
+        keys_done = 1;
+        keys();
     }
     a[0] = cell;
     S_PROBE('P', REAL_MoveParty(cell), a);
@@ -1927,3 +1967,120 @@ static void panels(void)
     pan(4, 0, hover);
 }
 
+
+/* (step N9b) the keyboard mode and the members changing places: HandleMapKey, PickOrSwapMember, CancelMemberSwap */
+void HandleMapKey(s16 key)
+{
+    s16 a[11] = {0};
+
+    if (peek16(0x814A) == 0) {                  /* (the mouse on: it does nothing) */
+        REAL_HandleMapKey(key);
+        return;
+    }
+    a[0] = key;
+    a[1] = CURSOR, a[2] = peek(TC_MKFP(tc_ds, 0xEFB2)), a[3] = peek16(0xF3BA), a[4] = (s8)peek(TC_MKFP(tc_ds, 0xA99A));
+    if (strchr("\x12\x15\x17\x1f\x20\x21\x23\x2e\x34", key) == 0 || key == 0) {
+        REAL_HandleMapKey(key);                 /* (not its key) */
+        return;
+    }
+    W_PROBE('k', REAL_HandleMapKey(key);
+            a[5] = CURSOR; a[6] = peek(TC_MKFP(tc_ds, 0xEFB2)); a[7] = peek16(0xF3BA), a);
+}
+
+#define SWAP_PROBE(F, CALL) do { \
+        s16 a[11] = {0}; \
+        a[0] = (s16)(peek(tc_fp_add(action, 0x38)) | peek(tc_fp_add(action, 0x39)) << 8); \
+        a[1] = peek(TC_MKFP(tc_ds, 0xF3B9)), a[2] = (s8)peek(TC_MKFP(tc_ds, 0xFB34)); \
+        a[4] = (s8)peek(TC_MKFP(tc_ds, 0xA99A)); \
+        W_PROBE(F, r = CALL; a[3] = (s8)peek(TC_MKFP(tc_ds, 0xFB34)), a); \
+    } while (0)
+
+s16 PickOrSwapMember(farptr action)
+{
+    s16 r;
+
+    SWAP_PROBE('m', REAL_PickOrSwapMember(action));
+    return r;
+}
+
+s16 CancelMemberSwap(farptr action)
+{
+    s16 r;
+
+    SWAP_PROBE('n', REAL_CancelMemberSwap(action));
+    return r;
+}
+
+/* level D's scene "keys" (LEVD_KEYS set): at the party's first move, on the floor scene's save (items on the party's cell
+   and the cell ahead), the mouse off: the cursor walked from every place of the inventory each way, and from each
+   member's hands on the party screen; then 600 keys of HandleMapKey's drawn from a generator of its own, in panel
+   modes 0, 1 and (its keys refused) 2, the party turned now and then (as TurnLeft does: the facing, gPickViewPos), the members kept alive;
+   then members picked up, swapped, put back and cancelled, with the spell panel's flag up once */
+#define K_ACTION TC_MKFP(tc_ds, 0xF542)         /* gDirectAction, whose +38h is the last word of its 62 bytes */
+
+static void put_byte(u16 off, u8 v)
+{
+    tc_mem[TC_LINEAR(TC_MKFP(tc_ds, off))] = v;
+}
+
+static void swap_to(int slot)
+{
+    poke16(0xF542 + 0x38, (s16)slot);
+    if (slot < 0) {
+        CancelMemberSwap(K_ACTION);
+    } else {
+        PickOrSwapMember(K_ACTION);
+    }
+}
+
+static void keys(void)
+{
+    static const u8 k_all[] = {0x12, 0x20, 0x2E, 0x1F, 0x23, 0x23, 0x23, 0x21, 0x15, 0x17, 0x21, 0x23, 0x34};
+    static const u8 k_cur[] = {0x12, 0x20, 0x2E, 0x1F};
+    static const s8 seq[] = {0, 2, 1, -1, 3, 3, 0, 4, 1, 2, 0, 3, -1, 5, 1, 0};
+    u32 g = 12345;
+    s16 slot = peek16(0xF542 + 0x38);
+    int i, k;
+
+    poke16(0x814A, 1);
+    for (i = 0; i < 27; i++) {
+        for (k = 0; k < 4; k++) {
+            put_byte(0xFB44, 1);
+            put_byte(0xF51A, (u8)i);
+            HandleMapKey(k_cur[k]);
+        }
+    }
+    put_byte(0xFB44, 0);
+    for (i = 0; i < 12; i++) {
+        for (k = 0; k < 4; k++) {
+            put_byte(0xA99A, (u8)(i >> 1));
+            put_byte(0xF51A, (u8)(i & 1));
+            HandleMapKey(k_cur[k]);
+        }
+    }
+    put_byte(0xA99A, 0);
+    put_byte(0xF51A, 0);
+    for (i = 0; i < 600; i++) {
+        g = g * 1103515245u + 12345u;
+        heal_all();
+        if ((g >> 16) % 40 == 0) {
+            put_byte(0xFB44, (u8)((g >> 24) % 3));
+            if (peek(TC_MKFP(tc_ds, 0xFB44)) == 0) {
+                put_byte(0xF51A, 0);
+            }
+        }
+        if ((g >> 16) % 23 == 0) {
+            poke16(0xFBCC, (s16)((peek16(0xFBCC) + 1) & 3));
+            put_byte(0xEFB2, 0xFF);
+        }
+        g = g * 1103515245u + 12345u;
+        HandleMapKey(k_all[(g >> 16) % sizeof k_all]);
+    }
+    put_byte(0xFB44, 0);
+    put_byte(0xF51A, 0);
+    for (i = 0; i < (int)sizeof seq; i++) {
+        swap_to(seq[i]);
+    }
+    poke16(0xF542 + 0x38, slot);
+    poke16(0x814A, 0);
+}
