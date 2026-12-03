@@ -1,0 +1,12 @@
+--- a/EOV2.C
++++ b/EOV2.C
+@@ -529,6 +529,9 @@
+     int pick;
+     int tries;
+ 
++    if (RollDice(1, 0x1e, -1) >= 0)     /* (port) the manual's word is not asked: its die is still rolled, as a
++                                           right first answer rolls it, and the rest is kept for the link */
++        return;
+     saveRegion = gTextRegion;
+     font = gCurFont;
+     SetFont(gFont8x8);

@@ -20,6 +20,7 @@ Script lines, times in milliseconds of the game's clock:
   start title | intro            where the run starts (default title: EOB.EXE directly; intro: INTRO.EXE)
   save FILE | save none          the saved game the run starts with (default none; FILE under tests/sessions)
   wait MS                        let the game run
+  party LEVEL CELL DIR           the saved game's party put there before the run starts (after `save FILE`)
   key NAME                       press and release a key, then 400 ms (ENTER ESC UP DOWN LEFT RIGHT A..Z 0..9 F1..F10 SPACE ...)
   click X Y | rclick X Y         move the pointer to the screen pixel, press and release, then 400 ms
   shot NAME [changed]            a screenshot; `changed`: it must differ from the one before
@@ -37,6 +38,7 @@ import os
 import random
 import re
 import shutil
+import struct
 import subprocess
 import sys
 from dataclasses import dataclass, field
@@ -64,6 +66,7 @@ SCAN = {"ESC": 0x01, "ENTER": 0x1C, "SPACE": 0x39, "TAB": 0x0F, "BACKSPACE": 0x0
 class Run:
     start: str = "title"
     save: str | None = None
+    party: tuple[int, int, int] | None = None
     events: list[str] = field(default_factory=list)
     shots: list[tuple[int, str, bool]] = field(default_factory=list)
     t: int = 0
@@ -94,6 +97,8 @@ def parse(text: str) -> list[Run]:
             r.start = w[1]
         elif w[0] == "save":
             r.save = None if w[1] == "none" else w[1]
+        elif w[0] == "party":
+            r.party = (int(w[1]), int(w[2]), int(w[3]))
         elif w[0] == "wait":
             r.t += int(w[1])
         elif w[0] == "key":
@@ -184,7 +189,7 @@ def play(name: str, runs: list[Run], exe: Path, gamedirs: dict, env_extra: dict)
     reached_exit = False
     prev = None
     for i, r in enumerate(runs):
-        gd = gamedirs[r.save]
+        gd = gamedirs[r.save, r.party]
         stem = "%d-" % i if len(runs) > 1 else ""
         err, rc, shots = run_program(exe, gd, saves, r, where, stem, env_extra)
         logs.append(err)
@@ -266,13 +271,28 @@ def monkey_script(seed: int, start_save: bool, length_ms: int) -> tuple[str, lis
     return "\n".join(lines), lines
 
 
+def placed(save: Path, party: tuple[int, int, int], out: Path) -> Path:
+    """The saved game with the party on another level, cell and facing (whitepaper 5.11.1: after the 1,458 bytes of
+    the characters, gCurLevel, gPartyCell and gPartyDir). Only level 1's state is in the test save; a level whose bit of
+    gSavedLevels is not set is read from its own files."""
+    d = bytearray(save.read_bytes())
+    struct.pack_into("<3H", d, 1458, *party)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_bytes(d)
+    return out
+
+
 def gamedirs_for(names: set) -> dict:
     out = {}
     base = OUT / "game"
-    for s in names:
-        d = base / ("none" if s is None else re.sub(r"\W", "_", s))
-        game_dir(d, None if s is None else ROOT / "tests" / "sessions" / s)
-        out[s] = d
+    for s, party in names:
+        key = "none" if s is None else re.sub(r"\W", "_", s) + ("" if party is None else "-%d-%d-%d" % party)
+        d = base / key
+        save = None if s is None else ROOT / "tests" / "sessions" / s
+        if save is not None and party is not None:
+            save = placed(save, party, OUT / "saves" / (key + ".SAV"))
+        game_dir(d, save)
+        out[s, party] = d
     return out
 
 
@@ -316,7 +336,7 @@ def main(argv=None) -> int:
         for s in range(a.monkey):
             sv = s % 2 == 0
             jobs.append(("monkey-%d-%s" % (s, "save" if sv else "new"), parse(monkey_script(s, sv, a.monkey_ms)[0])))
-    gamedirs = gamedirs_for({r.save for _, rs in jobs for r in rs})
+    gamedirs = gamedirs_for({(r.save, r.party) for _, rs in jobs for r in rs})
     failed = []
     with cf.ThreadPoolExecutor(a.jobs) as pool:
         futs = {pool.submit(play, n, rs, exe, gamedirs, env_extra): n for n, rs in jobs}
