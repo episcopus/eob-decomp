@@ -19,15 +19,28 @@
 source "$(dirname "$0")/lib.sh"
 cd "$ROOT"
 O=${N1_OUT:-build/n1}                   # (step N9a) build/card, build/cardtest: scripts/n1.sh card
-CMOC_FLAGS="-O2 -fomit-frame-pointer${MPI_QUIT:+ -DMPI_QUIT=$MPI_QUIT}"   # CMOC's flags as the bake-off chose (docs/PLAN.md 4.5)
+CMOC_FLAGS="-O2 -fomit-frame-pointer${MPI_QUIT:+ -DMPI_QUIT=$MPI_QUIT}${SDC:+ -DSDC_QUIT}"   # CMOC's flags as the bake-off chose (docs/PLAN.md 4.5)
 # (step N9a) a card for HDB-DOS: CARD_BASE, the card sector of the image's sector 0 (src/kern/ide.asm); MPI_RUN and MPI_QUIT,
 # the Multi-Pak's selects (src/boot/boot1.asm, src/rules/save.c); CARD_PREFIX, the sectors before the image on MAME's disk
 IDEDEF="${CARD_BASE:+--define=CARD_BASEH=$((${CARD_BASE:-0} >> 16)) --define=CARD_BASEL=$((${CARD_BASE:-0} & 65535))}"
+
+# (release 1.0) SDC=1: the game for a CoCo SDC (scripts/n1.sh sdc): its driver in ide.asm's place, the loader's and the
+# quit's SDC parts; in MAME, which has no SDC, lua/sdc.lua's model of it on the image (tools/sdcimg.py) in the CHD's place
+DRIVER=ide; BOOTDEF=""
+[ -z "${SDC:-}" ] || { DRIVER=sdc; BOOTDEF="--define=SDC"; }
+hard() { [ -n "${SDC:-}" ] || printf -- '-hard3 /work/%s' "$1"; }          # MAME's disk
+sdcenv() { [ -z "${SDC:-}" ] || printf 'N1_SDC=/work/%s' "$1"; }           # or the model's
+# the disk DST read back after a run: the card image in OUT
+rdcard() {
+  if [ -n "${SDC:-}" ]; then tail -c +161281 $1 > $2
+  else docker_run sh -c "chdman extracthd -f -i $1 -o $2 > /dev/null"; unprefix $2; fi
+}
 
 # MAME's disk SRC (a card image) as the CHD DST: after CARD_PREFIX sectors of zeros when set (the card's base), the
 # geometry CHS (tools/card.py --chs: cylinders of 63 sectors, one head) longer by as many cylinders
 mkchd() {
   local src=$1 chs; chs=$(cat $3)
+  if [ -n "${SDC:-}" ]; then cat $O/BOOT.DSK $1 > $2; return; fi
   if [ -n "${CARD_PREFIX:-}" ]; then
     src=$(dirname $2)/disk-$(basename $1)
     { head -c $((CARD_PREFIX * 512)) /dev/zero; cat $1; } > $src
@@ -77,8 +90,14 @@ build() {
   RULES_C=$("$PY" tools/nrules.py files)  # the rules' C (src/rules/), in their banks (tools/nrules.py BANKS)
   # the saved game, native (step N5b): the fixture, or for play SAVE= (a PC EOBDATA.SAV) and CARRY= (an item on the
   # pointer at the start); the check always takes the fixture, which its model draws
-  "$PY" tools/nsave.py import "${N1_SAVE:-$ROOT/../../eob/EOBDATA.SAV}" $O/SAVE.DAT ${N1_CARRY:+--carry $N1_CARRY}
-  "$PY" tools/nsave.py levels "${N1_SAVE:-$ROOT/../../eob/EOBDATA.SAV}" $O/LEVELS.TMP   # (step N6c) the levels' state, the card's ninth file
+  # (release 1.0) with no saved game at hand (N1_SAVE=none, or a clone with none in eob/), CARD.IMG is the release
+  # card, CARD0.IMG: a new game, and no harness
+  local save=${N1_SAVE:-$ROOT/../../eob/EOBDATA.SAV}
+  [ -f "$save" ] || save=
+  if [ -n "$save" ]; then
+    "$PY" tools/nsave.py import "$save" $O/SAVE.DAT ${N1_CARRY:+--carry $N1_CARRY}
+    "$PY" tools/nsave.py levels "$save" $O/LEVELS.TMP   # (step N6c) the levels' state, the card's ninth file
+  fi
   "$PY" tools/nsave.py new $O/NEW.DAT    # (step N7d3) a new game's state, the card's twentieth file
   "$PY" tools/nbake.py level 1 $O --png > $O/bake.log
   "$PY" tools/nrules.py levmon $O        # the levels' monster records, the card's eighth file (step N5g)
@@ -107,7 +126,7 @@ build() {
     "$PY" tools/nchargen.py dat $O/CHARGEN.DAT      # (step N7d2) character creation's pages and shapes, the nineteenth
   fi
   docker_run sh -c "set -e
-    lwasm --6809 -fobj -Isrc/kern $IDEDEF -o $O/ide.o src/kern/ide.asm
+    lwasm --6809 -fobj -Isrc/kern $IDEDEF -o $O/ide.o src/kern/$DRIVER.asm
     lwasm --6809 -fobj -I$O -Isrc/kern -Isrc/rules -o $O/n1.o --list=$O/n1.lst --symbols src/kern/n1.asm
     lwasm --6809 -fobj -I$O -Isrc/kern -o $O/ui.o --list=$O/ui.lst --symbols src/kern/ui.asm
     lwasm --6809 -fobj -I$O -Isrc/kern -o $O/text.o --list=$O/text.lst --symbols src/kern/text.asm
@@ -132,11 +151,12 @@ build() {
   "$PY" tools/nrules.py map $O
   # the loader (src/boot/boot1.asm), with the 6309's patches (src/boot/p6309.asm at the kernel's and the common bank's
   # addresses, from their maps: tools/n6309.py), and the title LOADM shows (tools/nboot.py)
+  printf 'VERTXT  MACRO\n        fcc     "Version %s"\n        ENDM\n' "$(cat VERSION)" > $O/version.inc
   "$PY" tools/n6309.py inc $O/n1.map $O/rules.map $O/k6309.inc
   docker_run sh -c "set -e
     lwasm --6309 -fdecb -I$O -o $O/p6309.bin --list=$O/p6309.lst --symbols src/boot/p6309.asm
-    lwasm --6309 -fobj -Isrc/kern --define=IDE_6309 $IDEDEF -o $O/ideb.o src/kern/ide.asm
-    lwasm --6309 -fobj -Isrc/kern -I$O ${MPI_RUN:+--define=MPI_RUN=$MPI_RUN} -o $O/boot1.o --list=$O/boot1.lst --symbols src/boot/boot1.asm
+    lwasm --6309 -fobj -Isrc/kern --define=IDE_6309 $IDEDEF -o $O/ideb.o src/kern/$DRIVER.asm
+    lwasm --6309 -fobj -Isrc/kern -I$O $BOOTDEF ${MPI_RUN:+--define=MPI_RUN=$MPI_RUN} -o $O/boot1.o --list=$O/boot1.lst --symbols src/boot/boot1.asm
     lwlink --format=decb --script=src/boot/boot1.link --map=$O/boot1.map -o $O/BOOT1.BIN $O/boot1.o $O/ideb.o"
   "$PY" tools/n6309.py list $O/p6309.bin
   "$PY" tools/nboot.py splash $O/BOOT1.BIN $O/BOOT.BIN
@@ -144,6 +164,10 @@ build() {
     rm -f $O/BOOT.DSK
     decb dskini $O/BOOT.DSK
     decb copy -2 -b $O/BOOT.BIN $O/BOOT.DSK,BOOT.BIN"
+  if [ -n "${SDC:-}" ]; then    # (release 1.0) the autostart: an ASCII BASIC program (tools/sdcimg.py)
+    "$PY" tools/sdcimg.py autoexec $O/AUTOEXEC.BAS
+    docker_run decb copy -0 -a $O/AUTOEXEC.BAS $O/BOOT.DSK,AUTOEXEC.BAS
+  fi
   # (step N8c) the intro: INTRO.EXE recorded in the oracle (once: tools/nintro.py record), packed (the op stream, the
   # pictures in the CoCo's colours, the sound), its player assembled with the kernel's ide_read, INTRO.DAT
   mkdir -p $O/intro
@@ -169,9 +193,13 @@ build() {
   "$PY" tools/bank.py $O/GAME.BIN $O/START.IMG $("$PY" tools/nrules.py banks $O) 19:6000=$O/SOUND.BIN
   cat $O/PANELS.IMG $O/ENDING.IMG > $O/PANELS.BIN   # (step N7c4b) bank 12, then bank 13 (menu.asm movl 26)
   cat $O/TITLE.IMG $O/CHARGEN.IMG $O/CHARGEN2.IMG > $O/TITLE.BIN    # (step N7d2) banks 14, 15, 16 (startc.c r_title)
-  "$PY" tools/card.py image $O/CARD.IMG --file GAME.BIN=$O/GAME.BIN --file START.IMG=$O/START.IMG --file LEVELS.PAK=$O/LEVELS.PAK --file SAVE.DAT=$O/SAVE.DAT --file RULES3B.BIN=$O/RULES3B.IMG --file RULES3C.BIN=$O/RULES3C.IMG --file RULES3D.BIN=$O/RULES3D.IMG --file LEVMON.BIN=$O/LEVMON.BIN --file LEVELS.TMP=$O/LEVELS.TMP --file RULES3E.BIN=$O/RULES3E.IMG --file SAVELV.DAT=$O/LEVELS.TMP --file TESTS.BIN=$O/TESTS.IMG --file PANELS.BIN=$O/PANELS.BIN --file PANELS.DAT=$O/PANELS.DAT --file NPCS.BIN=$O/NPCS.BIN --file PARTY.BIN=$O/PARTY.BIN --file TITLE.BIN=$O/TITLE.BIN --file TITLE.DAT=$O/TITLE.DAT --file CHARGEN.DAT=$O/CHARGEN.DAT --file NEW.DAT=$O/NEW.DAT --file SNDM.BIN=$O/SNDM.BIN --file INTRO.DAT=$O/INTRO.DAT --chs $O/chs.txt
-  # (step N7d1) the same card with no saved game: SAVE.DAT's room, not there (the title's message, lua/n1.lua N1_TITLE0)
-  "$PY" tools/card.py image $O/CARD0.IMG --file GAME.BIN=$O/GAME.BIN --file START.IMG=$O/START.IMG --file LEVELS.PAK=$O/LEVELS.PAK --file SAVE.DAT=:10 --file RULES3B.BIN=$O/RULES3B.IMG --file RULES3C.BIN=$O/RULES3C.IMG --file RULES3D.BIN=$O/RULES3D.IMG --file LEVMON.BIN=$O/LEVMON.BIN --file LEVELS.TMP=$O/LEVELS.TMP --file RULES3E.BIN=$O/RULES3E.IMG --file SAVELV.DAT=$O/LEVELS.TMP --file TESTS.BIN=$O/TESTS.IMG --file PANELS.BIN=$O/PANELS.BIN --file PANELS.DAT=$O/PANELS.DAT --file NPCS.BIN=$O/NPCS.BIN --file PARTY.BIN=$O/PARTY.BIN --file TITLE.BIN=$O/TITLE.BIN --file TITLE.DAT=$O/TITLE.DAT --file CHARGEN.DAT=$O/CHARGEN.DAT --file NEW.DAT=$O/NEW.DAT --file SNDM.BIN=$O/SNDM.BIN --file INTRO.DAT=$O/INTRO.DAT --chs $O/chs0.txt > /dev/null
+  [ -z "$save" ] || "$PY" tools/card.py image $O/CARD.IMG --file GAME.BIN=$O/GAME.BIN --file START.IMG=$O/START.IMG --file LEVELS.PAK=$O/LEVELS.PAK --file SAVE.DAT=$O/SAVE.DAT --file RULES3B.BIN=$O/RULES3B.IMG --file RULES3C.BIN=$O/RULES3C.IMG --file RULES3D.BIN=$O/RULES3D.IMG --file LEVMON.BIN=$O/LEVMON.BIN --file LEVELS.TMP=$O/LEVELS.TMP --file RULES3E.BIN=$O/RULES3E.IMG --file SAVELV.DAT=$O/LEVELS.TMP --file TESTS.BIN=$O/TESTS.IMG --file PANELS.BIN=$O/PANELS.BIN --file PANELS.DAT=$O/PANELS.DAT --file NPCS.BIN=$O/NPCS.BIN --file PARTY.BIN=$O/PARTY.BIN --file TITLE.BIN=$O/TITLE.BIN --file TITLE.DAT=$O/TITLE.DAT --file CHARGEN.DAT=$O/CHARGEN.DAT --file NEW.DAT=$O/NEW.DAT --file SNDM.BIN=$O/SNDM.BIN --file INTRO.DAT=$O/INTRO.DAT --chs $O/chs.txt
+  # (step N7d1) the same card with no saved game: SAVE.DAT's room, not there (the title's message, lua/n1.lua N1_TITLE0).
+  # (release 1.0) It is the card that is given out (scripts/n1.sh release): nothing of any saved game (the levels' state
+  # blank, which a new game writes as it goes) and no harness (TESTS.BIN's room, not there)
+  head -c 61440 /dev/zero > $O/BLANK.TMP
+  "$PY" tools/card.py image $O/CARD0.IMG --file GAME.BIN=$O/GAME.BIN --file START.IMG=$O/START.IMG --file LEVELS.PAK=$O/LEVELS.PAK --file SAVE.DAT=:10 --file RULES3B.BIN=$O/RULES3B.IMG --file RULES3C.BIN=$O/RULES3C.IMG --file RULES3D.BIN=$O/RULES3D.IMG --file LEVMON.BIN=$O/LEVMON.BIN --file LEVELS.TMP=$O/BLANK.TMP --file RULES3E.BIN=$O/RULES3E.IMG --file SAVELV.DAT=$O/BLANK.TMP --file TESTS.BIN=:8 --file PANELS.BIN=$O/PANELS.BIN --file PANELS.DAT=$O/PANELS.DAT --file NPCS.BIN=$O/NPCS.BIN --file PARTY.BIN=$O/PARTY.BIN --file TITLE.BIN=$O/TITLE.BIN --file TITLE.DAT=$O/TITLE.DAT --file CHARGEN.DAT=$O/CHARGEN.DAT --file NEW.DAT=$O/NEW.DAT --file SNDM.BIN=$O/SNDM.BIN --file INTRO.DAT=$O/INTRO.DAT --chs $O/chs0.txt > /dev/null
+  [ -n "$save" ] || { cp $O/CARD0.IMG $O/CARD.IMG; cp $O/chs0.txt $O/chs.txt; echo "n1: no saved game: CARD.IMG is CARD0.IMG"; }
   echo "n1: $(cat $O/bake.log)"
   echo "n1: GAME.BIN $(wc -c < $O/GAME.BIN) bytes, START.IMG $(wc -c < $O/START.IMG) bytes"
 }
@@ -191,12 +219,12 @@ exitleg() {   # name input Wa Wb
   "$PY" tools/nsave.py levels $L/a/EOBDATA.SAV $L/LEVELS.TMP
   "$PY" tools/card.py image $L/CARD.IMG --file GAME.BIN=$O/GAME.BIN --file START.IMG=$O/START.IMG --file LEVELS.PAK=$O/LEVELS.PAK --file SAVE.DAT=$L/SAVE.DAT --file RULES3B.BIN=$O/RULES3B.IMG --file RULES3C.BIN=$O/RULES3C.IMG --file RULES3D.BIN=$O/RULES3D.IMG --file LEVMON.BIN=$O/LEVMON.BIN --file LEVELS.TMP=$L/LEVELS.TMP --file RULES3E.BIN=$O/RULES3E.IMG --file SAVELV.DAT=$L/LEVELS.TMP --file TESTS.BIN=$O/TESTS.IMG --file PANELS.BIN=$O/PANELS.BIN --file PANELS.DAT=$O/PANELS.DAT --file NPCS.BIN=$O/NPCS.BIN --file PARTY.BIN=$O/PARTY.BIN --file TITLE.BIN=$O/TITLE.BIN --file TITLE.DAT=$O/TITLE.DAT --file CHARGEN.DAT=$O/CHARGEN.DAT --file NEW.DAT=$O/NEW.DAT --file SNDM.BIN=$O/SNDM.BIN --file INTRO.DAT=$O/INTRO.DAT --chs $L/chs.txt > /dev/null
   mkchd $L/CARD.IMG $L/CARD.chd $L/chs.txt
-  docker_run env N1_OUT=/work/$L/shots N1_KEYS="$4" N1_EXIT="$("$PY" tools/n1check.py saves)" \
+  docker_run env $(sdcenv $L/CARD.chd) N1_OUT=/work/$L/shots N1_KEYS="$4" N1_EXIT="$("$PY" tools/n1check.py saves)" \
     mame ${MACHINE:-coco3} -rompath /work/roms -ramsize 512K -ext multi -ext:multi:slot1 ide -ext:multi:slot4 fdc \
-      -flop1 /work/$O/BOOT.DSK -hard3 /work/$L/CARD.chd -video none -sound none -nothrottle -skip_gameinfo -window \
+      -flop1 /work/$O/BOOT.DSK $(hard $L/CARD.chd) -video none -sound none -nothrottle -skip_gameinfo -window \
       -nvram_directory /tmp/mame -cfg_directory /tmp/mame -homepath /tmp/mame -diff_directory /tmp/mamediff \
       -seconds_to_run 300 -autoboot_script /work/lua/n1.lua 2>&1 | grep -v -E "^Average|^ALSA" > $L/mame.log
-  docker_run sh -c "chdman extracthd -f -i $L/CARD.chd -o $L/card-after.img > /dev/null"; unprefix $L/card-after.img
+  rdcard $L/CARD.chd $L/card-after.img
   "$PY" tools/card.py extract $L/card-after.img $L/card-after > /dev/null
   "$PY" tools/nsave.py export $L/card-after/SAVE.DAT $L/card-after/SAVELV.DAT $L/C2.SAV || return 1
   "$PY" tools/nexit.py pc $L/C2.SAV $L/c || return 1
@@ -226,10 +254,10 @@ soundcheck() {
   "$PY" tools/nsound.py check || return 1
   mkchd $O/CARD.IMG $O/CARD.chd $O/chs.txt
   rm -rf $O/snd && mkdir -p $O/snd
-  docker_run env N1_OUT=/work/$O/snd N1_TITLE="ENTER" N1_PTR="$("$PY" tools/nchargen.py ptr)" N1_KEYS=" " \
+  docker_run env $(sdcenv $O/CARD.chd) N1_OUT=/work/$O/snd N1_TITLE="ENTER" N1_PTR="$("$PY" tools/nchargen.py ptr)" N1_KEYS=" " \
     N1_SND="$("$PY" tools/nsound.py specs)" N1_SNDT="$("$PY" tools/nsound.py taps $O/snd.lst)" N1_SNDONLY=1 \
     mame ${MACHINE:-coco3} -rompath /work/roms -ramsize 512K -ext multi -ext:multi:slot1 ide -ext:multi:slot4 fdc \
-      -flop1 /work/$O/BOOT.DSK -hard3 /work/$O/CARD.chd -video none -sound none -nothrottle -skip_gameinfo -window \
+      -flop1 /work/$O/BOOT.DSK $(hard $O/CARD.chd) -video none -sound none -nothrottle -skip_gameinfo -window \
       -nvram_directory /tmp/mame -cfg_directory /tmp/mame -homepath /tmp/mame -diff_directory /tmp/mamediff \
       -seconds_to_run 400 -autoboot_script /work/lua/n1.lua 2>&1 | grep -v -E "^Average|^ALSA" > $O/snd.log
   grep "^K " $O/snd/snd.txt
@@ -244,9 +272,9 @@ introcheck() {
   local sndenv
   if [ "${FM:-1}" = 1 ]; then sndenv="N1_FM=$("$PY" tools/nfm.py taps $O/intro/fm/sndf.lst)"
   else sndenv="N1_INTROSND=$("$PY" tools/nintro.py taps $O/intro/intro.lst)"; fi
-  docker_run env N1_CLK=$([ "${FM:-1}" = 1 ] && echo 26 || echo 10) N1_OUT=/work/$O/intro/s N1_INTRO=1 ${N1_INTRODBG:+N1_INTRODBG=1} ${N1_INTROPROF:+N1_INTROPROF=1} ${N1_INTROTIME:+N1_INTROTIME=1} "$sndenv" \
+  docker_run env $(sdcenv $O/CARD.chd) N1_CLK=$([ "${FM:-1}" = 1 ] && echo 26 || echo 10) N1_OUT=/work/$O/intro/s N1_INTRO=1 ${N1_INTRODBG:+N1_INTRODBG=1} ${N1_INTROPROF:+N1_INTROPROF=1} ${N1_INTROTIME:+N1_INTROTIME=1} "$sndenv" \
     mame ${MACHINE:-coco3} -rompath /work/roms -ramsize 512K -ext multi -ext:multi:slot1 ide -ext:multi:slot4 fdc \
-      -flop1 /work/$O/BOOT.DSK -hard3 /work/$O/CARD.chd -video none -sound none -nothrottle -skip_gameinfo -window \
+      -flop1 /work/$O/BOOT.DSK $(hard $O/CARD.chd) -video none -sound none -nothrottle -skip_gameinfo -window \
       -nvram_directory /tmp/mame -cfg_directory /tmp/mame -homepath /tmp/mame -diff_directory /tmp/mamediff \
       ${WAV:+-wavwrite /work/$O/intro/s/intro.wav} -seconds_to_run ${INTRO_SECS:-700} -autoboot_script /work/lua/n1.lua 2>&1 | grep -v -E "^Average|^ALSA" > $O/intro.log
   grep "^n1:" $O/intro.log
@@ -268,11 +296,11 @@ case $what in
           # (lua/n1.lua N1_FM) and MAME's sound written (fm.wav); its ticks against the model (tools/nfm.py check)
     L=build/fm/session
     rm -rf $L && mkdir -p $L
-    docker_run sh -c "chdman createhd -f -c none -i $O/CARD0.IMG -o $L/CARD0.chd -chs \$(cat $O/chs0.txt) -ss 512 > /dev/null"
-    docker_run env N1_OUT=/work/$L N1_TITLE0=1 N1_PTR="$("$PY" tools/nchargen.py ptr)" N1_SEEDAT=0x$(awk '/Symbol: _r_seed / {print $NF}' $O/rules.map) \
+    mkchd $O/CARD0.IMG $L/CARD0.chd $O/chs0.txt
+    docker_run env $(sdcenv $L/CARD0.chd) N1_OUT=/work/$L N1_TITLE0=1 N1_PTR="$("$PY" tools/nchargen.py ptr)" N1_SEEDAT=0x$(awk '/Symbol: _r_seed / {print $NF}' $O/rules.map) \
       N1_FM="$("$PY" tools/nfm.py taps $O/fm/sndf.lst)" \
       mame ${MACHINE:-coco3} -rompath /work/roms -ramsize 512K -ext multi -ext:multi:slot1 ide -ext:multi:slot4 fdc \
-        -flop1 /work/$O/BOOT.DSK -hard3 /work/$L/CARD0.chd -video none -sound none -nothrottle -skip_gameinfo -window \
+        -flop1 /work/$O/BOOT.DSK $(hard $L/CARD0.chd) -video none -sound none -nothrottle -skip_gameinfo -window \
         -nvram_directory /tmp/mame -cfg_directory /tmp/mame -homepath /tmp/mame -diff_directory /tmp/mamediff \
         -wavwrite /work/$L/fm.wav -seconds_to_run ${SECS:-1200} -autoboot_script /work/lua/n1.lua 2>&1 | grep -v -E "^Average|^ALSA" > $L/mame.log || true
     "$PY" tools/nchargen.py check $L || true
@@ -282,9 +310,9 @@ case $what in
     L=build/boot/${LABEL:-now}
     rm -rf $L && mkdir -p $L
     mkchd $O/CARD.IMG $O/CARD.chd $O/chs.txt
-    docker_run env BOOT_OUT=/work/$L BOOT_STEP=${BOOT_STEP:-0.5} BOOT_LIMIT=${BOOT_LIMIT:-20} BOOT_AFTER=${BOOT_AFTER:-0} \
+    docker_run env $(sdcenv $O/CARD.chd) BOOT_OUT=/work/$L BOOT_STEP=${BOOT_STEP:-0.5} BOOT_LIMIT=${BOOT_LIMIT:-20} BOOT_AFTER=${BOOT_AFTER:-0} \
       mame ${MACHINE:-coco3} -rompath /work/roms -ramsize ${RAM:-512K} -ext multi -ext:multi:slot1 ide -ext:multi:slot4 fdc \
-        -flop1 /work/$O/BOOT.DSK -hard3 /work/$O/CARD.chd -video none -sound none -nothrottle -skip_gameinfo -window \
+        -flop1 /work/$O/BOOT.DSK $(hard $O/CARD.chd) -video none -sound none -nothrottle -skip_gameinfo -window \
         -nvram_directory /tmp/mame -cfg_directory /tmp/mame -homepath /tmp/mame -diff_directory /tmp/mamediff \
         -seconds_to_run 90 -autoboot_script /work/lua/boot.lua 2>&1 | grep -v -E "^Average|^ALSA" || true
     tail -3 $L/boot.txt ;;
@@ -294,10 +322,10 @@ case $what in
     L=build/prof/${LABEL:-${MACHINE:-coco3}}
     rm -rf $L && mkdir -p $L
     mkchd $O/CARD.IMG $L/CARD.chd $O/chs.txt
-    docker_run env N1_OUT=/work/$L N1_PROF=1 N1_PTR="$("$PY" tools/nchargen.py ptr)" ${TRACE:+N1_TRACE=1} \
+    docker_run env $(sdcenv $L/CARD.chd) N1_OUT=/work/$L N1_PROF=1 N1_PTR="$("$PY" tools/nchargen.py ptr)" ${TRACE:+N1_TRACE=1} \
       N1_KEYS="${KEYS:-UP UP F2 UP UP UP F1 F1 UP UP DOWN LEFT RIGHT F2 F2 UP UP UP F1 UP UP UP UP F2 UP UP}" \
       mame ${MACHINE:-coco3} ${TRACE:+-debug -debugger none} -rompath /work/roms -ramsize 512K -ext multi -ext:multi:slot1 ide -ext:multi:slot4 fdc \
-        -flop1 /work/$O/BOOT.DSK -hard3 /work/$L/CARD.chd -video none -sound none -nothrottle -skip_gameinfo -window \
+        -flop1 /work/$O/BOOT.DSK $(hard $L/CARD.chd) -video none -sound none -nothrottle -skip_gameinfo -window \
         -nvram_directory /tmp/mame -cfg_directory /tmp/mame -homepath /tmp/mame -diff_directory /tmp/mamediff \
         -seconds_to_run 300 -autoboot_script /work/lua/n1.lua 2>&1 | grep -v -E "^Average|^ALSA" > $L/mame.log || true
     grep -E "redraws|first view|title's menu" $L/mame.log || true
@@ -308,9 +336,9 @@ case $what in
     rm -rf $L && mkdir -p $L
     mkchd $O/CARD.IMG $L/CARD.chd $O/chs.txt
     monsat=$(awk '/^L_MONS/ {sub(/\$/, "0x", $3); print $3}' $O/level.inc)
-    docker_run env N1_OUT=/work/$L N1_PTR="$("$PY" tools/nchargen.py ptr)" N1_KEYS=" " N1_MONSAT="$monsat" N1_PLAY="$PLAY" ${WATCH:+N1_WATCH=$WATCH} ${MEM:+N1_PLAYMEM="$MEM"} \
+    docker_run env $(sdcenv $L/CARD.chd) N1_OUT=/work/$L N1_PTR="$("$PY" tools/nchargen.py ptr)" N1_KEYS=" " N1_MONSAT="$monsat" N1_PLAY="$PLAY" ${WATCH:+N1_WATCH=$WATCH} ${MEM:+N1_PLAYMEM="$MEM"} \
       N1_PLAYSTEP=${STEP:-0.1} mame ${MACHINE:-coco3} ${TRACE:+-debug -debugger none} -rompath /work/roms -ramsize 512K -ext multi -ext:multi:slot1 ide \
-        -ext:multi:slot4 fdc -flop1 /work/$O/BOOT.DSK -hard3 /work/$L/CARD.chd -video none -sound none -nothrottle \
+        -ext:multi:slot4 fdc -flop1 /work/$O/BOOT.DSK $(hard $L/CARD.chd) -video none -sound none -nothrottle \
         -skip_gameinfo -window -nvram_directory /tmp/mame -cfg_directory /tmp/mame -homepath /tmp/mame \
         -diff_directory /tmp/mamediff -seconds_to_run 600 -autoboot_script /work/lua/n1.lua 2>&1 | grep -v -E "^Average|^ALSA" > $L/mame.log || true
     tail -2 $L/play.txt ;;
@@ -345,9 +373,9 @@ case $what in
     timed=$("$PY" tools/nrules.py timed)
     saves=$("$PY" tools/n1check.py saves)    # (step N7a) the camp's Game Options' buttons
     ptr=$("$PY" tools/nchargen.py ptr)       # (step N7d4) the pointer's places on the start's screens
-    docker_run env N1_OUT=/work/$O/shots ${PROF:+N1_PROF=1} N1_TITLE="DOWN DOWN DOWN UP DOWN J:trow1 J:trow0 J:park" N1_PTR="$ptr" N1_TIMED="$timed" ${N1_DEBUG:+N1_DEBUG=1} ${KEYS:+N1_KEYS="$KEYS"} N1_POKES="$pokes" N1_DOORS="$doors" N1_MAZE="$maze" N1_MONS="$mons" N1_MONSAT="$monsat" N1_MAZEAT="$maze" N1_FLAGSAT="$flagsat" N1_PARTY="$party" N1_TEXT="$text" N1_CLICKS="$clicks" N1_SPELLS="$spells" N1_KEYPRESS="$keypress" N1_INV="$inv" N1_RULES="$rules" N1_CARRY="$carry" N1_DROPS="$drops" N1_FLIGHTS="$flights" N1_BURSTS="$bursts" N1_FLASHES="$flashes" N1_STAIRS="$("$PY" tools/n1check.py stairs)" N1_WALLS="$("$PY" tools/n1check.py walls)" N1_SAVES="$saves" N1_SCRIBE="$("$PY" tools/n1check.py scribe)" N1_PANELS="$("$PY" tools/n1check.py panels)" N1_PORTAL="$("$PY" tools/n1check.py portal)" N1_ENDING="$("$PY" tools/n1check.py ending)" \
+    docker_run env $(sdcenv $O/CARD.chd) N1_OUT=/work/$O/shots ${PROF:+N1_PROF=1} N1_TITLE="DOWN DOWN DOWN UP DOWN J:trow1 J:trow0 J:park" N1_PTR="$ptr" N1_TIMED="$timed" ${N1_DEBUG:+N1_DEBUG=1} ${KEYS:+N1_KEYS="$KEYS"} N1_POKES="$pokes" N1_DOORS="$doors" N1_MAZE="$maze" N1_MONS="$mons" N1_MONSAT="$monsat" N1_MAZEAT="$maze" N1_FLAGSAT="$flagsat" N1_PARTY="$party" N1_TEXT="$text" N1_CLICKS="$clicks" N1_SPELLS="$spells" N1_KEYPRESS="$keypress" N1_INV="$inv" N1_RULES="$rules" N1_CARRY="$carry" N1_DROPS="$drops" N1_FLIGHTS="$flights" N1_BURSTS="$bursts" N1_FLASHES="$flashes" N1_STAIRS="$("$PY" tools/n1check.py stairs)" N1_WALLS="$("$PY" tools/n1check.py walls)" N1_SAVES="$saves" N1_SCRIBE="$("$PY" tools/n1check.py scribe)" N1_PANELS="$("$PY" tools/n1check.py panels)" N1_PORTAL="$("$PY" tools/n1check.py portal)" N1_ENDING="$("$PY" tools/n1check.py ending)" \
       mame ${MACHINE:-coco3} -rompath /work/roms -ramsize 512K -ext multi -ext:multi:slot1 ide -ext:multi:slot4 fdc \
-        -flop1 /work/$O/BOOT.DSK -hard3 /work/$O/CARD.chd -video none -sound none -nothrottle -skip_gameinfo -window \
+        -flop1 /work/$O/BOOT.DSK $(hard $O/CARD.chd) -video none -sound none -nothrottle -skip_gameinfo -window \
         -nvram_directory /tmp/mame -cfg_directory /tmp/mame -homepath /tmp/mame -diff_directory /tmp/mamediff \
         -seconds_to_run 900 -autoboot_script /work/lua/n1.lua 2>&1 | grep -v -E "^Average|^ALSA" | tee $O/mame.log
     [ -z "${MAIN_ONLY:-}" ] || exit 0
@@ -355,7 +383,7 @@ case $what in
     "$PY" tools/n1check.py $O/shots || rc=1
     "$PY" tools/nrules.py check $O/shots/rules.txt $O/shots/timed.txt $O/shots/mtest.txt || rc=1
     # (step N7a) the card as the session left it: the save it wrote, the levels the load copied back
-    docker_run sh -c "chdman extracthd -f -i $O/CARD.chd -o $O/card-after.img > /dev/null"; unprefix $O/card-after.img
+    rdcard $O/CARD.chd $O/card-after.img
     rm -rf $O/card-after && "$PY" tools/card.py extract $O/card-after.img $O/card-after > /dev/null
     "$PY" tools/nrules.py saves $O/shots/saves.txt $O/card-after || rc=1
     "$PY" tools/nrules.py scribe $O/shots/scribe.txt "$("$PY" tools/n1check.py scribe)" || rc=1
@@ -365,9 +393,9 @@ case $what in
     # session wrote LEVELS.TMP (step N6c), and MAME writes the card's image itself
     mkchd $O/CARD.IMG $O/CARD.chd $O/chs.txt
     rm -rf $O/stest && mkdir -p $O/stest
-    docker_run env N1_OUT=/work/$O/stest N1_KEYS=" " N1_STEST="$("$PY" tools/nrules.py stest)" N1_MAZEAT="$maze" N1_FLAGSAT="$flagsat" N1_QUIT="$saves" \
+    docker_run env $(sdcenv $O/CARD.chd) N1_OUT=/work/$O/stest N1_KEYS=" " N1_STEST="$("$PY" tools/nrules.py stest)" N1_MAZEAT="$maze" N1_FLAGSAT="$flagsat" N1_QUIT="$saves" \
       mame ${MACHINE:-coco3} -rompath /work/roms -ramsize 512K -ext multi -ext:multi:slot1 ide -ext:multi:slot4 fdc \
-        -flop1 /work/$O/BOOT.DSK -hard3 /work/$O/CARD.chd -video none -sound none -nothrottle -skip_gameinfo -window \
+        -flop1 /work/$O/BOOT.DSK $(hard $O/CARD.chd) -video none -sound none -nothrottle -skip_gameinfo -window \
         -nvram_directory /tmp/mame -cfg_directory /tmp/mame -homepath /tmp/mame -diff_directory /tmp/mamediff \
         -seconds_to_run 900 -autoboot_script /work/lua/n1.lua 2>&1 | grep -v -E "^Average|^ALSA" | tee $O/stest.log
     "$PY" tools/nrules.py stest $O/stest/stest.txt || rc=1
@@ -377,10 +405,10 @@ case $what in
     rm -rf $O/title0 && mkdir -p $O/title0
     if [ "${FM:-1}" = 1 ]; then sndenv="N1_FM=$("$PY" tools/nfm.py taps $O/fm/sndf.lst)"
     else sndenv="N1_SNDM=$("$PY" tools/nsound.py mixtaps $O/sndm.lst)"; fi
-    docker_run env N1_OUT=/work/$O/title0 N1_TITLE0=1 N1_PTR="$ptr" N1_SEEDAT=0x$(awk '/Symbol: _r_seed / {print $NF}' $O/rules.map) \
+    docker_run env $(sdcenv $O/CARD0.chd) N1_OUT=/work/$O/title0 N1_TITLE0=1 N1_PTR="$ptr" N1_SEEDAT=0x$(awk '/Symbol: _r_seed / {print $NF}' $O/rules.map) \
       "$sndenv" \
       mame ${MACHINE:-coco3} -rompath /work/roms -ramsize 512K -ext multi -ext:multi:slot1 ide -ext:multi:slot4 fdc \
-        -flop1 /work/$O/BOOT.DSK -hard3 /work/$O/CARD0.chd -video none -sound none -nothrottle -skip_gameinfo -window \
+        -flop1 /work/$O/BOOT.DSK $(hard $O/CARD0.chd) -video none -sound none -nothrottle -skip_gameinfo -window \
         -nvram_directory /tmp/mame -cfg_directory /tmp/mame -homepath /tmp/mame -diff_directory /tmp/mamediff \
         -seconds_to_run 1200 -autoboot_script /work/lua/n1.lua 2>&1 | grep -v -E "^Average|^ALSA" | tee $O/title0.log
     "$PY" tools/n1check.py $O/title0 || rc=1
@@ -429,5 +457,36 @@ case $what in
     if [ -n "${TEST:-}" ]; then
       NOBUILD=1 N1_OUT=$out CARD_BASE=$base CARD_PREFIX=$base MPI_RUN=$run MPI_QUIT=$quit "$ROOT/scripts/n1.sh" check
     fi ;;
-  *) echo "n1.sh: build, check, exit, sound, intro, boot, play or card" >&2; exit 2 ;;
+  sdc)    # (release 1.0) the game for a CoCo SDC (docs/PLAN.md 4.11): built in build/sdc with its driver, then EOB.DSK, the
+          # one file (tools/sdcimg.py): from CARD0.IMG, so no saved game. TEST=1: the whole check on it in MAME with
+          # lua/sdc.lua's model, then the autostart and the quit (N1_AUTO: RUN"AUTOEXEC" from Disk BASIC)
+    if [ ! -d build/sdc ] && [ -d build/n1 ]; then      # the slow parts' caches from the last build (as card)
+      mkdir -p build/sdc
+      rsync -a --exclude shots --exclude exit --exclude wav --exclude 'card-after*' --exclude stest --exclude title0 \
+        --exclude snd --exclude '*.chd' build/n1/ build/sdc/
+    fi
+    export SDC=1 N1_OUT=build/sdc
+    "$ROOT/scripts/n1.sh" build
+    "$PY" tools/sdcimg.py pack build/sdc/BOOT.DSK build/sdc/CARD0.IMG build/sdc/EOB.DSK
+    if [ -n "${TEST:-}" ]; then
+      rc=0
+      NOBUILD=1 "$ROOT/scripts/n1.sh" check || rc=1
+      "$ROOT/scripts/n1.sh" auto || rc=1
+      exit $rc
+    fi ;;
+  auto)   # (release 1.0, SDC=1 N1_OUT=build/sdc) EOB.DSK as it is given out: RUN"AUTOEXEC" as the SDC's Disk BASIC does, the title's
+          # EXIT TO DOS, whose cold start ends at BASIC's OK; RUN"AUTOEXEC" again as that cold start would: it stops at once
+          # (the flag), and a second time: the game (lua/auto.lua)
+    L=$O/auto
+    rm -rf $L && mkdir -p $L
+    cp $O/EOB.DSK $L/EOB.DSK
+    head -c 161280 $O/EOB.DSK > $L/DISK.DSK
+    docker_run env N1_SDC=/work/$L/EOB.DSK N1_OUT=/work/$L N1_PTR="$("$PY" tools/nchargen.py ptr)" \
+      mame ${MACHINE:-coco3} -rompath /work/roms -ramsize 512K -ext multi -ext:multi:slot4 fdc \
+        -flop1 /work/$L/DISK.DSK -video none -sound none -nothrottle -skip_gameinfo -window \
+        -nvram_directory /tmp/mame -cfg_directory /tmp/mame -homepath /tmp/mame -diff_directory /tmp/mamediff \
+        -seconds_to_run 400 -autoboot_script /work/lua/auto.lua 2>&1 | grep -v -E "^Average|^ALSA" | tee $L/mame.log
+    cat $L/auto.txt
+    grep -q "^AUTO ok" $L/auto.txt ;;
+  *) echo "n1.sh: build, check, exit, sound, intro, boot, play, card or sdc" >&2; exit 2 ;;
 esac

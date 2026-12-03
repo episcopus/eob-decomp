@@ -41,7 +41,7 @@
 * palettes from copies in the direct page (palt, palb), so a level loading under the screen on view
 * does not change its colours; the new level's are copied when its first view is shown.
 * Keys: UP forward, DOWN back, LEFT and RIGHT step sideways, F1 and F2 turn (as the PC's arrows and
-* the port's turn keys); N and P the next and the previous level (until the stairs' scripts, N6). The
+* the port's turn keys); N and P the next and the previous level, for the harness alone (its clock stopped). The
 * mouse (step N4c, ptr.asm): the right joystick port moves the game's pointer, and a press of a button
 * is offered to the screen's nodes as the PC's DispatchNodeEvent does (the arrows walk and turn, a face
 * opens its member's inventory, step N4d: inv.asm, drawn by panel).
@@ -348,7 +348,10 @@ act     tst     H_TXT
         ldx     #H_TBUF
         lbsr    say
         puls    a
-@k      bita    #$40
+@k      ldb     K_CLK                   (release 1.0) N and P are the harness's: only with its clock stopped (bit 0)
+        bitb    #1
+        beq     @l2
+        bita    #$40
         beq     @l1
         lda     <level                  N: the next level
         inca

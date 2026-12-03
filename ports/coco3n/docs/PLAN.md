@@ -618,7 +618,8 @@ Decided (the host, 2026-11-26): CMOC, with its own runtime library (`libcmoc-crt
 than helpers of our own. What follows from it: a copy of the game's binary that is given out goes with its
 corresponding source under the GPLv3's terms. The port's source is already in the public copy (`ports/**`); the
 repository has no licence file, so the licence of the port's own files is to be set before a binary is given out
-(at the latest N9, real hardware).
+(at the latest N9, real hardware). (Release 1.0: the public copy's LICENSE, MIT, covers the ports' own code; the builds
+carry the GPLv3's text and name the source's tag, `tools/pack/LICENSES.txt`.)
 
 **N5a to N5f**. N5a: the chosen compiler set up (banks of 8 KB called by plain MMU stores, the state's
 layout, the rules' CPU map of `docs/MEMORY.md` section 4) and level D's tool: the native rules' host build run
@@ -2149,6 +2150,32 @@ and reads them itself (`docs/CARD.md` is the guide):
 
 Proof: `make n1-card-check` (a build at card sector 130,851, $1FF23, past 65,536: the base's high byte and its carry) passed the whole check in MAME on a disk with the image there: 515 snapshots, none differing, the saves, the scripts, the title with no save, character creation, the exit test, the sound, the intro's 21 marks; the sectors before the image still zeros after. The real build (card sector 472,350) boots to the intro's mark 2 in XRoar on the 6809 and the 6309, its screen the standard build's byte for byte. The standard build (base 0) passes the whole check on both CPUs. `tools/ncard.py` on a fake 256 MB card laid out as the host's (drives 4 and 200 to 205 in use): map, check, write and read back, an update keeping a saved game, --fresh-saves, pull, the refusals (data in the run, another offset, a smaller card). Not proven: `LOADM"BOOT:210"` from HDB-DOS (no emulator has it), and anything on the CoCo itself.
 
+### 4.11 Release 1.0: CoCo SDC and XRoar (2026-12-02)
+
+the host called the port 1.0 and asked for two builds, CoCo SDC and XRoar; no floppies (the card image is 6.5 MB).
+
+- **CoCo SDC.** `src/kern/sdc.asm` has `ide.asm`'s entries and reads and writes drive 0 by the SDC's command mode
+  ($FF40 = $43, the command and status at $FF48, the sector number at $FF49, $80 and $A0 for a 256-byte sector read and
+  written, the data by words at $FF4A). The facts are from the CoCo SDC's manual and NitrOS-9's driver (GPL: read, not
+  copied). A card sector is two SDC sectors. The interrupts and the Multi-Pak are left as they are found: only a floppy
+  controller in the same Multi-Pak would need more. `EOB.DSK` (`tools/sdcimg.py`) is one mountable file: a 35 track
+  RS-DOS disk of 630 sectors with BOOT.BIN and AUTOEXEC.BAS, then the card image.
+- **It starts by itself**, as poolrad's 1.3.0: SDC-DOS runs AUTOEXEC.BAS from drive 0 at power on. EXIT TO DOS and Quit
+  Game cold start BASIC, which would start the game again, so they leave "EO" at $0E10 (3600), where BASIC's cold start
+  does not clear it; AUTOEXEC.BAS finds it there, clears it and ends.
+- **XRoar.** The IDE build (`build/n1`): BOOT.BIN and EOB.IMG, with launchers (`tools/pack/`). `-run BOOT.BIN` needs no
+  disk controller.
+- **What is given out holds no saved game.** CARD0.IMG has SAVE.DAT's room empty, LEVELS.TMP and SAVELV.DAT blank and no
+  harness. The baked interface used to hold the fixture party's four faces, and the rules their numbers (`g_ports`):
+  now the storages are blank and `r_party_boot` reads every face from the card. So the bytes do not depend on any save,
+  and a clone with no `EOBDATA.SAV` builds the same release (`make dist-build`). `tools/distcheck.py` looks for the
+  fixture in every file.
+- **The debug keys are gone from play.** N and P changed the level wherever they were pressed (N2's, for the harness).
+  They answer only when the harness has stopped the clock (K_CLK bit 0); P is the PC's Character Info again.
+- **The version** (`VERSION`, 1.0.0) is on the loading screen. `docs/VERSIONING.md`, `docs/RELEASE.md`.
+
+Proof: PROOF_HERE
+
 ## 5. How each piece is proven
 
 The project's rule holds here: evidence or it did not happen, and tools write the verdicts.
@@ -2175,6 +2202,7 @@ The project's rule holds here: evidence or it did not happen, and tools write th
 | N7 | camp, rest, saves (native; a host tool imports a PC `EOBDATA.SAV`), character generation | a save from the PC loads and plays the same. Section 4.7's steps: N7a done, the camp's Game Options (Save Game, Load Game, Drop Character, Quit Game); N7b done, Scribe Scrolls; N7c0 done, the harness's checks to a card overlay; N7c1 done, the event panels' rules; N7c2 done, the NPC pictures; N7c3 done, the faces from the card; N7c4a done, the portals' animation; N7c4b done, the ending; N7d1 done, the title; N7d2a done, character creation's pickers; N7d2b done, a member made; N7d3 done, the new game; N7d4 done, the pointer on the start's screens; N7e done, the exit test (a PC save loads and plays the same on the CoCo, the CoCo's save loads in the PC's game: `tools/nexit.py`). N7 is done (2026-11-30) |
 | N8 | sound (the speaker effects on the DAC, `../coco3/docs/SOUND-STUDY.md`), the intro and the ending (cold, packed) | listened to by the host. Section 4.8's steps: N8a done, the dungeon's sound (the speaker's songs, the timer shared with the split, the game's calls); N8b done, character creation's music and clicks (the Tandy design mixed on the DAC); N8c done, the intro (INTRO.EXE's calls replayed, its Tandy sound with the noise). N8d done, the AdLib's own music in the intro and character creation, listened to by the host on the CoCo 3 (2026-12-02). After his first play: the start's screen and the 6309's native mode and patches (section 4.9) |
 | N9 | real hardware: HDB-DOS on the SuperIDE, XRoar's and the CoCo's GIME revisions | played on the host's CoCo 3. N9a done: the card beside HDB-DOS (section 4.10, `docs/CARD.md`) |
+| 1.0 | the first release: the CoCo SDC and XRoar builds, the version, the repository ready to publish (section 4.11, `docs/RELEASE.md`) | published with the port video |
 
 ## 7. What carries over from ports/coco3, and what does not
 

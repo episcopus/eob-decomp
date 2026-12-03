@@ -860,6 +860,7 @@ pk_btn          EQU     $0FE6           the rows the joystick's buttons hold low
 K_KEY           EQU     $1FA9           the key for the rules (word, 0 none: src/rules/rules.h K_KEY)
 c_on            EQU     $1FA1           menu.inc's: the camp's loop up
 K_SMODE         EQU     $1EFD
+K_CLK           EQU     $1EFA           (rules.inc: bit 0, the harness's)
 
 * pkey: the end of ptick's frame with no press (src/kern/ptr.asm): a key newly down, as the PC's key number (the AT
 * keyboard's: I_KMAP, tools/nui.py KEY_MAP; SHIFT adds 100h, ALT with 1 to 6 gives F1 to F6), left for the rules
@@ -915,9 +916,15 @@ pkey    lda     #$FF
         lda     b,x
         lbeq    @no
         bpl     @nsp                    80h: the kernel's own (N, P, the arrows, F1, F2, SPACE), but in the camp's
-        tst     c_on                    loop, and SPACE with the spell panel up (the kernel's door then not)
-        bne     @kc
-        cmpb    #3*8+7
+        tst     c_on                    loop, SPACE with the spell panel up (the kernel's door then not), and (release
+        bne     @kc                     1.0) P, the PC's character information, but for the harness (its clock stopped)
+        cmpb    #2*8
+        bne     @sp
+        ldb     K_CLK
+        bitb    #1
+        lbne    @no
+        bra     @kc
+@sp     cmpb    #3*8+7
         lbne    @no
         tst     K_SMODE
         lbeq    @no

@@ -80,7 +80,7 @@ import nslots  # noqa: E402
 import wwfmt  # noqa: E402
 
 W, H = 320, 200
-SHOT = Path("<your clone>/build/port/playtest/inventory/00-start.png")
+SHOT = REPO / "build/port/playtest/inventory/00-start.png"
 VIEW = (0, 0, 175, 119)                    # the 3D view, modelled by nbake.py and nslots.py
 
 # SetUiPalette (ovl2:0937), the VGA branch
@@ -2101,11 +2101,11 @@ def ui_bake(lv, save: bytes, top, bottom, view, play: bytes, screen: bytes):
     addr = SHAPE_BASE + len(pages[3])
     pages[3] += bgs
     sym["U_BGPAGE"], sym["U_BG0"], sym["U_BG1"] = PHYS_UI + 4, addr, addr + 1600
-    # (step N7c3) a portrait's storage for each of the first four places, the fixture's member's face in it (blank when
-    # none); the fifth's and sixth's are in the rules' banks (src/rules/faces.c), whose entries the
-    # rules write at the boot. The rules read faces into them from the card (PARTY.BIN, tools/nbake.py party_bin)
+    # (step N7c3) a portrait's storage for each of the first four places, blank; the fifth's and sixth's are in the
+    # rules' banks (src/rules/faces.c), whose entries the rules write at the boot. The rules read the faces into them
+    # from the card at the boot and as members change (PARTY.BIN, tools/nbake.py party_bin)
     blank = RleShape(bytes(W * 32), 0, 0, 4, 0x20)
-    ports = [place(sh if g.members[k].status else blank, 4) for k, sh in enumerate(pics.portraits[:4])]
+    ports = [place(blank, 4) for _ in range(4)]
     if len({e[0] for e in ports}) != 1:
         raise SystemExit("nui: the four portraits' storages are not in one page")
     sym["U_FACEBK"] = ports[0][0]

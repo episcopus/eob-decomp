@@ -4,13 +4,14 @@
 local m = manager.machine
 pcall(function() m.ioport.ports[":screen_config"].fields["Monitor Type"].user_value = 1 end)
 local sp = m.devices[":maincpu"].spaces["program"]
+if os.getenv("N1_SDC") then dofile("/work/lua/sdc.lua") end   -- (release 1.0) the CoCo SDC's model
 local out = os.getenv("BOOT_OUT")
 local step = tonumber(os.getenv("BOOT_STEP") or "0.5")
 local limit = tonumber(os.getenv("BOOT_LIMIT") or "30")
 local log = assert(io.open(out .. "/boot.txt", "w"))
 emu.wait(4)
 m.screens[":screen"]:snapshot(out .. "/B-basic.png")
-m.natkeyboard:post('LOADM"BOOT":EXEC\r')
+m.natkeyboard:post(os.getenv("N1_AUTO") and 'RUN"AUTOEXEC"\r' or 'LOADM"BOOT":EXEC\r')
 local t0 = m.time:as_double()
 local n, ti = 0, nil
 while m.time:as_double() - t0 < limit do

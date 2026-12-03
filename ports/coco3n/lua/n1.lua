@@ -6,6 +6,7 @@
 local m = manager.machine
 pcall(function() m.ioport.ports[":screen_config"].fields["Monitor Type"].user_value = 1 end)
 local sp = m.devices[":maincpu"].spaces["program"]
+if os.getenv("N1_SDC") then dofile("/work/lua/sdc.lua") end   -- (release 1.0) the CoCo SDC's model
 local out = os.getenv("N1_OUT")
 local keys = os.getenv("N1_KEYS") or
   "UP UP F2 UP UP UP F1 F1 UP UP DOWN LEFT RIGHT F2 F2 UP UP UP F1 UP UP UP UP F2 UP UP" ..
@@ -13,7 +14,7 @@ local keys = os.getenv("N1_KEYS") or
 local fields = {UP = {3, 0x08}, DOWN = {3, 0x10}, LEFT = {3, 0x20}, RIGHT = {3, 0x40}, F1 = {6, 0x20}, F2 = {6, 0x40},
   N = {1, 0x40}, P = {2, 0x01}, SPACE = {3, 0x80}, ENTER = {6, 0x01}, BREAK = {6, 0x04}, R = {2, 0x04},
   M = {1, 0x20}, F = {0, 0x40}, K = {1, 0x08}, A = {0, 0x02}, B = {0, 0x04}, C = {0, 0x08}, D = {0, 0x10},
-  E = {0, 0x20}, G = {0, 0x80}, H = {1, 0x01}, O = {1, 0x80}, F1 = {6, 0x20}, F2 = {6, 0x40}}
+  E = {0, 0x20}, G = {0, 0x80}, H = {1, 0x01}, I = {1, 0x02}, O = {1, 0x80}, F1 = {6, 0x20}, F2 = {6, 0x40}}
 local function field(row, mask)
   for name, f in pairs(m.ioport.ports[":row" .. row].fields) do
     if f.mask == mask and name ~= "Keyboard" then return f end
@@ -239,7 +240,7 @@ local function state()
   return (sp:read_u8(0xF2) << 8) | sp:read_u8(0xF3), sp:read_u8(0xF4), sp:read_u8(0x91)
 end
 emu.wait(4)
-m.natkeyboard:post('LOADM"BOOT":EXEC\r')
+m.natkeyboard:post(os.getenv("N1_AUTO") and 'RUN"AUTOEXEC"\r' or 'LOADM"BOOT":EXEC\r')
 local t0 = m.time:as_double()
 -- (step N7d1) the title (src/rules/title.c, before the first level): "T1" at $FE while its menu waits for a key, "T2"
 -- while its message does; $FA counts the keys it took. N1_TITLE "KEY ...": the keys pressed there, a shot of the screen
@@ -423,7 +424,7 @@ if os.getenv("N1_TITLE0") then
   -- $2005)
   if ok then
     emu.wait(1)
-    m.natkeyboard:post('LOADM"BOOT":EXEC\r')
+    m.natkeyboard:post(os.getenv("N1_AUTO") and 'RUN"AUTOEXEC"\r' or 'LOADM"BOOT":EXEC\r')
     if twait(0x5431) then
       sp:write_u8(0x2004, 1)
       local acts = assert(io.open(out .. "/actions.txt", "w"))

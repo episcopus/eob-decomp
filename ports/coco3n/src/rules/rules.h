@@ -487,7 +487,6 @@ void h_call(u8 kind, u8 sound, s16 cell);
 #endif
 extern const s16 g_force_roll[36];
 extern const s8 g_w_view_to_cell[16];
-extern const s8 g_ports[6];                     /* (step N7a; bank 10 since N7c3) the baked faces' portraitIndex */
 /* (step N7a) save.c (bank 10): the camp's Game Options; the card's sectors (src/kern/ide.asm card_read, card_write:
    0, or the card's status) */
 void r_reset_level(void);

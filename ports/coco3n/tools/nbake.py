@@ -41,7 +41,6 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
 sys.path.insert(0, str(REPO / "tools" / "re"))
-sys.path.insert(0, str(REPO / "ports" / "coco3" / "tools"))
 import wwfmt  # noqa: E402
 import palset  # noqa: E402
 from gime import gime_rgb, vga_rgb  # noqa: E402
@@ -1518,7 +1517,8 @@ def cmd_level(a) -> int:
             blocks.append(scr[k * PAGE:(k + 1) * PAGE])
             phys.append(base + k)
     import nui
-    ui, usym = nui.ui_bake(lv, (REPO / "eob" / "EOBDATA.SAV").read_bytes(), b.top, b.bottom, b.view, playfield_page(),
+    # (no party: an empty save. The faces' storages hold none until the rules read them from the card)
+    ui, usym = nui.ui_bake(lv, bytes(0x10000), b.top, b.bottom, b.view, playfield_page(),
                            b.screen)
     for k, pg in ui:
         blocks.append(pg)

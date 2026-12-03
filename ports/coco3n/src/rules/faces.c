@@ -108,15 +108,15 @@ void r_member_art(u8 who)
 #endif
 }
 
-/* (at the boot: src/rules/enter.c) what the storages hold: the four the baker put there (the fixture's party: g_ports),
-   none in the others; then every member's face read in where it is not there, alive or not (LoadGame ovl3:15B9 cuts
-   each member's portrait); every place showing the play screen until a block is drawn */
+/* (at the boot: src/rules/enter.c) the storages hold no face (the baker leaves them blank); then every member's face
+   read in where it is not there, alive or not (LoadGame ovl3:15B9 cuts each member's portrait); every place showing the
+   play screen until a block is drawn */
 void r_party_boot(void)
 {
     u8 k;
 
     for (k = 0; k < 6; k++) {
-        r_ports[k] = k < 4 ? (u8)g_ports[k] : 0x7F;
+        r_ports[k] = 0x7F;
         r_bgdone[k] = 1;
     }
     for (k = 0; k < 6; k++) {

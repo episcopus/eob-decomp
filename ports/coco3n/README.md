@@ -5,13 +5,22 @@ behaviour, as the C64 port kept them for the C64. Everything that does not depen
 (`tools/nbake.py`) into the GIME's own form; the CoCo reads it in place. `docs/PLAN.md` says why (the translated port,
 `../coco3`, stopped paying at 7 to 8 s a turn) and how; `HISTORY.md` is the story.
 
-## Plan
+## State
 
-| Step | What | State |
+Version 1.0.0 (`CHANGELOG.md`, `docs/VERSIONING.md`): the whole game, from the intro to the ending, on a CoCo 3 with
+512 KB, 6809 or 6309. The steps (N1 to N9) and their proofs are in `docs/PLAN.md` section 6; a release goes out by
+`docs/RELEASE.md`.
+
+| Build | What | Made by |
 |---|---|---|
-| N1 | the 3D view's walls, natively; walking level 1 | done: a redraw in 80 ms (67 to 83) against 7.4 s; every view the decomp's (`docs/PLAN.md` sections 2, 4, 5) |
-| N2 | the whole view (decorations, doors, items, compass), all twelve levels, level packs from the card | next |
-| N3 to N9 | monsters, the interface, the rules, the scripts, camp and saves, sound and the intro, real hardware | `docs/PLAN.md` section 6 |
+| CoCo SDC | `EOB.DSK`, one file; it starts by itself | `make sdc` (`build/sdc`) |
+| XRoar | `BOOT.BIN`, `EOB.IMG` and launchers | `make n1` (`build/n1`) |
+| SuperIDE | a CompactFlash card beside HDB-DOS | `make n1-card` (`docs/CARD.md`) |
+
+## What it needs
+
+Your own copy of the game in `../../eob` (the fan patch 1.9: `../../README.md`), and the root's `make setup`. A saved
+game (`eob/EOBDATA.SAV`) is needed only by the checks; without one the builds are the same.
 
 ## Commands
 
@@ -20,6 +29,8 @@ behaviour, as the C64 port kept them for the C64. Everything that does not depen
 | `make n1` | bake level 1, assemble the program and the loader, the boot disk and the card (`build/n1`) |
 | `make n1-check` | the same booted in headless MAME (Disk BASIC, `LOADM"BOOT":EXEC`), a walk and 40 places over the level, each redraw timed, each screen against the baker's pixel for pixel, each move against the decomp's rule |
 | `make n1-play` | the same in an XRoar window: UP forward, DOWN back, LEFT and RIGHT sideways, F1 and F2 turn; `CPU=6309` on XRoar's Hitachi 6309 |
+| `make dist` | (release) the next version from the changelog, both builds, `build/dist` with its READMEs and licences; `make dist-build` without a new version |
+| `make sdc`, `make sdc-check` | the CoCo SDC build; the whole check on it in MAME with a model of the SDC (`lua/sdc.lua`), the autostart and the quit |
 | `make n1-card` | (step N9a) the game for a SuperIDE's CompactFlash card beside HDB-DOS, `build/card/EOBIDE.IMG`; `tools/ncard.py` puts it on the card (`docs/CARD.md`) |
 | `make n1-card-check` | the same at a test place on the card (past 65,536 sectors) and the whole check on it in MAME |
 | `MACHINE=coco3h scripts/n1.sh check` | the check on MAME's 6309 machine (native mode and its patches, `src/boot/p6309.asm`) |
@@ -32,7 +43,7 @@ behaviour, as the C64 port kept them for the C64. Everything that does not depen
 The intro and character creation play the AdLib's own music (`docs/PLAN.md` 4.8; `FM=0` builds the Tandy design's). Its
 build reads ymfm (`make ymfm` at the root) and the DOS port's captures (`make -C ../dos ref sound`).
 
-Toolchain as `../coco3` (`make -C ../coco3 doctor`): the `jamieleecho/coco-dev` image (LWTOOLS, ToolShed, MAME,
+Toolchain: the `jamieleecho/coco-dev` Docker image (LWTOOLS, ToolShed, MAME,
 chdman), XRoar on the host, ROMs in `roms/` (not in git; `coco3.rom`, `coco_fdc/disk11.rom`; MAME's sets `coco3.zip`
 and `coco3h.zip`, the 6309 machine's).
 

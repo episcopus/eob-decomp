@@ -1,0 +1,12 @@
+Controls
+  Mouse or joystick   in the right port: it moves the pointer. Button 1 is the PC's left button, button 2 its right.
+  UP, DOWN            forward, back
+  LEFT, RIGHT         step sideways
+  F1, F2              turn left, turn right
+  SPACE               what is straight ahead: a door, a lever, a niche
+  I                   the selected member's inventory (P: character information; BREAK closes it)
+  ALT with 1 to 6     select a member; in the inventory, show that member
+  C                   camp (rest, memorize, pray, scribe, Game Options)
+  ENTER, BREAK        yes and no, confirm and cancel (the PC's Enter and Esc)
+  Any key             skips the intro
+  Save and load are in the camp's Game Options. There is one saved game; a new save replaces it.

@@ -973,13 +973,8 @@ def gwall() -> str:
     blob = b"".join(n + b"\0" for n in names)
     at = [sum(len(n) + 1 for n in names[:k]) for k in range(33)]
     lst = lambda w: ", ".join(str(x) for x in w)      # noqa: E731
-    # (step N7a, in bank 10 since step N7c3) the faces the interface's storages hold as baked (tools/nui.py U_FACE0,
-    # the fixture's party): each place's portraitIndex (+22h), 7Fh for an empty one (src/rules/faces.c r_party_boot)
-    save = (ROOT.parent.parent / "eob" / "EOBDATA.SAV").read_bytes()
-    ports = [(save[243 * k + 0x22] ^ 0x80) - 0x80 if save[243 * k + 1] else 0x7F for k in range(6)]
     return ("/* gwall.c: written by tools/nrules.py gdata from the game's files (do not edit, never commit) */\n"
             '#include "rules.h"\n\nconst s16 g_force_roll[36] = {%s};\n' % ", ".join(str(x) for x in v)
-            + "const s8 g_ports[6] = {%s};\n" % ", ".join(str(x) for x in ports)
             + "const s8 g_w_view_to_cell[16] = {%s};\n" % ", ".join(str(x) for x in vtc)
             + "const u8 g_mnames[%d] = {%s};\n" % (len(blob), lst(blob))
             + "const u16 g_mnames_at[33] = {%s};\n" % lst(at))

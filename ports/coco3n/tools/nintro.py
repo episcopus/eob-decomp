@@ -38,7 +38,6 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import nbake as nb  # noqa: E402
 import wwfmt  # noqa: E402
-sys.path.insert(0, str(HERE.parents[1] / "coco3/tools"))
 
 DS = 0x1E9F                         # INTRO.EXE's DGROUP in the oracle (its load is fixed)
 EXPORTS = 0x1ED2                    # the driver's export slots 7 to 46 (EOB's ds:8046 less the 6174h shift)
@@ -343,7 +342,6 @@ GAMUT = None
 def gamut():
     global GAMUT
     if GAMUT is None:
-        sys.path.insert(0, str(nb.REPO / "ports/coco3/tools"))
         import gime
         GAMUT = gime.GAMUT
     return GAMUT

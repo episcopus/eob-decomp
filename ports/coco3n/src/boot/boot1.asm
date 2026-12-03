@@ -18,6 +18,7 @@
 * its op stream fills them and its end reads them back, so the loading screen lives in block $37.
         INCLUDE rt.inc
         INCLUDE splash.inc
+        INCLUDE version.inc             (release 1.0) the version's text, VERTXT (scripts/n1.sh, from VERSION)
 * (step N9a) The Multi-Pak's slots ($FF7F: the ROM's in bits 5 and 4, the I/O's in 1 and 0): the emulators' boot disk
 * has the IDE in slot 1 and Disk BASIC's ROM in slot 4, $30; a card for HDB-DOS (scripts/n1.sh card IDE_SLOT=n) both
 * on the SuperIDE's slot, so that HDB-DOS's ROM is there again after Quit Game (src/rules/save.c MPI_QUIT)
@@ -70,8 +71,10 @@ boot1   orcc    #$50
         lda     $FF92
         lda     $FF93
         clr     $FF40                   the floppy drive's motor off (Disk BASIC left it on; nothing there without a controller)
+        IFNDEF  SDC                     (release 1.0) the SDC's slot is the one this was loaded from: left as it is
         lda     #MPI_RUN                a Multi-Pak: the IDE's slot for $FF40-$FF5F (nothing there without one)
         sta     $FF7F
+        ENDC
 *       A Hitachi 6309 runs in its native mode: the same instructions in fewer cycles. The test: W set to $1234 (TFR D,W,
 *       which a 6809, with no W, ignores), then read back (TFR W,Y: $FFFF on a 6809). Poolrad's step 8.9h read W alone,
 *       taking it to be 0 after the reset: XRoar's 6309 powers up with W = $FFFF, and that test took it for a 6809.
@@ -103,9 +106,11 @@ boot1   orcc    #$50
         lbsr    puts
         lbra    stop
 @ok     ldy     #l_ide8
+        IFNDEF  SDC
         tst     <ide_mode
         bne     @m
         ldy     #l_ide16
+        ENDC
 @m      lbsr    puts
         clr     <ide_lba                the directory, sectors 1 and 2
         clr     <ide_lba+1
@@ -408,6 +413,10 @@ l_head  fdb     3*80+10*2
         fcb     T_BLUE
         fcc     "Color Computer 3"
         fcb     0
+        fdb     22*80+4*2
+        fcb     T_GREY
+        VERTXT
+        fcb     0
         fdb     9*80+4*2
         fcb     T_GREY
         fcc     "Computer"
@@ -439,6 +448,18 @@ l_6309  fdb     11*80+15*2
         fcc     "Hitachi 6309 (native)"
         fcb     0
         fdb     $FFFF
+        IFDEF   SDC
+l_ide8  fdb     13*80+15*2
+        fcb     T_WHITE
+        fcc     "CoCo SDC"
+        fcb     0
+        fdb     $FFFF
+l_noide fdb     13*80+15*2
+        fcb     T_RED
+        fcc     "no CoCo SDC answers"
+        fcb     0
+        fdb     $FFFF
+        ELSE
 l_ide8  fdb     13*80+15*2
         fcb     T_WHITE
         fcc     "IDE, 8-bit transfers"
@@ -454,9 +475,14 @@ l_noide fdb     13*80+15*2
         fcc     "no IDE card answers"
         fcb     0
         fdb     $FFFF
+        ENDC
 l_nodat fdb     17*80+4*2
         fcb     T_RED
+        IFDEF   SDC
+        fcc     "Mount EOB.DSK as drive 0"
+        ELSE
         fcc     "No game data at this card's place"
+        ENDC
         fcb     0
         fdb     $FFFF
 l_err   fdb     17*80+4*2

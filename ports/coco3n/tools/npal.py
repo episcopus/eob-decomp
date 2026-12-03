@@ -35,7 +35,6 @@ from collections import Counter
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parents[1] / "coco3" / "tools"))
 import palette_study as ps  # noqa: E402
 from gime import GAMUT, gime_rgb  # noqa: E402
 
