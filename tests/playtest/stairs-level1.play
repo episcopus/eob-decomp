@@ -1,0 +1,22 @@
+# Level 1's stairs down the first time: the game does not ask for a word from the manual (port/patches).
+# If it does, the panel waits for a word: the ENTERs and the turn leave it up, and the last shot has not changed.
+save fixtures/EOBDATA.SAV
+party 1 753 1
+wait 40000
+key ENTER
+wait 6000
+shot before
+key UP
+wait 8000
+shot after changed
+key ENTER
+wait 1500
+key ENTER
+wait 1500
+key ENTER
+wait 1500
+key ENTER
+wait 1500
+key LEFT
+wait 1500
+shot turned changed

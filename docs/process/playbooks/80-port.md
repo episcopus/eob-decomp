@@ -180,6 +180,16 @@ things remain:
    `tests/playtest/take-item.play`). The only other literal far addresses in `src/` are right: `EOV3.C`'s
    `MK_FP(0x1d8, 0)` (note 3) and `S_TEXT.C`'s F000:C000, the BIOS ROM.
 
+## What the port changes on purpose (the human, 2026-12-02)
+
+`port/patches/` (its README): the copy protection, the word from the manual on the stairs of levels 1 and 6, is
+skipped. `src/` stays the original: `tools/port/patchsrc.py` writes a patched copy of the unit (`build/port/gen/patched`)
+and tc2c reads that in place of `src/`'s, the same stem, so its literals and addresses are the same. No golden reaches
+the panel (the replays and the image are unchanged by it), and the hybrid build has the patch too, so
+`FindWordPanel` is the one function it could not compare if a session ever reached it: build with `PORT_PATCHES=`
+then. `tests/playtest/stairs-level1.play` and `stairs-level6.play` go down both stairs; they fail on a build with
+`PORT_PATCHES=`.
+
 ## Platform separation
 
 As in poolrad, where `c/include/platform.h` is "the only boundary between the game and the machine it

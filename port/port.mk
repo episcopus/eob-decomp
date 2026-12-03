@@ -45,6 +45,12 @@ TC2C_IN := port/units.txt tools/port/tc2c.py port/include/tc/prelude.h $(wildcar
 	port/include/tclib.h port/literals.json port/asmdata.json build/re/eob.json eob/EOB.EXE $(wildcard src/*.H src/*.ASM src/far/*.ASM) \
 	$(ASM_C) $(LIB_C)
 
+# what the port changes on purpose (port/patches/README.md): tc2c reads a patched copy of these units.
+# PORT_PATCHES= on the command line builds the game as the original has it
+PORT_PATCHES ?= port/patches/no-manual-check.patch
+PATCHED := $(if $(strip $(PORT_PATCHES)),$(shell sed -n 's,^+++ b/,,p' $(PORT_PATCHES)))
+UNIT_C := $(foreach u,$(UNITS),$(if $(filter $(u),$(PATCHED)),$(GEN)/patched/$(u),src/$(u)))
+
 # INTRO.EXE's own C units, on the game's copies of the units the two programs share (tools/port/introsrc.py)
 INTRO_UNITS := I0892.C IOV0.C
 GEN_C := $(addprefix $(GEN)/,$(UNITS:.C=.c) $(INTRO_UNITS:.C=.c)) $(GEN)/units.c $(GEN)/unported.c
@@ -70,11 +76,16 @@ port-boundary:
 # changes, so a build with another list translates again and an unchanged one does not
 $(shell mkdir -p $(GEN); echo "$(ASM_C)" | cmp -s - $(GEN)/asm.list || echo "$(ASM_C)" > $(GEN)/asm.list)
 
+# and the patches, the same way: a build with others translates again
+$(shell echo "$(PORT_PATCHES)" | cmp -s - $(GEN)/patches.list || echo "$(PORT_PATCHES)" > $(GEN)/patches.list)
+
 # one translation writes every generated file (a stamp: make 3.81 has no grouped targets)
-$(GEN)/.stamp: $(TC2C_IN) $(addprefix src/,$(UNITS) $(INTRO_UNITS)) $(GEN)/asm.list tools/port/introsrc.py eob/INTRO.EXE
+$(GEN)/.stamp: $(TC2C_IN) $(addprefix src/,$(UNITS) $(INTRO_UNITS)) $(GEN)/asm.list $(GEN)/patches.list $(PORT_PATCHES) \
+		tools/port/introsrc.py tools/port/patchsrc.py eob/INTRO.EXE
 	$(PY) tools/port/introsrc.py $(GEN)/intro
+	$(PY) tools/port/patchsrc.py $(GEN)/patched $(PORT_PATCHES)
 	$(PY) tools/port/tc2c.py --out $(GEN) --image eob/EOB.EXE --layout build/re/eob.json --asm $(ASM_C) --lib $(LIB_C) -- \
-		$(addprefix src/,$(UNITS)) $(addprefix $(GEN)/intro/,$(INTRO_UNITS))
+		$(UNIT_C) $(addprefix $(GEN)/intro/,$(INTRO_UNITS))
 	@touch $@
 
 $(GEN_C) $(GEN)/hybrid.c $(GEN)/ported.h: $(GEN)/.stamp

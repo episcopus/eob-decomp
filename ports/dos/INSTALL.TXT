@@ -1,8 +1,8 @@
 EYE OF THE BEHOLDER: FASTER BUILD FOR THE TANDY 1000 EX
 
 This is the same game, rebuilt from its decompiled source with the drawing, menu and intro code tuned for an 8088 with
-Tandy video, and with new sound for the Tandy's sound chip. The game plays the same way: same screens, same saved
-games. Three files change and two are new:
+Tandy video, and with new sound for the Tandy's sound chip. The game plays the same way, without the copy protection:
+same screens, same saved games. Three files change and two are new:
 
   EOB.EXE     the game program
   INTRO.EXE   the logos and the introduction
@@ -54,5 +54,8 @@ is about 1.6 times faster than the original. Loading a level does about 4 second
 instead of about 6,000, which should matter more on the real machine than these figures show. These figures are from a
 model of an 8088 at 7.16 MHz, which does not include disk or DOS time; the real machine is the final judge.
 
-One thing is left out on purpose: the camp menu no longer checks the far heap before each page (a debugging check that
+The game no longer asks for a word from the manual (the copy protection): the stairs down on levels 1 and 6 just go
+down.
+
+One more thing is left out on purpose: the camp menu no longer checks the far heap before each page (a debugging check that
 printed "Far heap corrupt!" if memory had been damaged). It took a quarter of a second at every key press.
