@@ -2174,7 +2174,14 @@ the host called the port 1.0 and asked for two builds, CoCo SDC and XRoar; no fl
   They answer only when the harness has stopped the clock (K_CLK bit 0); P is the PC's Character Info again.
 - **The version** (`VERSION`, 1.0.0) is on the loading screen. `docs/VERSIONING.md`, `docs/RELEASE.md`.
 
-Proof: PROOF_HERE
+Proof (2026-12-02, the bytes of `build/dist`): the whole check passes in MAME on the 6809 and the 6309, on the IDE build
+(which XRoar's folder is) and on the SDC build with `lua/sdc.lua`'s model of the SDC, which counts protocol faults (none);
+`scripts/n1.sh auto` on both: RUN"AUTOEXEC" starts the game from EOB.DSK, EXIT TO DOS ends at OK, AUTOEXEC.BAS then stops
+at once, and starts the game the next time. XRoar 1.12.1 with the folder's options boots EOB.IMG to the title, and a
+sector written by the game is in the file. The intro takes 151.2 s from the SDC, 151.5 s from the IDE. The publisher's
+rehearsal (2,903 private commits, 2,829 public ones) verifies clean, and `make dist-build` in that clone, with no saved
+game, makes the same files byte for byte. `tools/distcheck.py`: 405 marks of the fixture, none found. Not proven: a real
+CoCo SDC, and VCC.
 
 ## 5. How each piece is proven
 

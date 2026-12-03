@@ -30,27 +30,26 @@ def runs(b: bytes):
 
 def main(argv) -> int:
     d = Path(argv[1])
-    if not (REPO / "eob" / "EOBDATA.SAV").is_file():          # (a clone with no saved game: none to leak)
-        print("distcheck: no saved game in eob/, so none to look for")
-        pc = bytes(0x10000)
-    else:
-        pc = (REPO / "eob" / "EOBDATA.SAV").read_bytes()
-    native = bytes(nsave.swap(nsave.state(pc)))
-    mons = nsave.monsters(pc)
-    cmdout = HERE.parent / "build" / "dist-work"
-    cmdout.mkdir(parents=True, exist_ok=True)
-    nsave.main(["nsave.py", "levels", str(REPO / "eob" / "EOBDATA.SAV"), str(cmdout / "LEVELS.TMP")])
-    nsave.main(["nsave.py", "new", str(cmdout / "NEW.DAT")])
-    lev, new = (cmdout / "LEVELS.TMP").read_bytes(), (cmdout / "NEW.DAT").read_bytes()
-    game = b"".join(f.read_bytes() for f in sorted((REPO / "eob").iterdir())
-                    if f.is_file() and f.name.upper() not in ("EOBDATA.SAV", "LEVELS.TMP"))
-    own = new + game
     files = [f for f in sorted(d.rglob("*")) if f.is_file()]
-    # the characters and the header: names, scores, places; wherever they fall in a file. The items' block is left out
-    # where a run of it is the new game's (the items nobody has moved)
-    marks = [("the saved game", n, i, r) for n, b in (("PC", pc), ("native", native), ("monsters", mons))
-             for i, r in runs(b) if r not in own]
-    names = [pc[243 * k + 2:243 * k + 13].split(b"\0")[0] for k in range(6)]
+    sav = REPO / "eob" / "EOBDATA.SAV"
+    marks, names = [], []
+    if sav.is_file():
+        pc = sav.read_bytes()
+        native = bytes(nsave.swap(nsave.state(pc)))
+        mons = nsave.monsters(pc)
+        cmdout = HERE.parent / "build" / "dist-work"
+        cmdout.mkdir(parents=True, exist_ok=True)
+        nsave.main(["nsave.py", "new", str(cmdout / "NEW.DAT")])
+        game = b"".join(f.read_bytes() for f in sorted((REPO / "eob").iterdir())
+                        if f.is_file() and f.name.upper() not in ("EOBDATA.SAV", "LEVELS.TMP"))
+        own = (cmdout / "NEW.DAT").read_bytes() + game
+        # the characters and the header: names, scores, places; wherever they fall in a file. The items' block is left
+        # out where a run of it is the new game's (the items nobody has moved)
+        marks = [("the saved game", n, i, r) for n, b in (("PC", pc), ("native", native), ("monsters", mons))
+                 for i, r in runs(b) if r not in own]
+        names = [pc[243 * k + 2:243 * k + 13].split(b"\0")[0] for k in range(6)]
+    else:
+        print("distcheck: no saved game in eob/, so none to look for")
     faults = []
     for f in files:
         b = f.read_bytes()

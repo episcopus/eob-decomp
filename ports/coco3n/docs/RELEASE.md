@@ -22,19 +22,20 @@ covers them all. The SuperIDE card has the owner's offsets built in, so it is ma
 
 ## 2. Before the day
 
-- The branch up to date with `main` (`git merge main` on it), then the fast tests, `make match-gate` and `make port` at the
+- The branch up to date with `main` (`git merge main` on it), then `make check` and `make port` at the
   root: the branch changes `port/`, `tools/port/tc2c.py` and playbook 80 beside `ports/`.
 - A rehearsal into a scratch public clone, with the sync reading the branch instead of `main`:
 
 ```sh
 # at the root; nothing of this is pushed
 cp publish/config.toml /tmp/config.toml.keep
-sed -i '' 's/^branch = "main"$/branch = "port\/coco3-native"/' publish/config.toml   # [source] only: look at the diff
+sed -i '' '1,/^\[public\]/s|^branch = "main"|branch = "port/coco3-native"|' publish/config.toml
 make publish-init publish-sync publish-verify PUBLIC=/tmp/eob-public-rehearsal
 cp /tmp/config.toml.keep publish/config.toml
 ```
 
   Verify must say clean. `ports/coco3/**` (the earlier, translated port) and the ROMs must not be in the clone.
+  Done on 2026-12-02: clean, and `make dist-build` in the clone, with no saved game in `eob/`, made the same files.
 
 ## 3. The day (each line waits for the host's word)
 

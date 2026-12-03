@@ -19,7 +19,8 @@ Version 1.0.0 (`CHANGELOG.md`, `docs/VERSIONING.md`): the whole game, from the i
 
 ## What it needs
 
-Your own copy of the game in `../../eob` (the fan patch 1.9: `../../README.md`), and the root's `make setup`. A saved
+Your own copy of the game in `../../eob` (the fan patch 1.9: `../../README.md`), and the root's `make setup`,
+`make overlays` and `make port-image`; for the AdLib's music, `make ymfm` there and `make -C ../dos ref sound`. A saved
 game (`eob/EOBDATA.SAV`) is needed only by the checks; without one the builds are the same.
 
 ## Commands

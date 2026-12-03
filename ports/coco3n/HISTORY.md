@@ -1488,3 +1488,32 @@ I listened to it on the CoCo and I am happy with it, so it is now the music of r
 creation. The Tandy music is still there as a build option (FM=0).
 
 Proof: the full MAME check passes on the 6809 and the 6309, with every tick of both pieces the same as the model.
+
+## Version 1.0 (2026-12-02)
+
+I decided to call this 1.0, since I have played it enough on my CoCo 3 and the emulators that I am comfortable with it.
+
+There are two builds: one for the CoCo SDC, and one for the XRoar emulator. I decided not to make floppies, given how
+large the game is (6.5 MB). The SuperIDE card can still be built from the source.
+
+The CoCo SDC build is a single file called EOB.DSK. Its start is a standard bootable disk, and the rest of the file is
+the game's data, which it reads using the SDC's own commands. It starts by itself when you turn on the CoCo, like my Pool
+of Radiance port's latest version.
+
+That made quitting more tricky, since quitting means restarting BASIC, which would then start the game again. To solve
+this the game leaves a flag in memory (the two letters EO) that survives the restart. The start program sees the flag
+and stops.
+
+In prepping for release I found a few things left over. The N and P keys still skipped levels, which I had added for my
+test harness, so pressing P when you were playing would send you to another level rather than showing your character.
+Now they only do that in the test harness.
+
+Also the built game had the faces of my own party, from my test save. Now no build includes anything from a saved game,
+and the faces are always read from the card when a game starts.
+
+I also added the version number to the loading screen, and a changelog.
+
+As proof, the whole check passes in MAME on the 6809 and the 6309 for both builds. For the SDC I wrote a model of it and
+ran the check against that. XRoar boots the release folder to the title screen.
+
+What is left is to try the SDC build on a real CoCo SDC. I will be publishing the port together with the video about it.

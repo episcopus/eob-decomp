@@ -61,6 +61,15 @@ ITIMING=tools/intro_timing.txt
 
 # (the AdLib's music, docs/PLAN.md 4.8) what its build reads that this port does not make: ymfm, the DOS port's captures
 # of character creation's music and click, and its unpatched rebuild of INTRO.EXE
+# the root's products the bake reads
+inputs() {
+  local f miss=0
+  for f in "$ROOT/../../build/port/dgroup.bin|make port-image" "$ROOT/../../build/re/intro-overlays/ovl00.bin|make overlays"; do
+    [ -f "${f%%|*}" ] || { echo "n1: ${f%%|*} is missing: ${f##*|} (at the repository root)"; miss=1; }
+  done
+  [ $miss = 0 ] || exit 1
+}
+
 fminputs() {
   local f miss=0
   for f in "$ROOT/../../tools/vendor/ymfm/src/ymfm_opl.cpp|make ymfm (at the repository root)" \
@@ -74,6 +83,7 @@ fminputs() {
 # the OPL2 tool on ymfm, the chargen music's reduction, the mixer, FMM.BIN
 CLIPS=$ROOT/../dos/build/sound/clips
 fmbuild() {
+  inputs
   local Y=$ROOT/../../tools/vendor/ymfm/src
   mkdir -p build/fm $O/fm
   if [ ! -x build/fm/fmscan ] || [ tools/fm/fmscan.cpp -nt build/fm/fmscan ]; then
