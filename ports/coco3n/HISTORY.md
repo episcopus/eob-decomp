@@ -1449,3 +1449,42 @@ as the standard build. The card tool passed its tests on a fake 256 MB card laid
 
 What is left unproven is the LOADM from HDB-DOS itself, since no emulator has HDB-DOS, and anything on the CoCo. The
 steps are in docs/CARD.md.
+
+## The AdLib's music (2026-12-02)
+
+So far the intro and character creation played the Tandy design's music: the AdLib music arranged for three
+square-wave tones. Since the CoCo makes its sound in software, I wanted to see if I could play the AdLib's own music
+instead.
+
+The AdLib's OPL2 chip is too much for a 1.79 MHz 6809 to emulate in real time, with two operators per voice for every
+sample. But if you look at the chip at any given moment, each voice is only repeating the same period of a wave. So you
+can run an emulation of the chip (ymfm) in advance on the PC, and for every tick (72.8 a second) record the shape,
+loudness and pitch of each voice. The CoCo then stores those wave shapes in small tables and mixes up to 8 of them,
+along with the click, to the 6-bit DAC.
+
+I got this to work for character creation first. It plays 3,925 samples a second, and in MAME every one of the 36,212
+ticks was the same as the model. The match with a real AdLib rendering went from 0.43 for the Tandy arrangement to
+0.885, with 1 being identical.
+
+The intro's music is played by Westwood's own AdLib driver, called as the scenes go. So I run that driver on the PC
+model and give it the intro's 51 sound calls at the moments the CoCo reaches them. That way the music and pictures stay
+together.
+
+Then I tried it on my real CoCo 3. It sounded ok, but the intro was too slow (227 seconds in MAME, compared to 150 with
+the Tandy music). Also the bass at the opening sounded crackly.
+
+The likely reason for the crackle was that the opening bass is a 17 Hz voice near full volume, which nobody can hear.
+What was heard was its side effects, like the coarse steps of its 64-entry table, jumps in level, and clipping.
+
+So I dropped the parts under 38 Hz, used 128-entry tables for low notes, and centered silence in the middle of the DAC
+for the intro.
+
+To make it faster, the intro now plays a sample every 5 scan lines instead of 4 (3,140 a second), only the five voices
+you would hear, and has a much lighter tick.
+
+The intro is now 151.5 seconds in MAME, and its match with the AdLib went up from 0.815 to 0.882.
+
+I listened to it on the CoCo and I am happy with it, so it is now the music of record for the intro and character
+creation. The Tandy music is still there as a build option (FM=0).
+
+Proof: the full MAME check passes on the 6809 and the 6309, with every tick of both pieces the same as the model.

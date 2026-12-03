@@ -9,6 +9,7 @@ help:
 	@echo "make n1-play     the same in an XRoar window (UP, DOWN, LEFT, RIGHT, F1, F2; the mouse is the pointer)"
 	@echo "                 [SAVE=a PC EOBDATA.SAV] [CARRY=an item index: on the pointer at the start, e.g. 356]"
 	@echo "                 [CPU=6309: XRoar's Hitachi 6309]"
+	@echo "                 FM=0 before any of these: the Tandy design's music in place of the AdLib's (docs/PLAN.md 4.8)"
 	@echo "make n1-card     the game for a SuperIDE's CompactFlash card beside HDB-DOS: build/card/EOBIDE.IMG (tools/ncard.py)"
 	@echo "                 [IDE_DRIVE=210] [IDE_HDB_OFFSET=339420] [IDE_SLOT=1] [SAVE=a PC EOBDATA.SAV]"
 	@echo "make n1-card-check  the same at a test place (past 65,536 sectors) and the whole check on it in MAME"

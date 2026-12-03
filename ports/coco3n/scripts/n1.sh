@@ -11,6 +11,8 @@
 #                           CPU=6309 on XRoar's Hitachi 6309 (boot1 puts it in its native mode, with its patches)
 #   scripts/n1.sh card      (step N9a) the game for a SuperIDE's CompactFlash card beside HDB-DOS (build/card/EOBIDE.IMG,
 #                           tools/ncard.py puts it on the card); TEST=1 its proof in MAME
+# FM=0 for any of them: the Tandy design's music in the intro and character creation (step N8b, N8c) in place of the
+# AdLib's (docs/PLAN.md 4.8, the music of record)
 # KEYS="UP F2 ..." for check: the keys pressed, one redraw each (default: a walk of level 1's first corridors,
 # then N through the other eleven levels and P back to level 1, a step and a turn on each);
 # then POKES (default 40) places over the level where the harness sets the party and redraws.
@@ -40,11 +42,23 @@ unprefix() {
 }
 what=${1:-build}
 [ "${FM:-1}" = 1 ] && CMOC_FLAGS="$CMOC_FLAGS -DFM_SOUND"
-# the intro's timeline on the CoCo (scripts/n1.sh introtime): the FM mixer takes more of the CPU, so its own
+# the intro's timeline on the CoCo (scripts/n1.sh introtime): each mixer takes its own share of the CPU, so its own
 ITIMING=tools/intro_timing.txt
 [ "${FM:-1}" = 1 ] && ITIMING=tools/intro_timing_fm.txt
 
-# (the FM experiment) the OPL2 tool on ymfm, the chargen music's reduction, the mixer, FMM.BIN
+# (the AdLib's music, docs/PLAN.md 4.8) what its build reads that this port does not make: ymfm, the DOS port's captures
+# of character creation's music and click, and its unpatched rebuild of INTRO.EXE
+fminputs() {
+  local f miss=0
+  for f in "$ROOT/../../tools/vendor/ymfm/src/ymfm_opl.cpp|make ymfm (at the repository root)" \
+           "$CLIPS/game020/adlib.txt|make -C ports/dos sound" "$CLIPS/game076/adlib.txt|make -C ports/dos sound" \
+           "$ROOT/../dos/build/ref/INTRO.EXE|make -C ports/dos ref"; do
+    [ -f "${f%%|*}" ] || { echo "n1: ${f%%|*} is missing: ${f##*|}"; miss=1; }
+  done
+  [ $miss = 0 ] || { echo "n1: (FM=0 builds the Tandy design's music without them)"; exit 1; }
+}
+
+# the OPL2 tool on ymfm, the chargen music's reduction, the mixer, FMM.BIN
 CLIPS=$ROOT/../dos/build/sound/clips
 fmbuild() {
   local Y=$ROOT/../../tools/vendor/ymfm/src
@@ -52,13 +66,13 @@ fmbuild() {
   if [ ! -x build/fm/fmscan ] || [ tools/fm/fmscan.cpp -nt build/fm/fmscan ]; then
     c++ -O2 -std=c++17 -I$Y -o build/fm/fmscan tools/fm/fmscan.cpp $Y/ymfm_opl.cpp $Y/ymfm_adpcm.cpp $Y/ymfm_pcm.cpp
   fi
-  [ -f $CLIPS/game020/adlib.txt ] || { echo "n1: no AdLib capture of game sound 20 (make -C ports/dos sound)"; exit 1; }
   "$PY" tools/nfm.py chargen $CLIPS/game020/adlib.txt $CLIPS/game076/adlib.txt $O/fm/chargen.wav --dir $O/fm
   docker_run lwasm --6809 -fdecb -I$O/fm -Isrc/kern -o $O/fm/sndf.decb --list=$O/fm/sndf.lst --symbols src/kern/sndf.asm
   "$PY" tools/nfm.py pack $O/fm/sndf.decb $O/fm $O/FMM.BIN
 }
 
 build() {
+  [ "${FM:-1}" = 1 ] && fminputs
   mkdir -p $O/rules
   RULES_C=$("$PY" tools/nrules.py files)  # the rules' C (src/rules/), in their banks (tools/nrules.py BANKS)
   # the saved game, native (step N5b): the fixture, or for play SAVE= (a PC EOBDATA.SAV) and CARRY= (an item on the
@@ -78,7 +92,7 @@ build() {
   docker_run lwasm --6809 -fdecb -I$O -Isrc/kern -o $O/sndm.decb --list=$O/sndm.lst --symbols src/kern/sndm.asm
   "$PY" tools/nsound.py pack $O/sndm.decb $O/SNDM.BIN
   if [ "${FM:-1}" = 1 ]; then
-    # (the FM experiment) the AdLib's own music for character creation (tools/nfm.py, src/kern/sndf.asm): FMM.BIN in
+    # the AdLib's own music for character creation (tools/nfm.py, src/kern/sndf.asm): FMM.BIN in
     # SNDM.BIN's place on the card, the start built with FM_SOUND
     fmbuild
     cp $O/FMM.BIN $O/SNDM.BIN
@@ -137,7 +151,7 @@ build() {
   "$PY" tools/nintro.py pack $O/intro/rec.pkl $O/intro/x $ITIMING
   local idef=""
   if [ "${FM:-1}" = 1 ]; then
-    # (the FM experiment) the AdLib driver given the intro's calls on the CoCo's timeline (tools/nfmcap.py), reduced
+    # (the AdLib's music) the AdLib driver given the intro's calls on the CoCo's timeline (tools/nfmcap.py), reduced
     # (tools/nfm.py intro), the mixer assembled for the intro (src/kern/sndf.asm INTRO): snd.bin in the Tandy's place
     mkdir -p $O/intro/fm
     "$PY" tools/nfmcap.py intro $O/intro/rec.pkl $ITIMING $O/intro/fm/intro.txt
@@ -250,7 +264,7 @@ introcheck() {
 case $what in
   build) build ;;
   exit) exitcheck ;;
-  fm)     # (the FM experiment) character creation's session (title0's, from the boot) with the FM mixer's ticks logged
+  fm)     # (the AdLib's music) character creation's session (title0's, from the boot) with the FM mixer's ticks logged
           # (lua/n1.lua N1_FM) and MAME's sound written (fm.wav); its ticks against the model (tools/nfm.py check)
     L=build/fm/session
     rm -rf $L && mkdir -p $L
@@ -373,7 +387,7 @@ case $what in
     grep -q "^TITLE0 ok" $O/title0/title0.txt 2>/dev/null || { echo "n1: EXIT TO DOS did not start Disk BASIC"; rc=1; }
     "$PY" tools/nchargen.py check $O/title0 || rc=1    # (step N7d2) then character creation, from the boot again
     "$PY" tools/nchargen.py golden || rc=1             # and its model against the PC's golden screens
-    if [ "${FM:-1}" = 1 ]; then                         # (the FM experiment) its sound against the mixer's model
+    if [ "${FM:-1}" = 1 ]; then                         # (the AdLib's music) its sound against the mixer's model
       "$PY" tools/nfm.py check $CLIPS/game020/adlib.txt $CLIPS/game076/adlib.txt $O/title0 || rc=1
     else
       "$PY" tools/nsound.py mixcheck $O/title0 || rc=1  # (step N8b) its sound against the DOS port's player

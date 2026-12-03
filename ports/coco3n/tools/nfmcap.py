@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""nfmcap.py: the AdLib driver's own writes for the CoCo's intro (the FM experiment, tools/nfm.py).
+"""nfmcap.py: the AdLib driver's own writes for the CoCo's intro (tools/nfm.py).
 
   nfmcap.py intro REC.pkl TIMING OUT.txt   INTRO.EXE's 51 sound calls (the recording's, tools/nintro.py record) at
                                            their ticks on the CoCo's timeline (TIMING, tools/intro_timing.txt), given
@@ -24,9 +24,9 @@ sys.path.insert(0, str(HERE))
 import capture as C  # noqa: E402
 
 T = C.T
-PC_TICK = 65536 / 1193180.0
+PC_TICK = 65536 / 1193180.0                      # the recording's tick (18.2 a second); the players' is a quarter of it
 Q_WRITE, Q_RING, ISR = 0x3F66, 0x3F6A, 0x424D    # src/I_TEXT.ASM: gQueueWrite, gQueueRing, _AdlibTimerIsr (offsets in the
-#                                                  driver's segment, _QueueSound's)          # the recording's tick (18.2 a second); the players' tick is a quarter of it
+#                                                  driver's segment, _QueueSound's)
 
 
 def calls_on_coco(rec: str, timing: str) -> list[tuple[float, int]]:

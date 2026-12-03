@@ -1,7 +1,7 @@
 * intro.asm: the intro (step N8c, docs/PLAN.md 4.8): INTRO.EXE's scenes replayed from the calls they make
 * (tools/nintro.py: the oracle's recording of every call of the graphics driver, the pictures' loads, the palettes,
-* the sound calls; the op stream and the pictures in the CoCo's colours on the card, INTRO.DAT), with the DOS port's
-* Tandy sound for it mixed on the DAC.
+* the sound calls; the op stream and the pictures in the CoCo's colours on the card, INTRO.DAT), with the AdLib's
+* music on the DAC (FM_SOUND: sndf.asm), or the DOS port's Tandy sound for it (FM=0).
 *
 * The rules' r_title (src/rules/startc.c) reads this block (INTRO.DAT's sectors 1 to 16) into CODE_BLK, maps it at
 * $2000, writes INTRO.DAT's first sector at $2004 and calls $2000, before the title, with the level's pool free. It
@@ -131,7 +131,7 @@ start   pshs    y,u                     (the C caller's)
         lbsr    rdblks
         lbcs    quit
         IFDEF   FM_SOUND
-        lda     #FM_LOW                 (the FM experiment) the sound: its first four blocks to $14 to $17, the rest
+        lda     #FM_LOW                 (the AdLib's music) the sound: its first four blocks to $14 to $17, the rest
         ldb     #4                      to $28, $29 and $2B on (the interface's, which rescr reads back from
         ldx     H_SND                   START.IMG; not $2A, which holds one of boot1's 6309 patches)
         lbsr    rdblks
@@ -1446,7 +1446,7 @@ rescr   clr     <ide_lba                the directory's first sector
         cmpa    #$38
         blo     @h
         IFDEF   FM_SOUND
-        ldu     #fmblks                 (the FM experiment: the next eight, the interface's $28 to $2F, which held
+        ldu     #fmblks                 (the AdLib's music: the next eight, the interface's $28 to $2F, which held
         ldb     #8                      the sound)
 @g      lda     ,x+
         sta     ,u+
@@ -1650,7 +1650,7 @@ vsync   lda     $FF02
 
 * --- the mixer -------------------------------------------------------------------------------------------------------
         IFDEF   FM_SOUND
-* snd_on: (the FM experiment, src/kern/sndf.asm INTRO) the sample's code to $0200 from the sound's first block (its last
+* snd_on: (the AdLib's music, src/kern/sndf.asm INTRO) the sample's code to $0200 from the sound's first block (its last
 * 512 bytes), the mixer's state from nothing, the intro's stream asked for, the timer every FM_LINES lines
         INCLUDE fm/fmp.inc              (tools/nfm.py: FM_LINES, FM_TICK)
 FM_LOW          EQU     $14             the sound's first four blocks: the tick's, the levels' rows, two of data

@@ -73,7 +73,7 @@ do
       end)}
   end
 end
--- (the FM experiment) N1_FM "TICKN VREC NV": character creation's FM mixer (src/kern/sndf.asm), while the
+-- (the AdLib's music) N1_FM "TICKN VREC NV": character creation's FM mixer (src/kern/sndf.asm), while the
 -- start runs: at each tick's last write (tickn) the live voices ("F" then "voice:table:level:step"
 -- each, from the tick's block in slot 3) and each request of the start's C ("R kind", S_RQ $30), to fm.txt
 do
@@ -356,7 +356,7 @@ if os.getenv("N1_INTRO") then
     end)
   end
   local n0 = sp:read_u8(0x2009)
-  intro_clk = tonumber(os.getenv("N1_CLK") or "10")   -- the intro's clock: $0A, or (the FM experiment) $1A
+  intro_clk = tonumber(os.getenv("N1_CLK") or "10")   -- the intro's clock: $0A, or (the AdLib's music) $1A
   while tmagic() == 0x494E and m.time:as_double() - t1 < 600 do
     local n = sp:read_u8(0x2009)
     if n ~= n0 then

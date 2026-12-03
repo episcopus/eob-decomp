@@ -29,6 +29,9 @@ behaviour, as the C64 port kept them for the C64. Everything that does not depen
 | `make bake-check` | the baked tables against the decomp's view model on every cell and facing of level 1 |
 | `make viewref` | the view model against the host port's walk playtest (`make port-playtest NAME=walk MONKEY=0` at the root first) |
 
+The intro and character creation play the AdLib's own music (`docs/PLAN.md` 4.8; `FM=0` builds the Tandy design's). Its
+build reads ymfm (`make ymfm` at the root) and the DOS port's captures (`make -C ../dos ref sound`).
+
 Toolchain as `../coco3` (`make -C ../coco3 doctor`): the `jamieleecho/coco-dev` image (LWTOOLS, ToolShed, MAME,
 chdman), XRoar on the host, ROMs in `roms/` (not in git; `coco3.rom`, `coco_fdc/disk11.rom`; MAME's sets `coco3.zip`
 and `coco3h.zip`, the 6309 machine's).

@@ -1,4 +1,4 @@
-// fmscan.cpp: the OPL2 as the FM experiment needs it (tools/nfm.py), on ymfm's YM3812 (the AdLib's 3.579545 MHz,
+// fmscan.cpp: the OPL2 as the CoCo's AdLib music needs it (tools/nfm.py), on ymfm's YM3812 (the AdLib's 3.579545 MHz,
 // 49,716 samples a second), the same model as the DOS port's references (ports/dos/sound/render.cpp).
 //
 //   fmscan trace IN.txt HZ        a chip log (render.cpp's text form) played on the chip; at each tick of HZ a line per

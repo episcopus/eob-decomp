@@ -1,4 +1,4 @@
-* sndf.asm: character creation's music on the AdLib's voices (the FM experiment, tools/nfm.py): Westwood's AdLib
+* sndf.asm: character creation's and the intro's music on the AdLib's voices (tools/nfm.py): Westwood's AdLib
 * driver's own music (game sound 14h) and click (4Ch), as the OPL2 played them, reduced on the host to what the 6809
 * mixes in real time. In place of src/kern/sndm.asm (the Tandy design), with its requests and its entries: the start's
 * C (src/rules/cptr.c c_snd_on) reads FMM.BIN into physical blocks $14 to $18 and $03, copies the low code to $0200

@@ -1732,13 +1732,15 @@ The plan is the sound study's (`../coco3/docs/SOUND-STUDY.md`) as the host decid
 for N8 (2026-11-30): in the dungeon the game's own one-voice sounds, the PC speaker's (`PCGAMESN.DAT`), on the CoCo's
 6-bit DAC, with a level the PC speaker had no means for and the pitch capped; in the two musical scenes (the intro and
 character creation) the DOS port's Tandy design (`ports/dos/sound`: the AdLib's music arranged for three tones, the
-effects designed for the chip) mixed in software at 5,233 Hz; no Games Master Cartridge.
+effects designed for the chip) mixed in software at 5,233 Hz; no Games Master Cartridge. Since 2026-12-02 the two
+musical scenes play the AdLib's own music instead (below).
 
 | Step | What |
 |---|---|
 | N8a | the dungeon's sound: the timer shared by the split and the sound, the speaker driver's player, the game's calls (done 2026-11-30) |
 | N8b | character creation's music and the clicks: the Tandy design's streams and the mixer, while the start runs (done 2026-11-30) |
 | N8c | the intro: INTRO.EXE's scenes, pictures and sounds, cold, from the card, before the title (done 2026-11-30) |
+| N8d | the AdLib's own music in the intro and character creation, in the Tandy design's place (done 2026-12-02) |
 
 **N8a, the dungeon's sound, done (2026-11-30).** Three parts.
 
@@ -1899,9 +1901,16 @@ from START.IMG (a first full check found 408 of the main session's screens chang
   start found a race in the harness: a key pressed while the start still drew went to FlushKeyBuffer, as on the PC.
   The harness now presses a key only after a look the start begins after it asks (lua/n1.lua tpress).
 
-**The FM experiment: the AdLib's music on the DAC (the host's request, 2026-12-01; branch `port/coco3-fm`).** the host
+**The AdLib's music, of record (2026-12-02).** Since the host's second listening on the CoCo 3, the AdLib's own music is what
+the intro and character creation play; the Tandy design's (N8b and N8c as first done) is the build option `FM=0`. Two
+parts: character creation's, then the intro's with the faster mixer, the version of record.
+
+The build (`scripts/n1.sh build`) also needs ymfm (`make ymfm` at the root) and, from the DOS port, `make -C ports/dos
+ref sound`; it says which is missing.
+
+**The AdLib's music on the DAC, character creation (the host's request, 2026-12-01).** the host
 asked whether the CoCo, which synthesizes its sound in software, could play the AdLib's own music instead of the Tandy
-arrangement. Character creation's and the intro's are done.
+arrangement.
 
 The 6809 cannot run the OPL2 (per voice and sample, two operators of log-sine and exponential lookups, the modulator's
 output added to the carrier's phase) for eight voices. But a voice is periodic in its note's phase at any moment: both
@@ -1916,8 +1925,7 @@ vibrato and tremolo the chip's LFOs give it, which the CoCo runs. The music is t
 (`ports/dos/sound/capture.py`, the 8088 model running Westwood's driver); the click (4Ch) is on channel 8, which the
 music never uses, so it has a ninth voice and nothing is shared.
 
-The mixer (`src/kern/sndf.asm`, in sndm.asm's place with its requests and entries, built when `FM=1`, the default on
-this branch): a FIRQ every 4 lines (3,925 a second), each live voice a 16-bit phase stepped and a read of its 64-byte
+The mixer (`src/kern/sndf.asm`, in sndm.asm's place with its requests and entries, built when `FM=1`, the default): a FIRQ every 4 lines (3,925 a second), each live voice a 16-bit phase stepped and a read of its 64-byte
 table in low RAM ($0C00, the dungeon's view's map's room), the values (each voice's swing from 0, so that silence is
 the DAC's bottom, where the stick's reads mute it) summed and held to 255; about 90 cycles a sample and 27 a live voice. The
 tick runs with the samples going on under it: the streams' events, then each voice whose base table or level changed
@@ -1927,7 +1935,7 @@ right after it. Memory during the start: blocks $14 (the tick's code and the low
 $18 and $03 (166 base tables, 10.6 KB; the music's stream, 17 KB; the click's, 28 bytes): FMM.BIN, 48 KB, on the card
 as SNDM.BIN.
 
-Proof (`scripts/n1.sh fm`, and `check` with FM=1): the character creation session from the boot, the mixer's live
+Proof (`scripts/n1.sh fm`, and `check`): the character creation session from the boot, the mixer's live
 voices at each of its 36,212 ticks (each one's base table, level and step) against `nfm.py`'s model of the mixer given
 the same 33 requests: none different; the session's screens still the model's. MAME counts 3,924.9 samples and 72.83
 ticks a second (the first version lost a sample a tick to the masked patch and slowed the ticks when a tick's copies
@@ -1936,7 +1944,7 @@ ran long: 1.8% flat and 8% slow). Against the AdLib's render on ymfm, the median
 by its cycles the first version's sample code took 59% of the CPU (6.2 voices live on average) with the tick's work on
 top, against the Tandy sample code's 42%; the start waits on keys, so it shows only in its drawing. Listening files: `build/fm/listen/`.
 
-**The FM experiment: the intro, the faster mixer (2026-12-02, after the host's first play on his CoCo 3: the music
+**The AdLib's music: the intro, the faster mixer (2026-12-02, after the host's first play on his CoCo 3: the music
 fine, the intro too slow, the opening's bass crackling).** The AdLib driver's writes for the intro come from Westwood's
 own driver given the intro's 51 sound calls at their places on the CoCo's timeline (`tools/nfmcap.py`: INTRO.EXE's
 rebuild on the 8088 model with every request of its own skipped and ours put in the driver's queue, gQueueRing, at its
@@ -1969,7 +1977,7 @@ of the CPU the Tandy mixer leaves them.
 By the timing run alone: 4 lines and 5 voices 149.9 s, 4 and 6 154.4 s, 5 and 5 149.9 s. MAME's output against the
 AdLib's render, the same measure: 0.882 (before 0.815); the first 30 s 0.783 (0.722).
 
-Proof (`scripts/n1.sh intro` with FM=1): all 21 marks the model's; the mixer's 10,917 ticks the model's, none lost (72.82
+Proof (`scripts/n1.sh intro`): all 21 marks the model's; the mixer's 10,917 ticks the model's, none lost (72.82
 a second, no gap over 19 ms), 3,140 samples a second. The timeline (`tools/intro_timing_fm.txt`) is from the PC's (its
 header alone), one build, then `introtime` once; a pass of `introtime` must start from a build packed with the file it
 maps back through.
@@ -2165,7 +2173,7 @@ The project's rule holds here: evidence or it did not happen, and tools write th
 | N5 | the rules: characters, items, combat, spells, monsters' turns, in native C, with the host build beside the decomp's port | level D passes on the goldens and playtests. First N5.0, the compiler bake-off (section 4.5): CMOC chosen, with its GPLv3 runtime. N5a: the banks (common and switched, farcall), the game state's pages, the kernel's services from C, the page budget; the dice and the first party rules; level D's tool (`tools/nlevd.py`), every checkpoint the same. N5a is done. N5b (section 4.5's table): N5b1 done, the saved game as the state and the kernel's tables from it; N5b2 done, the carried item; N5b3 done, the hands; N5b4 and N5b5 done, the inventory's places and the eat box; N5b6 done, the floor. N5c done: the clock and the timed effects. N5d done: the monsters' turns. N5e's rules done: the party's blows, things in flight (not yet drawn while they fly). N5f's rules done: the spells; the spell panel done. N5g done: the camp's memorizing, praying and resting. N5h done: things in flight, bursts, the cone, the flashes and the flames drawn. Lists 2a and 3a done: the spell panel with the inventory or the information up. N5b7a and N5b7b done: the keys through the nodes, the camp's keys. Deferred: the mouse off (N5b7c), until M3's overlay |
 | N6 | the level scripts (Westwood's bytecode, 26 opcodes), timers, level state | the scripts' effects equal the decomp's on every level. Done (2026-11-28): N6a to N6d (section 4.6) |
 | N7 | camp, rest, saves (native; a host tool imports a PC `EOBDATA.SAV`), character generation | a save from the PC loads and plays the same. Section 4.7's steps: N7a done, the camp's Game Options (Save Game, Load Game, Drop Character, Quit Game); N7b done, Scribe Scrolls; N7c0 done, the harness's checks to a card overlay; N7c1 done, the event panels' rules; N7c2 done, the NPC pictures; N7c3 done, the faces from the card; N7c4a done, the portals' animation; N7c4b done, the ending; N7d1 done, the title; N7d2a done, character creation's pickers; N7d2b done, a member made; N7d3 done, the new game; N7d4 done, the pointer on the start's screens; N7e done, the exit test (a PC save loads and plays the same on the CoCo, the CoCo's save loads in the PC's game: `tools/nexit.py`). N7 is done (2026-11-30) |
-| N8 | sound (the speaker effects on the DAC, `../coco3/docs/SOUND-STUDY.md`), the intro and the ending (cold, packed) | listened to by the host. Section 4.8's steps: N8a done, the dungeon's sound (the speaker's songs, the timer shared with the split, the game's calls); N8b done, character creation's music and clicks (the Tandy design mixed on the DAC); N8c done, the intro (INTRO.EXE's calls replayed, its Tandy sound with the noise). N8 is done (2026-11-30) but for the host's listening. After his first play: the start's screen and the 6309's native mode and patches (section 4.9) |
+| N8 | sound (the speaker effects on the DAC, `../coco3/docs/SOUND-STUDY.md`), the intro and the ending (cold, packed) | listened to by the host. Section 4.8's steps: N8a done, the dungeon's sound (the speaker's songs, the timer shared with the split, the game's calls); N8b done, character creation's music and clicks (the Tandy design mixed on the DAC); N8c done, the intro (INTRO.EXE's calls replayed, its Tandy sound with the noise). N8d done, the AdLib's own music in the intro and character creation, listened to by the host on the CoCo 3 (2026-12-02). After his first play: the start's screen and the 6309's native mode and patches (section 4.9) |
 | N9 | real hardware: HDB-DOS on the SuperIDE, XRoar's and the CoCo's GIME revisions | played on the host's CoCo 3. N9a done: the card beside HDB-DOS (section 4.10, `docs/CARD.md`) |
 
 ## 7. What carries over from ports/coco3, and what does not

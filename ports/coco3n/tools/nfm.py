@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""nfm.py: the AdLib's music on the CoCo's 6-bit DAC (the FM experiment): an OPL2 reduced on the host to what the
+"""nfm.py: the AdLib's music on the CoCo's 6-bit DAC (docs/PLAN.md 4.8): an OPL2 reduced on the host to what the
 6809 can mix in real time.
 
 The 6809 cannot run the OPL2's two operators per voice per sample (each a log-sine and an exponential lookup, the

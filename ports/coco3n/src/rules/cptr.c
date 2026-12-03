@@ -245,7 +245,7 @@ void c_snd_on(void)
 
     at = t_file(F_SNDM);
 #ifdef FM_SOUND
-    /* (the FM experiment: src/kern/sndf.asm, tools/nfm.py) FMM.BIN in SNDM.BIN's place: blocks $14 to $18, then $03 */
+    /* (the AdLib's music: src/kern/sndf.asm, tools/nfm.py) FMM.BIN in SNDM.BIN's place: blocks $14 to $18, then $03 */
     if (at == 0 || !t_read(at, 0x14, 80) || !t_read(at + 80, 0x03, 16)) {
         return;
     }
