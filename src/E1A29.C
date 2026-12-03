@@ -110,9 +110,9 @@ void SelectRegion(int region);
 
 /* 1A29:0107: draws a shape behind masked layers: the front end over gDrawShapeMasked (ds:809A,
    driver export 21), like 1A29:000F plus the word `depth` it forwards, the mask level. The MCGA
-   body (mcga.ovl 12F0, src/drivers/MCGA.ASM:2133) tests up to seven mask planes in page 4 below
-   that depth (mcga.ovl 14DE to 1568) and puts the page 2 pixel where a plane covers it (mcga.ovl
-   1576 to 157F). No caller of
+   body (mcga.ovl 12F0, src/drivers/MCGA.ASM:2133) tests the mask planes 1 to 6 of page 4 that are
+   above that depth, and plane 7 always (mcga.ovl 14DE to 1568), and puts the page 2 pixel where
+   one covers it (mcga.ovl 1576 to 157F). No caller of
    it was found in EOB.EXE or its overlays (make packet). */
 /*@ 1A29:0107 */ void DrawShapeMasked(int page, void far *src, int x, int y, int region, int depth)
 {

@@ -134,7 +134,7 @@ NibbleByte = NibbleByte + 1
 gMaskPlaneSeg	dw	0		; the segment of page 4, the mask planes
 gBackPageSeg	dw	0		; the segment of page 2, the background
 gMaskBit	db	0		; the bit of the pixel in a mask plane byte
-gMaskLevel	dw	0		; the shape's depth: planes below it cover it
+gMaskLevel	dw	0		; the shape's depth: the planes above it, and plane 7, cover it
 gCellBytes	dw	0		; bytes the sprite cell needs, header excluded
 	db	4 dup (0)		; 01FF: not used
 gNibbleHigh	db	0		; the cutters' nibble phase (odd: low nibble)
@@ -2132,8 +2132,8 @@ DrawShapeMaskedFlipped	ENDP
 
 ; MCGA.OVL 12F0 (export 21, gDrawShapeMasked): DrawShapeMasked(page, void far *shape, x, y, depth) draws an
 ; 8-bit shape (format 0, runs of transparent pixels) clipped to the region, behind the scenery: page 4 holds up
-; to seven bit planes of 8000 bytes, plane k set where scenery at depth k covers the pixel; where a plane below
-; depth is set, the pixel of page 2 (the background) is drawn instead of the shape's
+; to seven bit planes of 8000 bytes, plane k set where scenery at depth k covers the pixel; where a plane
+; above depth, or plane 7, is set, the pixel of page 2 (the background) is drawn instead of the shape's
 DrawShapeMasked	PROC	NEAR
 	push	bp
 	mov	bp, sp
