@@ -451,6 +451,9 @@ u16 r_xtest(u8 *buf);
 void r_keypress(u16 key);
 extern const u8 g_k1b[], g_k2b[], g_k3b[], g_ksp[], g_k4[], g_k5[];
 #define K_KEY ((u16 *)0x1FA9)
+#define K_KBHEAD ((u8 *)0x0FF7)                 /* (after the host's play of 1.1.0) the keyboard's queue (src/kern/inv.inc kb_q): */
+#define K_KBTAIL ((u8 *)0x0FF8)                 /* irq's next entry, pkey's; FlushKeyBuffer empties it */
+#define K_FLUSH() (*K_KBTAIL = *K_KBHEAD, *K_KEY = 0)
 #define K_BLOCKED ((u8 *)0x1FAD)                /* (step N8a) a move blocked (n1.asm: MoveBlocked's sound) */
 extern const u8 g_fl_pass[8], g_fl_fmask[4], g_fl_shift[4], g_fl_delta[8], g_fl_bx[6], g_fl_by[6], g_fl2_pass[44];
 extern const u8 g_fl2_shift[16], g_fl2_x[16], g_fl2_y[16], g_bh_x[6], g_bh_y[6];

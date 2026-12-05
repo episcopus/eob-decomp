@@ -7,6 +7,23 @@ i_req           EQU     $19D1           1: the screen's right part to draw again
 i_cur           EQU     $19D3           gCursorSlot
 i_old           EQU     $1FAF           (step N9b) the place the cursor left ($FF: the whole right part is to be drawn)
 p_moff          EQU     $1FAE           gMouseDisabled (step N9b: src/rules/rules.h r_mouse_off; 0 the mouse is on)
+* (after the host's play of 1.1.0) the keyboard's queue: irq (src/kern/n1.asm) runs inv.asm kscan every frame, which
+* queues each key newly down, so that a key pressed while the program draws, plays or runs the rules is not lost;
+* inv.asm pkey takes them in order (low RAM the view's map leaves, pkey's own matrix copies before)
+kb_q            EQU     $0FD3           16: the keys, each its row * 8 + its column, bit 6 SHIFT and bit 7 ALT then
+kb_btn          EQU     $0FE6           the rows the joystick's buttons hold low in every column (kept the other way)
+kb_new          EQU     $0FE7           8: the keys down now, by column (a bit a row)
+kb_old          EQU     kb_new+8        8: and at the last frame
+kb_head         EQU     $0FF7           the next free entry of kb_q (kscan's), 0 to 15
+kb_tail         EQU     $0FF8           the next to take (pkey's); equal: none (src/rules/rules.h K_KBTAIL, the flush)
+kb_mod          EQU     $0FF9           kscan's: SHIFT and ALT now, as an entry's bits
+kb_ev           EQU     $0FFA           pkey's: the entry taken
+kk_ev           EQU     $0FFB           a key of the kernel's own pkey took (UP to P, SPACE): its row * 8 + column, 0 none
+kb_rk           EQU     $0FFC           the kernel's loop: the move key acted on, its bit in act's keys (0 none), repeated
+kb_rm           EQU     $0FFD           while held: its row's bit, its column (kb_new)
+kb_rx           EQU     $0FFE
+kb_t            EQU     $0FFF           the frame its act ended (H_FRAMES' low byte)
+kb_any          EQU     $008E           a key down at kscan's last look (the direct page, its old `keys`: always as >kb_any)
 H_PNL           EQU     $10F9           written for the harness: 1 while the right part is drawn, then 0
 INFO            EQU     $1F00           the party's character information: 6 of 26 bytes (tools/nui.py info_record):
 I_STATS         EQU     0               the six stats, the strength's percentile, the armour class, the race, the

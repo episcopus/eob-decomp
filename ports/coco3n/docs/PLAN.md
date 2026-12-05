@@ -2264,6 +2264,36 @@ to 619 (the garbage had been counted with them), and the joined members show the
 repro` with the mouse off, I, the cursor on Kimil's letter, U: the letter over the view in two pages with MORE, the
 party's blocks beside it, the view back after.
 
+### 4.15 The keyboard's queue (N9e, 2026-12-05)
+
+the host found the keys clumsy: a key pressed while the game drew a step, opened a door or ran a monster's turn was often
+not taken, and he had to press it again. Every key was read where the program looked for it, once a pass of its loop
+(the kernel's `scan` for the moves, a column read for SPACE, `inv.asm pkey`'s matrix copy for the rest): a press made
+and let go between two looks, which a pass of several frames leaves room for, was never seen. The PC's BIOS keeps a
+buffer of the keys as they go down, so the original never loses one.
+
+Now the vertical border's interrupt reads the matrix every frame (`inv.asm kscan`, in the inventory's page, called with
+that page in the block window: its code is position-independent and its data in low RAM, `inv.inc` `kb_q` and after,
+$0FD3 to $0FFF, the room the view's map leaves) and queues each key newly down, as its row * 8 + column with SHIFT and
+ALT as they were then (16 entries; a full queue drops the key). `pkey` takes the next one when the rules have taken the
+last (`K_KEY` empty, as the PC's buffer waits): a key for the nodes as before, or one of the kernel's own (the arrows,
+F1, F2, SPACE, N and P), which it leaves in `kk_ev` for the loop's moves. A move key held repeats 10 frames after its
+act ended, while `kscan`'s matrix still shows it down. FlushKeyBuffer (`rules.h K_FLUSH`) empties the queue too. In the
+kernel `kscan` overran its space by 203 bytes, so it went to the inventory's page (4 bytes left there), and the
+kernel's `scan` and SPACE read went away (45 bytes left). A full look costs some 750 cycles a frame: irq first reads
+every column at once and calls `kscan` only while a key is down or was at its last look (`kb_any`).
+
+The full check found two things in the harness. It pressed N again when a level's load outlasted its press's look;
+the second press, lost before, now changed the level once more (the scripts' check found every second level wrong):
+`lua/n1.lua nextlvl` waits for the level to change. And a Cone of Cold the bursts' check stops at pass 3 ends 29.54 s
+later, against a wait of 30 s: the full look every frame made it 30.36 s and the next cone found the rules busy. The
+wait is 60 s now; with the look skipped while no key is down the cone takes 29.58 s.
+
+Proof. `scripts/n1.sh repro` with the clock running: four taps of F2 about 0.1 s apart turn the party four times (the
+fourth queued while the third's view was drawn); three taps of RIGHT take three steps; RIGHT held 1.5 s takes five
+steps and none after it is let go, as before. A key held from the title is no press (`iinit` takes every key as down).
+The full check on the 6809 and the 6309: every snapshot the model's, the scripts on the twelve levels the host build's.
+
 ## 5. How each piece is proven
 
 The project's rule holds here: evidence or it did not happen, and tools write the verdicts.
@@ -2289,7 +2319,7 @@ The project's rule holds here: evidence or it did not happen, and tools write th
 | N6 | the level scripts (Westwood's bytecode, 26 opcodes), timers, level state | the scripts' effects equal the decomp's on every level. Done (2026-11-28): N6a to N6d (section 4.6) |
 | N7 | camp, rest, saves (native; a host tool imports a PC `EOBDATA.SAV`), character generation | a save from the PC loads and plays the same. Section 4.7's steps: N7a done, the camp's Game Options (Save Game, Load Game, Drop Character, Quit Game); N7b done, Scribe Scrolls; N7c0 done, the harness's checks to a card overlay; N7c1 done, the event panels' rules; N7c2 done, the NPC pictures; N7c3 done, the faces from the card; N7c4a done, the portals' animation; N7c4b done, the ending; N7d1 done, the title; N7d2a done, character creation's pickers; N7d2b done, a member made; N7d3 done, the new game; N7d4 done, the pointer on the start's screens; N7e done, the exit test (a PC save loads and plays the same on the CoCo, the CoCo's save loads in the PC's game: `tools/nexit.py`). N7 is done (2026-11-30) |
 | N8 | sound (the speaker effects on the DAC, `../coco3/docs/SOUND-STUDY.md`), the intro and the ending (cold, packed) | listened to by the host. Section 4.8's steps: N8a done, the dungeon's sound (the speaker's songs, the timer shared with the split, the game's calls); N8b done, character creation's music and clicks (the Tandy design mixed on the DAC); N8c done, the intro (INTRO.EXE's calls replayed, its Tandy sound with the noise). N8d done, the AdLib's own music in the intro and character creation, listened to by the host on the CoCo 3 (2026-12-02). After his first play: the start's screen and the 6309's native mode and patches (section 4.9) |
-| N9 | real hardware: HDB-DOS on the SuperIDE, XRoar's and the CoCo's GIME revisions | played on the host's CoCo 3. N9a done: the card beside HDB-DOS (section 4.10, `docs/CARD.md`). N9b done: play without a mouse, the members changing places (section 4.12). N9c done: character creation's buttons from the keyboard (section 4.13). N9d done: reading an item's text; the NPC pool in the 6809's order (section 4.14) |
+| N9 | real hardware: HDB-DOS on the SuperIDE, XRoar's and the CoCo's GIME revisions | played on the host's CoCo 3. N9a done: the card beside HDB-DOS (section 4.10, `docs/CARD.md`). N9b done: play without a mouse, the members changing places (section 4.12). N9c done: character creation's buttons from the keyboard (section 4.13). N9d done: reading an item's text; the NPC pool in the 6809's order (section 4.14). N9e done: the keyboard's queue (section 4.15) |
 | 1.0 | the first release: the CoCo SDC and XRoar builds, the version, the repository ready to publish (section 4.11, `docs/RELEASE.md`) | published with the port video |
 
 ## 7. What carries over from ports/coco3, and what does not

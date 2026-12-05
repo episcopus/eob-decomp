@@ -21,7 +21,7 @@
         INCLUDE inv.inc
 
         SECTION uicode
-        EXPORT  iinit,idraw,irest,itails,pkey
+        EXPORT  iinit,idraw,irest,itails,pkey,kscan
         IMPORT  ushp,utext,fillr,upanel,uhptx,itoa,div,vline
 
 SCR             EQU     $6000
@@ -89,6 +89,15 @@ iinit   clr     i_mode
         clr     i_cur
         lda     #$FF
         sta     i_old
+        ldx     #kb_q                   (after the host's play of 1.1.0) the keyboard's queue empty, every key taken as
+@z      clr     ,x+                     down at the last frame: one held from the title is no press
+        cmpx    #kb_t+1
+        bne     @z
+        ldx     #kb_old
+        lda     #$7F
+@o      sta     ,x+
+        cmpx    #kb_old+8
+        bne     @o
         rts
 
 * irest: the play screen's own pixels of the inventory's area on the screen u_scr (the blocks go over them),
@@ -870,69 +879,106 @@ barcol  FCB     3,5,8
 
 * ---- the keys (step N5b7)
 
-pk_now          EQU     $0FD3           the keyboard matrix this frame and the last (8 columns each; low RAM the
-pk_old          EQU     $0FDB           view's map leaves)
 pk_kd           EQU     $0FE3           a key: its row * 8 + its column, then its PC code (word)
 pk_code         EQU     $0FE4
-pk_btn          EQU     $0FE6           the rows the joystick's buttons hold low in every column
 K_KEY           EQU     $1FA9           the key for the rules (word, 0 none: src/rules/rules.h K_KEY)
 c_on            EQU     $1FA1           menu.inc's: the camp's loop up
 K_SMODE         EQU     $1EFD
 K_CLK           EQU     $1EFA           (rules.inc: bit 0, the harness's)
 
-* pkey: the end of ptick's frame with no press (src/kern/ptr.asm): a key newly down, as the PC's key number (the AT
-* keyboard's: I_KMAP, tools/nui.py KEY_MAP; SHIFT adds 100h, ALT with 1 to 6 gives F1 to F6), left for the rules
-* (K_KEY), which offer it to the nodes of the list the screen has as DispatchNodeEvent does (src/rules/keys.c), or for
-* the camp's loop (menu.asm). The kernel's own keys (the arrows, F1 and F2, N and P, SPACE but with the spell panel up)
-* are left only while the camp's loop runs (the kernel's loop does not then). A = 0
-pkey    lda     #$FF
-        sta     $FF02
-        lda     $FF00
-        anda    #$7F                    (kept the other way round: the rows free)
-        sta     pk_btn
-        ldx     #pk_now
-        ldb     #$FE
-@col    stb     $FF02
-        lda     $FF00
-        coma
-        anda    pk_btn
-        sta     ,x+
-        orcc    #1
-        rolb
-        bcs     @col
+* kscan (after the host's play of 1.1.0): from irq (src/kern/n1.asm), every frame, this page in the block window ($6000:
+* position-independent code, its data in low RAM): the keys newly down since the last frame, each queued in kb_q
+* (inv.inc) as its row * 8 + its column, bit 6 SHIFT and bit 7 ALT as they are now, the order a column at a time; a
+* key is not lost while the program draws, plays or runs the rules, pkey takes it at the next look. The queue full
+* (16 waiting), a key is dropped. The rows a joystick button holds low in every column are left out, as pkey did; the
+* keyboard's column given back (the main code may be between its write and its read). kb_any: a key was down (irq
+* looks no further while none is down and none was)
+kscan   lda     $FF02
+        pshs    a
         lda     #$FF
         sta     $FF02
-        ldx     #pk_now                 the first key down now and not before, by column then row
-        clr     pk_kd
-@k      lda     8,x
+        lda     $FF00
+        anda    #$7F                    (the comparator's bit never a row)
+        sta     kb_btn
+        clr     >kb_any
+        ldx     #kb_new
+        ldb     #$FE                    column 0
+@rd     stb     $FF02
+        lda     $FF00
+        coma
+        anda    kb_btn
+        sta     ,x+
+        ora     >kb_any
+        sta     >kb_any
+        orcc    #1
+        rolb
+        bcs     @rd
+        puls    a
+        sta     $FF02
+        clra                            ALT (column 3, row 6): bit 7; SHIFT (column 7): bit 6
+        ldb     kb_new+3
+        bitb    #$40
+        beq     @na
+        ora     #$80
+@na     ldb     kb_new+7
+        bitb    #$40
+        beq     @ns
+        ora     #$40
+@ns     sta     kb_mod
+        ldx     #kb_new
+        clrb                            the column's row 0 entry; each row 8 more
+@col    lda     8,x                     down now and not at the last frame
         coma
         anda    ,x
-        ldb     ,x                      (this frame's becomes the last)
-        stb     8,x
+        pshs    b
+@bit    lsra
+        bcc     @nb
+        pshs    a,b
+        orb     kb_mod
+        ldu     #kb_q
+        lda     kb_head
+        stb     a,u                     (the free entry: written when full too, kept only when not)
+        inca
+        anda    #15
+        cmpa    kb_tail
+        beq     @full
+        sta     kb_head
+@full   puls    a,b
+@nb     addb    #8
         tsta
-        bne     @f
-@nk     leax    1,x
-        inc     pk_kd
-        lda     pk_kd
-        cmpa    #8
-        blo     @k
-        lbra    @no
-@f      ldb     #-8                     its row
-@r      addb    #8
-        lsra
-        bcc     @r
-        addb    pk_kd                   row * 8 + column
-        stb     pk_kd
-@cp     cmpx    #pk_now+7               (the other columns' old copied too)
-        bhs     @cd
-        leax    1,x
-        lda     ,x
-        sta     8,x
-        bra     @cp
-@cd     ldx     #I_KMAP
-        ldb     pk_kd
-        lda     b,x
+        bne     @bit
+        puls    b
+        lda     ,x+                     now becomes the last frame's
+        sta     7,x
+        incb
+        cmpb    #8
+        blo     @col
+        rts
+
+* pkey: the end of ptick's frame with no press (src/kern/ptr.asm): the next key of the queue (irq's, src/kern/n1.asm
+* kscan: inv.inc kb_q) as the PC's key number (the AT keyboard's: I_KMAP, tools/nui.py KEY_MAP; SHIFT adds 100h, ALT
+* with 1 to 6 gives F1 to F6), left for the rules (K_KEY), which offer it to the nodes of the list the screen has as
+* DispatchNodeEvent does (src/rules/keys.c), or for the camp's loop (menu.asm); none taken while the last is still
+* there (a key waits as in the PC's buffer). The kernel's own keys (the arrows, F1 and F2, N and P, SPACE but with
+* the spell panel up) go to the kernel's loop (kk_ev) but while the camp's loop runs (the kernel's loop does not
+* then). A = 0
+pkey    ldd     K_KEY
+        lbne    @no
+@nx     ldb     kb_tail
+        cmpb    kb_head
         lbeq    @no
+        ldx     #kb_q
+        lda     b,x
+        incb
+        andb    #15
+        stb     kb_tail
+        sta     kb_ev
+        anda    #$3F
+        sta     pk_kd
+        tfr     a,b
+        ldx     #I_KMAP
+        lda     b,x
+        beq     @nx                     a key with no number (SHIFT, ALT, CLEAR): the next
         bpl     @nsp                    80h: the kernel's own (N, P, the arrows, F1, F2, SPACE), but in the camp's
         tst     c_on                    loop, SPACE with the spell panel up (the kernel's door then not), and (release
         bne     @kc                     1.0) P, the PC's character information, but for the harness (its clock stopped)
@@ -940,21 +986,23 @@ pkey    lda     #$FF
         bne     @sp
         ldb     K_CLK
         bitb    #1
-        lbne    @no
+        bne     @kk
         bra     @kc
 @sp     cmpb    #3*8+7
-        lbne    @no
+        bne     @kk
         tst     K_SMODE
-        lbeq    @no
+        bne     @kc
+@kk     ldb     pk_kd                   (after the host's play of 1.1.0) for the kernel's loop (n1.asm)
+        stb     kk_ev
+        bra     @no
 @kc     anda    #$7F
 @nsp    clr     pk_code
         sta     pk_code+1
-        lda     pk_now+7                SHIFT (column 7, row 6): 100h
+        lda     kb_ev                   SHIFT when the key went down: 100h
         bita    #$40
         beq     @ns
         inc     pk_code
-@ns     lda     pk_now+3                ALT (column 3, row 6) with 1 to 6: F1 to F6 (70h to 75h)
-        bita    #$40
+@ns     bita    #$80                    ALT with 1 to 6: F1 to F6 (70h to 75h)
         beq     @na
         lda     pk_code+1
         cmpa    #2

@@ -377,7 +377,7 @@ static void message_panel(void)
     c_panel(M_L, M_T, M_R, M_B, HILITE, SHADE, FILL);
     c_text6(M_L + 4, M_T + 2, 0x0F, 0, MORE_STR);
 #ifndef RULES_HOST
-    *K_KEY = 0;                                 /* FlushKeyBuffer */
+    K_FLUSH();                                  /* FlushKeyBuffer */
 #endif
     done = 1;
     do {

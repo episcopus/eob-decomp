@@ -12,7 +12,7 @@
 * The CPU's map while the game runs:
 *   $0000-$00FF  direct page: variables (ide.asm keeps $78 to $7B), the harness's words at $F0 to $FF
 *   $0100-$0BFF  stack
-*   $0C00-$0FFF  the view's map: 330 block numbers (physical block, 32-byte slot)
+*   $0C00-$0FFF  the view's map: 330 block numbers (physical block, 32-byte slot); $0FD3-$0FFF the keyboard's queue (inv.inc)
 *   $1000-$10FF  variables (ui.asm's from $1030, the harness's flags at $10F0 to $10FB)
 *   $1100-$11FF  SWAP, the nibble-swap table; $1200-$16FF the level's interface tables (ui.asm)
 *   $1700-$17C3  the party's table (ui.asm); $1800-$190F the message window's state (text.asm)
@@ -71,7 +71,7 @@ SND_ROOMS       EQU     7               the sectors of SND_PAGE a level's pack f
         EXPORT  mrules
         EXPORT  pbtn,mfit
         EXPORT  rcall,slots,monst,span,kfxj,slotsb,bmap,ovl,spr,kkey
-        IMPORT  pkey
+        IMPORT  pkey,kscan
         EXPORT  mpanel
         EXPORT  loadlvl                 (step N6c: menu.asm mlvl, a level's pack loaded for the rules)
         IMPORT  iinit,idraw,irest,itails
@@ -113,9 +113,7 @@ rowc            EQU     $8A
 colc            EQU     $8B
 tmp             EQU     $8C
 shown           EQU     $8D             the screen on view: 0 A, 1 B
-keys            EQU     $8E             the keys down: bit 0 UP, 1 DOWN, 2 LEFT, 3 RIGHT, 4 F1, 5 F2, 6 N, 7 P
-prev            EQU     $8F
-hold            EQU     $90
+kk_cur          EQU     $8F             (after the host's play of 1.1.0) the kernel's key this pass (inv.inc kk_ev)
 level           EQU     $91
 ST_HDR          EQU     $A5B2           (step N7e) the state's header (src/rules/state.h, PHYS_STATE at $A000)
 k1              EQU     $92
@@ -160,7 +158,6 @@ want            EQU     $E8             the level loadlvl reads
 lcount          EQU     $E9
 lptr            EQU     $EA             word
 cdir            EQU     $F8             2: the facing the compass shows on screen A, on B ($FF: none yet)
-prev2           EQU     $FD             SPACE last frame
 * the slot pass's items (extended addressing, in the free RAM at $1000)
 it_tile         EQU     $1000           the slot's front wall type
 it_flags        EQU     $1001           its flags ($80 for the party's own slot)
@@ -276,15 +273,19 @@ start   orcc    #$50
         ldd     #$4E31                  "N1"
         std     <H_MAGIC
 
-* the loop: a frame at a time, a key acted on when it goes down, and again every 10 frames it is held
+* the loop: a frame at a time, a key acted on when it goes down (the queue's, in order), and again every 10 frames
+* it is held
 loop    lbsr    vsync
         tst     H_RUL                   the harness's check of the rules' dice (lua/n1.lua N1_RULES)
         beq     @nr
         lbsr    rtest
 @nr     inc     H_PT
+        clr     kk_ev                   (a key of the kernel's the rules' waits took is not this pass's)
         ldx     #ptick                  the pointer moved, a press offered to the nodes: a move or a turn
         lbsr    bank
         clr     H_PT
+        ldb     kk_ev                   (after the host's play of 1.1.0) a key of the kernel's own from the queue (irq
+        stb     <kk_cur                 inv.asm kscan, pkey): one a pass, in the order pressed
         pshs    a                       the rules: the clock and its effects, and a press (step N5c; a hand,
         lbsr    hand                    ClickHandSlot, since N5b3)
         puls    a
@@ -300,43 +301,48 @@ loop    lbsr    vsync
 @nc     tsta
         beq     @kb
         bsr     mvact
-@kb     lda     #$7F                    column 7: SPACE (row 3)
-        sta     $FF02
-        lda     $FF00
-        coma
-        anda    #$08
-        ldb     #$FF
-        stb     $FF02
-        tfr     a,b
-        eora    <prev2
-        stb     <prev2
-        anda    <prev2                  SPACE went down: ActivateWallAhead, the rules' (step N6d: src/rules/wall.c, kind
-        beq     @sp                     19; not with the spell panel up, whose node takes it: src/kern/inv.asm pkey)
+@kb     lda     <kk_cur                 SPACE went down: ActivateWallAhead, the rules' (step N6d: src/rules/wall.c, kind
+        cmpa    #3*8+7                  19; not with the spell panel up, whose node takes it: src/kern/inv.asm pkey)
+        bne     @sp
         tst     $1EFD
         bne     @sp
         lda     #19
         sta     h_req
-@sp     lbsr    scan
-        ldb     $1EFD                   (step N9b) lists 4 and 5 have no moves (K_SMODE: a member being moved, the
+@sp     ldb     $1EFD                   (step N9b) lists 4 and 5 have no moves (K_SMODE: a member being moved, the
         cmpb    #4                      target's prompt)
         bhs     @none
-        lda     <keys
+        ldx     #kmove                  the key from the queue: its bit in keys
+        lda     #1
+        ldb     <kk_cur
+        beq     @rep
+@km     cmpb    ,x++
+        beq     @new
+        lsla
+        bne     @km
+@rep    ldb     kb_rx                   none: the key last acted on, while it is held (kscan's matrix), again 10
+        ldx     #kb_new                 frames after its act
+        lda     b,x
+        anda    kb_rm
         beq     @none
-        eora    <prev
-        anda    <keys                   the keys that went down
-        bne     @act
-        inc     <hold
-        lda     <hold
+        lda     <H_FRAMES+1
+        suba    kb_t
         cmpa    #10
         blo     @next
-        lda     <keys
-@act    clr     <hold
+        lda     kb_rk
+        bra     @act
+@new    andb    #7
+        stb     kb_rx
+        ldb     -1,x
+        stb     kb_rm
+@act    sta     kb_rk
         bsr     mvact
+        lda     <H_FRAMES+1
+        sta     kb_t
         bra     @next
-@none   clr     <hold
-@next   lda     <keys
-        sta     <prev
-        lbra    loop
+@none   clr     kb_rm
+@next   lbra    loop
+* the move keys, by their bits in keys (UP, DOWN, LEFT, RIGHT, F1, F2, N, P): each its matrix entry and its row's bit
+kmove   FCB     3*8+3,8,3*8+4,8,3*8+5,8,3*8+6,8,6*8+5,$40,6*8+6,$40,1*8+6,2,2*8+0,4
 
 * mvact: A = keys: act, then (step N6) the rules' pass first, MoveParty's scripts, before the view's one draw
 mvact   bsr     act
@@ -642,7 +648,18 @@ irq     lda     $FF92                   acknowledge
         lda     #SND_PAGE
         sta     BWINREG
         jsr     SND_BORDER
-        puls    a
+        ldb     $FF02                   (after the host's play of 1.1.0) the keys newly down queued: inv.asm kscan, in the
+        clr     $FF02                   inventory's page, here in the block window; not while no key is down and none
+        lda     $FF00                   was (one look at every column, the keyboard's column given back: kscan's 750
+        stb     $FF02                   cycles a frame slowed Cone of Cold's 200 passes by 3 %)
+        coma
+        anda    #$7F
+        ora     >kb_any
+        beq     @nk
+        lda     #PHYS_UIC
+        sta     BWINREG
+        jsr     kscan+$2000
+@nk     puls    a
         sta     BWINREG
         bsr     pbtn                    the buttons (after the host's second play): a press kept in p_lat for ptick,
         orb     p_lat                   so that a press made and let go while the rules run (a monster's attack)
@@ -821,57 +838,6 @@ bank    pshs    x
         lda     #$FF
         sta     <curpg
         puls    a,pc
-
-* scan: the keys this program uses, from the matrix, to `keys`. The joystick's button 2 holds row 2 low
-* in every column: P is read only while it is up
-scan    clrb
-        lda     $FF00                   (every column high here)
-        bita    #$04
-        beq     @s0
-        lda     #$FE                    column 0: P (row 2)
-        sta     $FF02
-        lda     $FF00
-        bita    #$04
-        bne     @s0
-        orb     #$80
-@s0
-        lda     #$F7                    column 3: UP (row 3)
-        sta     $FF02
-        lda     $FF00
-        bita    #$08
-        bne     @s1
-        orb     #$01
-@s1     lda     #$EF                    column 4: DOWN
-        sta     $FF02
-        lda     $FF00
-        bita    #$08
-        bne     @s2
-        orb     #$02
-@s2     lda     #$DF                    column 5: LEFT (row 3), F1 (row 6)
-        sta     $FF02
-        lda     $FF00
-        bita    #$08
-        bne     @s3
-        orb     #$04
-@s3     bita    #$40
-        bne     @s4
-        orb     #$10
-@s4     lda     #$BF                    column 6: RIGHT (row 3), F2 (row 6), N (row 1)
-        sta     $FF02
-        lda     $FF00
-        bita    #$08
-        bne     @s5
-        orb     #$08
-@s5     bita    #$40
-        bne     @s51
-        orb     #$20
-@s51    bita    #$02
-        bne     @s6
-        orb     #$40
-@s6     lda     #$FF
-        sta     $FF02
-        stb     <keys
-        rts
 
 * draw: the view at cell and dir into the hidden screen, then shown at the next vertical sync
 draw    inc     <H_STARTED

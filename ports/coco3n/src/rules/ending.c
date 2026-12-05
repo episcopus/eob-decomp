@@ -82,7 +82,7 @@ void r_winner(void)
         scat(pw, estr(ES_PASS_END));
         draw_text(pw, 0);
         wait_ticks(*K_FRAMES, 0x0A);
-        *K_KEY = 0;                             /* FlushKeyBuffer */
+        K_FLUSH();                              /* FlushKeyBuffer */
         pkey();
     }
     *K_CON = 0;

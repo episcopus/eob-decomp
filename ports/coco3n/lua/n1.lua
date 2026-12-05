@@ -772,11 +772,24 @@ local function press(row, mask)
     emu.wait(0.3)
   until sp:read_u8(0xF1) == drawn
 end
+-- N, the next level (the harness's, its clock stopped): pressed, then until the level is another (a level's load outlasts
+-- press's look; since the keyboard's queue a press made meanwhile is not lost, and would step a level more)
+local function nextlvl()
+  local l0 = sp:read_u8(0x91)
+  press(1, 0x40)
+  local w0 = m.time:as_double()
+  while sp:read_u8(0x91) == l0 and m.time:as_double() - w0 < 10 do emu.wait(0.05) end
+  local drawn
+  repeat
+    drawn = sp:read_u8(0xF1)
+    emu.wait(0.3)
+  until sp:read_u8(0xF1) == drawn
+end
 for lvl, c0, d0, dc, ds, ks in string.gmatch(os.getenv("N1_DOORS") or "", "(%d+):(%d+):(%d+):(%d+):(%d+):([%d,]+)") do
   lvl, c0, d0, dc, ds = tonumber(lvl), tonumber(c0), tonumber(d0), tonumber(dc), tonumber(ds)
   local tries = 0
   while sp:read_u8(0x91) ~= lvl and tries < 12 do
-    press(1, 0x40)
+    nextlvl()
     tries = tries + 1
   end
   for k in string.gmatch(ks, "%d+") do
@@ -799,7 +812,7 @@ end                                     -- (SPACE is the rules' since step N6d: 
 for c0, d0, hx in string.gmatch(os.getenv("N1_MONS") or "", "(%d+):(%d+):(%x+)") do
   local tries = 0
   while sp:read_u8(0x91) ~= 1 and tries < 12 do
-    press(1, 0x40)
+    nextlvl()
     tries = tries + 1
   end
   c0, d0 = tonumber(c0), tonumber(d0)
@@ -843,7 +856,7 @@ end
 -- N1_PLAY (investigations of the host's play notes): after the first view, with the game clock running, actions in turn:
 -- "m:cell:dir:hex" level 1's 30 monsters (hex, N1_MONSAT) and the party put on cell facing dir (as N1_MONS);
 -- "c:jx,jy,b" the stick there, then button b (1 the left, 2 the right) pressed for 0.05 s, b 0 only moved;
--- "q:b" button b pressed for 0.05 s at once (the stick left as it is); "p:cell:dir" the party put there; "k:NAME" a key (fields) pressed for 0.05 s; "f:i" the rules' monster i on the cell in front; "o:addr:hex" bytes poked; "w:s" s seconds, a snapshot every
+-- "q:b" button b pressed for 0.05 s at once (the stick left as it is); "p:cell:dir" the party put there; "k:NAME" a key (fields) pressed for 0.05 s ("k:NAME:s" for s); "f:i" the rules' monster i on the cell in front; "o:addr:hex" bytes poked; "w:s" s seconds, a snapshot every
 -- N1_PLAYSTEP (0.1) s: PNNNN.png in N1_OUT, each logged in play.txt with the time, K_SMODE and the members' hit points
 -- ($C600 on: no; the kernel's party table at $1700, 33 bytes a member, the HP word at +4: logged raw). Then MAME exits
 if os.getenv("N1_PLAY") then
@@ -890,9 +903,10 @@ if os.getenv("N1_PLAY") then
     elseif kind == "q" then                   -- "q:b": button b pressed for 0.05 s where the pointer is, at once
       local f = m.ioport.ports[":joystick_buttons"].fields["Right Button " .. rest]
       f:set_value(1); emu.wait(0.05); f:clear_value()
-    elseif kind == "k" then
-      local f = field(fields[rest][1], fields[rest][2])
-      f:set_value(1); emu.wait(0.05); f:clear_value()
+    elseif kind == "k" then                   -- "k:NAME" or "k:NAME:s": held s seconds (0.05)
+      local nm, hs = rest:match("^(%w+):?([%d.]*)$")
+      local f = field(fields[nm][1], fields[nm][2])
+      f:set_value(1); emu.wait(tonumber(hs) or 0.05); f:clear_value()
     elseif kind == "f" then                   -- "f:i": the rules' monster i on the cell in front of the party (H_RUL 142)
       local cl, dr = (sp:read_u8(0x80) << 8) | sp:read_u8(0x81), sp:read_u8(0x82)
       local fc = cl + ({-32, 1, 32, -1})[dr + 1]
@@ -1226,8 +1240,8 @@ for spec in string.gmatch(os.getenv("N1_BURSTS") or "", "(%x+)") do
     tonumber(spec:sub(11, 12), 16), tonumber(spec:sub(13, 14), 16), tonumber(spec:sub(15, 16), 16), table.concat(r)))
   sp:write_u8(0x0159, 0)
   w0 = m.time:as_double()
-  while sp:read_u8(0x10FB) ~= 0 and m.time:as_double() - w0 < 30 do emu.wait(0.02) end
-  emu.wait(0.3)
+  while sp:read_u8(0x10FB) ~= 0 and m.time:as_double() - w0 < 60 do emu.wait(0.02) end   -- (a Cone of Cold
+  emu.wait(0.3)                         -- stopped at pass 3 ends some 30 s after: N9e's keyboard queue took it past 30)
 end
 -- N1_FLASHES "hex;...": (step N5h) then the flashes and the flames (src/rules/flash.c r_xtest, H_RUL 134: 3 bytes at
 -- $1A00: what, the member, the pass to stop after; tools/nfx.py xspec), stopped after that pass (F_PAUSE 2):
@@ -1283,7 +1297,7 @@ for st in string.gmatch(os.getenv("N1_TIMED") or "", "(%x+)") do
   -- CoCo has them: tools/nrules.py mtest), and an MTEST shot with the monsters as the rules left them
   local tries = 0
   while sp:read_u8(0x91) ~= 1 and tries < 12 do
-    press(1, 0x40)
+    nextlvl()
     tries = tries + 1
   end
   settle()
@@ -1324,7 +1338,7 @@ for lvl, c0, d0, ks in string.gmatch(os.getenv("N1_STAIRS") or "", "(%d+):(%d+):
   lvl, c0, d0 = tonumber(lvl), tonumber(c0), tonumber(d0)
   local tries = 0
   while sp:read_u8(0x91) ~= lvl and tries < 12 do
-    press(1, 0x40)
+    nextlvl()
     tries = tries + 1
   end
   sp:write_u8(0x80, c0 >> 8)
@@ -1349,7 +1363,7 @@ for lvl, c0, d0, jx, jy in string.gmatch(os.getenv("N1_WALLS") or "", "(%d+):(%d
   lvl, c0, d0, jx, jy = tonumber(lvl), tonumber(c0), tonumber(d0), tonumber(jx), tonumber(jy)
   local tries = 0
   while sp:read_u8(0x91) ~= lvl and tries < 12 do
-    press(1, 0x40)
+    nextlvl()
     tries = tries + 1
   end
   sp:write_u8(0x80, c0 >> 8)
@@ -1560,7 +1574,7 @@ if os.getenv("N1_PANELS") then
     lvl, c0, d0 = tonumber(lvl), tonumber(c0), tonumber(d0)
     local tries = 0
     while sp:read_u8(0x91) ~= lvl and tries < 12 do
-      press(1, 0x40)
+      nextlvl()
       tries = tries + 1
     end
     settle()
@@ -1626,7 +1640,7 @@ for lvl, c0, d0, ty, va, jx, jy in string.gmatch(os.getenv("N1_PORTAL") or "", "
   lvl, c0, d0 = tonumber(lvl), tonumber(c0), tonumber(d0)
   local tries = 0
   while sp:read_u8(0x91) ~= lvl and tries < 12 do
-    press(1, 0x40)
+    nextlvl()
     tries = tries + 1
   end
   settle()
@@ -1682,7 +1696,7 @@ for lvl, c0, d0, mk, mc, fl in string.gmatch(os.getenv("N1_ENDING") or "", "(%d+
   lvl, c0, d0, fl = tonumber(lvl), tonumber(c0), tonumber(d0), tonumber(fl, 16)
   local tries = 0
   while sp:read_u8(0x91) ~= lvl and tries < 12 do
-    press(1, 0x40)
+    nextlvl()
     tries = tries + 1
   end
   settle()
@@ -1761,7 +1775,7 @@ for st in string.gmatch(os.getenv("N1_STEST") or "", "(%x+)") do
   for lvl = 1, 12 do
     local tries = 0
     while sp:read_u8(0x91) ~= lvl and tries < 12 do
-      press(1, 0x40)
+      nextlvl()
       tries = tries + 1
     end
     settle()

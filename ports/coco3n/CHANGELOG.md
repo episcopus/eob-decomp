@@ -17,6 +17,9 @@ is added or changed, the third for fixes (`docs/VERSIONING.md`).
 - A character who joins on the way (Taghor, Dohrum and the others) now brings their own items, experience and status.
   These were read in the PC's byte order, so the new member held whatever those numbers pointed at, and a wrong item could
   smear its picture across the screen below the view.
+- Keys pressed while the game is busy (a step being drawn, a door opening, a spell's flight, a monster's turn) are no
+  longer lost: the game notes every key as it goes down and takes them in order, as the PC's keyboard buffer does. Three
+  quick taps of an arrow take three steps.
 
 ## 1.1.0 - 2026-12-03
 
