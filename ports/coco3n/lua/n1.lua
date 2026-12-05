@@ -472,6 +472,20 @@ if os.getenv("N1_TITLE0") then
         act("S " .. name)
         m.screens[":screen"]:snapshot(out .. "/" .. name)
       end
+      local cgk = os.getenv("N1_CGKEYS")      -- (step N9c, by hand: scripts/n1.sh cgkeys) the keys of N1_CGKEYS in turn
+      if cgk then                             -- from the title, character creation from the keyboard alone: the screen
+        local nk = 0                          -- after each (Knnn-KEY.png), then the end
+        for k in cgk:gmatch("%S+") do
+          tpress(k); twait(0x5431); emu.wait(0.4)
+          nk = nk + 1
+          m.screens[":screen"]:snapshot(out .. "/" .. string.format("K%03d-%s.png", nk, k))
+        end
+        emu.wait(3)
+        m.screens[":screen"]:snapshot(out .. "/END.png")
+        acts:close()
+        m:exit()
+        return
+      end
       jmove("trow1")                          -- (step N7d4) START A NEW PARTY pressed with the pointer
       tclick(); twait(0x5431)
       act(string.format("T %d", (sp:read_u8(0x2000) << 8) | sp:read_u8(0x2001)))

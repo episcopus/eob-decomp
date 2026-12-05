@@ -8,6 +8,8 @@ is added or changed, the third for fixes (`docs/VERSIONING.md`).
 
 ### Added
 - Controls.pdf in each folder: every key on one page to print, with the camp menus' letters and the spell list's keys.
+- Character creation without a mouse: a white frame on REROLL, MODIFY, FACES and KEEP, on PLAY, and on DELETE and OK on a
+  member's page. The arrows move it and ENTER presses it. The buttons' letters work too (R, M, F, K, P, D, O).
 
 ## 1.1.0 - 2026-12-03
 

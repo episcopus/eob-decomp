@@ -399,6 +399,9 @@ static s16 c_edit(u8 index)
         amount = *value;
         c_animate();
         key = c_key(0x1F, 10);
+        if (r_mouse_off && key == KEY_CONFIRM) {
+            key = KEY_BREAK;                    /* (step N9c) ENTER as OK, with the mouse off */
+        }
         switch (key) {
         case KEY_UP:
             move = (s16)((move - 1) % 7);
@@ -533,17 +536,107 @@ static void c_modify(void)
     c_panel_page((u8)CV->member, 1);
 }
 
-/* ReviewRolledStats (ovl0:0DDC): PickPortrait, then R (Reroll), M (Modify), F (Faces), K or 61h (Keep) */
+/* (step N9c) the CoCo's, with the mouse off: the PC finds a button only by its letter (or the pointer), which nothing
+   on the screen shows. A white frame round button icon `icon`, on its node's box (row definition `row`: x in columns,
+   y, width, height), drawn again on each pass (what draws the page draws the icons without it); 0 none. The icon it
+   leaves drawn again without it */
+void c_bframe(u8 icon, u8 row)
+{
+    const u8 *b;
+
+    if (CV->bframe != icon && CV->bframe != 0) {
+        c_icon(CV->bframe, 0);
+    }
+    CV->bframe = icon;
+    if (icon != 0) {
+        b = g_crowdefs + row * 5;
+        t_rect((s16)b[0] << 3, b[1], ((s16)b[0] << 3) + b[2] - 1, (u8)(b[1] + b[3] - 1), 0xF);
+    }
+}
+
+/* (step N9c) with the mouse off, RunCharacterPanel's (`view` 0) and ViewCharacter's (1) keys (chargen.c): DOWN from a
+   lower box takes the frame to PLAY (the four made), or to DELETE; LEFT and RIGHT then between DELETE and OK, UP back
+   to the boxes, ENTER the framed one's key (8005h PLAY, 8007h DELETE, 8006h OK); any other key but an arrow the frame
+   off first. The key the screen is to take (0 one taken here) */
+u16 c_nav(u8 view, u16 key)
+{
+    u8 b, i, n;
+
+    if (!r_mouse_off) {
+        return key;
+    }
+    b = CV->bpos;
+    if (key != 0) {
+        n = 0;
+        for (i = 0; i < 4; i++) {
+            if (G->chars[i].name[0]) {
+                n++;
+            }
+        }
+        if (b) {
+            if (key == KEY_CONFIRM) {
+                key = view ? (b == 1 ? 0x8007 : 0x8006) : 0x8005;
+            } else if (key == KEY_UP) {
+                b = 0;
+                key = 0;
+            } else if (key == KEY_LEFT || key == KEY_RIGHT || key == KEY_DOWN) {
+                if (view && key != KEY_DOWN) {
+                    b ^= 3;
+                }
+                key = 0;
+            }
+        } else if (key == KEY_DOWN && (CV->member & 2) && (view || n == 4)) {
+            b = 1;
+            key = 0;
+        }
+        if (key != 0 && key != KEY_LEFT && key != KEY_RIGHT && key != KEY_UP && key != KEY_DOWN) {
+            b = 0;
+        }
+        CV->bpos = b;
+    }
+    if (b == 0) {
+        c_bframe(0, 0);
+    } else if (!view) {
+        c_bframe(0x0F, 4);                      /* PLAY */
+    } else {
+        c_bframe(b == 1 ? 0x10 : 9, b == 1 ? 6 : 5);    /* DELETE, OK */
+    }
+    return key;
+}
+
+static const u8 review_icons[4] = {4, 7, 8, 6};     /* REROLL, MODIFY, FACES, KEEP: the nodes' order (rows 1Bh to 1Eh) */
+
+/* ReviewRolledStats (ovl0:0DDC): PickPortrait, then R (Reroll), M (Modify), F (Faces), K or 61h (Keep). (Step N9c)
+   With the mouse off the frame on one of the four (REROLL first), which the arrows move, ENTER pressing it; a letter
+   takes the frame to its button */
 static void c_review(void)
 {
     u16 key;
+    u8 pos;
 
     c_portrait();
     c_panel_page((u8)CV->member, 1);
     t_flush();
+    pos = 0;
     for (;;) {
         c_animate();
+        if (r_mouse_off) {
+            c_bframe(review_icons[pos], (u8)(0x1B + pos));
+        }
         key = c_key(0x1B, 4);
+        if (r_mouse_off) {
+            if (key == KEY_LEFT || key == KEY_RIGHT) {
+                pos ^= 1;
+            } else if (key == KEY_UP || key == KEY_DOWN) {
+                pos ^= 2;
+            } else if (key == KEY_CONFIRM) {
+                key = (u16)(0x8001 + pos);
+            }
+            if (key & 0x8000) {
+                pos = (u8)((key & 0xF) - 1);
+                c_bframe(0, 0);
+            }
+        }
         if (key == 0x8001) {
             c_flash(4);
             c_animate();

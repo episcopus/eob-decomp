@@ -315,6 +315,17 @@ case $what in
         -wavwrite /work/$L/fm.wav -seconds_to_run ${SECS:-1200} -autoboot_script /work/lua/n1.lua 2>&1 | grep -v -E "^Average|^ALSA" > $L/mame.log || true
     "$PY" tools/nchargen.py check $L || true
     "$PY" tools/nfm.py check $CLIPS/game020/adlib.txt $CLIPS/game076/adlib.txt $L ;;
+  cgkeys) # (step N9c, by hand) character creation from the keyboard alone (lua/n1.lua N1_CGKEYS): from the title on a
+          # card with no saved game, the keys of KEYS in turn, the screen after each in build/cgkeys
+    L=build/cgkeys
+    rm -rf $L && mkdir -p $L
+    mkchd $O/CARD0.IMG $L/CARD0.chd $O/chs0.txt
+    docker_run env $(sdcenv $L/CARD0.chd) N1_OUT=/work/$L N1_TITLE0=1 N1_PTR="$("$PY" tools/nchargen.py ptr)" N1_CGKEYS="$KEYS" \
+      mame ${MACHINE:-coco3} -rompath /work/roms -ramsize 512K -ext multi -ext:multi:slot1 ide -ext:multi:slot4 fdc \
+        -flop1 /work/$O/BOOT.DSK $(hard $L/CARD0.chd) -video none -sound none -nothrottle -skip_gameinfo -window \
+        -nvram_directory /tmp/mame -cfg_directory /tmp/mame -homepath /tmp/mame -diff_directory /tmp/mamediff \
+        -seconds_to_run ${SECS:-900} -autoboot_script /work/lua/n1.lua 2>&1 | grep -v -E "^Average|^ALSA" > $L/mame.log || true
+    ls $L/*.png | wc -l ;;
   boot)   # the start as the player sees it: snapshots every BOOT_STEP s from the LOADM to the intro (lua/boot.lua),
           # in build/boot/<LABEL>; MACHINE=coco3h runs it on MAME's 6309, RAM=128K on a machine too small
     L=build/boot/${LABEL:-now}

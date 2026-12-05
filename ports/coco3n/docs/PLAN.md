@@ -2222,6 +2222,21 @@ Found on the way: a level's message came after leftover characters of an earlier
 (the fill's colour 0) and `k_msg` stopped its copy at that 0, so the text code took it for the colour and the stale
 byte after it for text. k_msg clears the byte after the end now (`rcom.asm`).
 
+### 4.13 Character creation's buttons from the keyboard (N9c, 2026-12-05)
+
+the host found character creation stuck without a mouse: nothing reached REROLL and the buttons beside it. The PC reaches
+them only by their nodes' letters (the row definitions' keys, 206B:0000: R, M, F, K; P PLAY, D DELETE, O OK, B BACK), which
+no screen shows, and its Keep key besides K is 61h, the keypad's 5, which the CoCo has not. The CoCo's own, with the
+mouse off alone (with it on, the PC's as it was): a white frame on a button, in its node's box (`chargen2.c c_bframe`;
+the icon drawn again as the frame leaves). ReviewRolledStats: the frame on REROLL, MODIFY, FACES or KEEP, the arrows
+moving it, ENTER pressing it, a letter taking it to its button. RunCharacterPanel and ViewCharacter (`c_nav`): DOWN
+from a lower box to PLAY (the four made) or to DELETE, LEFT and RIGHT between DELETE and OK, UP back to the boxes,
+ENTER pressing the one framed. EditStatField: ENTER as OK. The code is in bank 16 (bank 15 had no room), one far stub.
+
+Proof. The full check unchanged (character creation with the mouse on, every screen the model's). With the mouse off, by
+hand: `scripts/n1.sh cgkeys` (`KEYS=`, lua/n1.lua N1_CGKEYS) played a whole party from the title with the keys alone,
+the frame on each button in turn, REROLL, MODIFY, KEEP, DELETE, OK and PLAY pressed by ENTER, to "Entering game".
+
 ## 5. How each piece is proven
 
 The project's rule holds here: evidence or it did not happen, and tools write the verdicts.
@@ -2247,7 +2262,7 @@ The project's rule holds here: evidence or it did not happen, and tools write th
 | N6 | the level scripts (Westwood's bytecode, 26 opcodes), timers, level state | the scripts' effects equal the decomp's on every level. Done (2026-11-28): N6a to N6d (section 4.6) |
 | N7 | camp, rest, saves (native; a host tool imports a PC `EOBDATA.SAV`), character generation | a save from the PC loads and plays the same. Section 4.7's steps: N7a done, the camp's Game Options (Save Game, Load Game, Drop Character, Quit Game); N7b done, Scribe Scrolls; N7c0 done, the harness's checks to a card overlay; N7c1 done, the event panels' rules; N7c2 done, the NPC pictures; N7c3 done, the faces from the card; N7c4a done, the portals' animation; N7c4b done, the ending; N7d1 done, the title; N7d2a done, character creation's pickers; N7d2b done, a member made; N7d3 done, the new game; N7d4 done, the pointer on the start's screens; N7e done, the exit test (a PC save loads and plays the same on the CoCo, the CoCo's save loads in the PC's game: `tools/nexit.py`). N7 is done (2026-11-30) |
 | N8 | sound (the speaker effects on the DAC, `../coco3/docs/SOUND-STUDY.md`), the intro and the ending (cold, packed) | listened to by the host. Section 4.8's steps: N8a done, the dungeon's sound (the speaker's songs, the timer shared with the split, the game's calls); N8b done, character creation's music and clicks (the Tandy design mixed on the DAC); N8c done, the intro (INTRO.EXE's calls replayed, its Tandy sound with the noise). N8d done, the AdLib's own music in the intro and character creation, listened to by the host on the CoCo 3 (2026-12-02). After his first play: the start's screen and the 6309's native mode and patches (section 4.9) |
-| N9 | real hardware: HDB-DOS on the SuperIDE, XRoar's and the CoCo's GIME revisions | played on the host's CoCo 3. N9a done: the card beside HDB-DOS (section 4.10, `docs/CARD.md`). N9b done: play without a mouse, the members changing places (section 4.12) |
+| N9 | real hardware: HDB-DOS on the SuperIDE, XRoar's and the CoCo's GIME revisions | played on the host's CoCo 3. N9a done: the card beside HDB-DOS (section 4.10, `docs/CARD.md`). N9b done: play without a mouse, the members changing places (section 4.12). N9c done: character creation's buttons from the keyboard (section 4.13) |
 | 1.0 | the first release: the CoCo SDC and XRoar builds, the version, the repository ready to publish (section 4.11, `docs/RELEASE.md`) | published with the port video |
 
 ## 7. What carries over from ports/coco3, and what does not

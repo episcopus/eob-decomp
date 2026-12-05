@@ -115,6 +115,9 @@ struct cvars {
     s16 stmin[7], stmax[7];                     /* gStatMin, gStatMax (ds:DD04, DC98), whose seventh words are the
                                                    hit points' limits (gHpMinOrHitFlag ds:DD10, gHpMaxOrAttackTarget
                                                    ds:DCA4) */
+    u8 bframe;                                  /* (step N9c) the icon the keyboard's frame is on (chargen2.c c_bframe:
+                                                   0 none, which no button is), and */
+    u8 bpos;                                    /* the button it is on in c_nav's screens (0 a box, 1 or 2) */
 };
 #define CV ((struct cvars *)TV->c)
 #define FACE0 27                                /* CHARGEN.DAT's shapes: the box's ten cells, the 17 icons, the faces */
@@ -126,6 +129,10 @@ void c_flash(u8 index);
 void c_row_list(s8 index);
 void c_animate(void);
 u16 c_key(u8 base, u8 n);
+
+/* chargen2.c (bank 16) */
+void c_bframe(u8 icon, u8 row);
+u16 c_nav(u8 view, u16 key);
 
 /* (step N8b) character creation's sound (src/kern/sndm.asm, cptr.c): its requests and flags in the direct page */
 #define F_SNDM 20                               /* SNDM.BIN */

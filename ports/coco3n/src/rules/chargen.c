@@ -443,7 +443,7 @@ static void c_create(void)
 
 /* ViewCharacter (ovl0:0EE5): a made member's page (mode 2); F1 to F4 another member, the arrows the next one, P
    (PLAY: 1), the confirm keys, BREAK or O (OK) back, D (DELETE) the member's name cleared; an empty member chosen
-   ends it (CreateCharacter follows) */
+   ends it (CreateCharacter follows). (Step N9c) With the mouse off, a white frame on DELETE or OK (chargen2.c c_nav) */
 static u8 c_view(void)
 {
     u16 key;
@@ -457,7 +457,7 @@ static u8 c_view(void)
     c_panel_page((u8)CV->member, 2);
     while (G->chars[(u8)CV->member].name[0] != 0 && !flag) {
         c_row_list((s8)(CV->member + 6));
-        key = c_key(0, 7);
+        key = c_nav(1, c_key(0, 7));
         pos = CV->member;
         switch (key) {
         case 0x8001:
@@ -585,8 +585,8 @@ u8 c_party(void)
     c_snd(1);
     flag = 0;
     do {
-        c_row_list((s8)(CV->member + 6));
-        key = c_key(0, 5);
+        c_row_list(CV->bpos ? -1 : (s8)(CV->member + 6));
+        key = c_nav(0, c_key(0, 5));            /* (step N9c) with the mouse off, a white frame on PLAY */
         if (key != 0) {
             switch (key) {
             case KEY_LEFT:

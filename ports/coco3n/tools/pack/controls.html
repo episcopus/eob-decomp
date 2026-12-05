@@ -10,7 +10,7 @@
 @page { size: Letter; margin: 0.4in 0.42in; }
 * { box-sizing: border-box; }
 html { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-body { margin: 0; font: 8.7pt/1.26 "Helvetica Neue", Helvetica, Arial, sans-serif; color: #1d1a16; }
+body { margin: 0; font: 8.3pt/1.22 "Helvetica Neue", Helvetica, Arial, sans-serif; color: #1d1a16; }
 header { display: flex; justify-content: space-between; align-items: flex-end; border-bottom: 2.5pt solid #7a5a2b;
          padding-bottom: 4pt; margin-bottom: 8pt; }
 h1 { font-size: 19pt; line-height: 1.1; margin: 0; font-weight: 600; letter-spacing: 0.2pt; }
@@ -18,12 +18,12 @@ h1 small { display: block; font-size: 10pt; font-weight: 400; color: #5c5247; ma
 .ver { font-size: 8.5pt; color: #5c5247; text-align: right; }
 .cols { display: flex; gap: 0.24in; }
 .col { flex: 1 1 0; min-width: 0; }
-section { break-inside: avoid; margin: 0 0 7pt; }
+section { break-inside: avoid; margin: 0 0 6pt; }
 h2 { font-size: 10.5pt; margin: 0 0 3pt; padding: 2pt 5pt; background: #efe6d6; color: #4a3517; font-weight: 600;
      border-left: 3pt solid #7a5a2b; }
 p.note { margin: 2pt 0 4pt; color: #3d3730; }
 table { width: 100%; border-collapse: collapse; }
-td { vertical-align: top; padding: 1.7pt 0; border-bottom: 0.5pt solid #e3dccf; }
+td { vertical-align: top; padding: 1.3pt 0; border-bottom: 0.5pt solid #e3dccf; }
 tr:last-child td { border-bottom: 0; }
 td.k { width: 35%; padding-right: 6pt; white-space: nowrap; }
 td.k.wrap { white-space: normal; }
@@ -49,6 +49,20 @@ footer { margin-top: 4pt; border-top: 0.8pt solid #c9bda9; padding-top: 4pt; fon
 
 <div class="cols">
 <div class="col">
+<section>
+<h2>Title screen and creating the party</h2>
+<table>
+<tr><td class="k"><kbd>UP</kbd> <kbd>DOWN</kbd>, <kbd>ENTER</kbd></td><td>choose on the title screen</td></tr>
+<tr><td class="k">Any key</td><td>skips the intro</td></tr>
+<tr><td class="k">arrow keys, <kbd>ENTER</kbd></td><td>pick a character's box, then each choice and the face</td></tr>
+<tr><td class="k"><kbd>BREAK</kbd><span class="or">or</span><kbd>B</kbd></td><td>back to the previous choice</td></tr>
+<tr><td class="k"><kbd>R</kbd> <kbd>M</kbd> <kbd>F</kbd> <kbd>K</kbd></td><td>the rolled scores: Reroll, Modify, Faces, Keep</td></tr>
+<tr><td class="k"><kbd>UP</kbd> <kbd>DOWN</kbd> <kbd>LEFT</kbd> <kbd>RIGHT</kbd></td><td>in Modify: pick a score, lower or raise it; <kbd>BREAK</kbd> when done</td></tr>
+<tr><td class="k"><kbd>P</kbd> <kbd>D</kbd> <kbd>O</kbd></td><td>Play (the four made); on a member's page, Delete and OK</td></tr>
+<tr><td class="k">In a name</td><td><kbd>LEFT</kbd> erases, <kbd>SHIFT</kbd><span class="plus">+</span><kbd>LEFT</kbd> and <kbd>RIGHT</kbd> move, <kbd>ENTER</kbd> ends</td></tr>
+</table>
+<p class="note sub">Without a mouse, a white frame shows a button. The arrows move it, and <kbd>DOWN</kbd> from a lower box takes it to PLAY, or to DELETE and OK; <kbd>ENTER</kbd> presses it.</p>
+</section>
 <section>
 <h2>Moving</h2>
 <table>
@@ -79,17 +93,6 @@ footer { margin-top: 4pt; border-top: 0.8pt solid #c9bda9; padding-top: 4pt; fon
 <p class="note sub">The moving keys still work while it is open.</p>
 </section>
 <section>
-<h2>Casting a spell</h2>
-<p class="note">Use the spellbook or holy symbol in a hand (button 2 on the hand, or <kbd>U</kbd> without a mouse). Then:</p>
-<table>
-<tr><td class="k"><kbd>1</kbd> to <kbd>5</kbd></td><td>spell level</td></tr>
-<tr><td class="k"><kbd>,</kbd> <kbd>.</kbd></td><td>previous spell, next spell on the list</td></tr>
-<tr><td class="k"><kbd>SPACE</kbd></td><td>cast the lit spell (on ABORT: close the list)</td></tr>
-<tr><td class="k"><kbd>ALT</kbd><span class="plus">+</span><kbd>1</kbd> to <kbd>6</kbd></td><td>when the game asks for a target: that member</td></tr>
-<tr><td class="k"><kbd>BREAK</kbd></td><td>when the game asks for a target: cancel</td></tr>
-</table>
-</section>
-<section>
 <h2>With a mouse or a joystick</h2>
 <p class="note">In the right joystick port, it moves the pointer. Button 1 is the PC's left button: it takes or puts down an item, and
 works the buttons. Button 2 is the right: on a hand it uses the item (attack, cast), on a name it picks the member up to
@@ -113,6 +116,17 @@ A white frame then shows the hand, or the place in the inventory, that these key
 <p class="note sub">To move an item between places, drop it with <kbd>D</kbd> and take it back with <kbd>G</kbd> where the frame is.</p>
 </section>
 <section>
+<h2>Casting a spell</h2>
+<p class="note">Use the spellbook or holy symbol in a hand (button 2 on the hand, or <kbd>U</kbd> without a mouse). Then:</p>
+<table>
+<tr><td class="k"><kbd>1</kbd> to <kbd>5</kbd></td><td>spell level</td></tr>
+<tr><td class="k"><kbd>,</kbd> <kbd>.</kbd></td><td>previous spell, next spell on the list</td></tr>
+<tr><td class="k"><kbd>SPACE</kbd></td><td>cast the lit spell (on ABORT: close the list)</td></tr>
+<tr><td class="k"><kbd>ALT</kbd><span class="plus">+</span><kbd>1</kbd> to <kbd>6</kbd></td><td>when the game asks for a target: that member</td></tr>
+<tr><td class="k"><kbd>BREAK</kbd></td><td>when the game asks for a target: cancel</td></tr>
+</table>
+</section>
+<section>
 <h2>Camp menus</h2>
 <table>
 <tr><td class="k"><kbd>UP</kbd> <kbd>DOWN</kbd></td><td>light the button above or below</td></tr>
@@ -129,18 +143,6 @@ A white frame then shows the hand, or the place in the inventory, that these key
 <tr><td class="k">Questions</td><td><span class="nw"><kbd>Y</kbd> Yes</span> <span class="nw"><kbd>N</kbd> No</span></td></tr>
 </table>
 <p class="note sub">There is one saved game; a new save replaces it.</p>
-</section>
-<section>
-<h2>Title screen and a new party</h2>
-<table>
-<tr><td class="k"><kbd>UP</kbd> <kbd>DOWN</kbd>, <kbd>ENTER</kbd></td><td>choose on the title screen</td></tr>
-<tr><td class="k">Any key</td><td>skips the intro</td></tr>
-<tr><td class="k">arrow keys, <kbd>ENTER</kbd></td><td>pick a character's place, then each choice</td></tr>
-<tr><td class="k"><kbd>BREAK</kbd><span class="or">or</span><kbd>B</kbd></td><td>back to the previous choice</td></tr>
-<tr><td class="k"><kbd>LEFT</kbd></td><td>in a name: erase the letter before</td></tr>
-<tr><td class="k"><kbd>SHIFT</kbd><span class="plus">+</span><kbd>LEFT</kbd>, <kbd>RIGHT</kbd></td><td>in a name: move back, move on</td></tr>
-<tr><td class="k"><kbd>ENTER</kbd></td><td>the name is done</td></tr>
-</table>
 </section>
 </div>
 </div>
