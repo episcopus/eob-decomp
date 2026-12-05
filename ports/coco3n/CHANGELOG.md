@@ -10,6 +10,13 @@ is added or changed, the third for fixes (`docs/VERSIONING.md`).
 - Controls.pdf in each folder: every key on one page to print, with the camp menus' letters and the spell list's keys.
 - Character creation without a mouse: a white frame on REROLL, MODIFY, FACES and KEEP, on PLAY, and on DELETE and OK on a
   member's page. The arrows move it and ENTER presses it. The buttons' letters work too (R, M, F, K, P, D, O).
+- Reading the Commission and Letter of Marque and the scrolls of text: button 2 on the hand that holds one, or U without a
+  mouse (on a hand, or on any place of the inventory). The text shows over the view, with MORE between pages.
+
+### Fixed
+- A character who joins on the way (Taghor, Dohrum and the others) now brings their own items, experience and status.
+  These were read in the PC's byte order, so the new member held whatever those numbers pointed at, and a wrong item could
+  smear its picture across the screen below the view.
 
 ## 1.1.0 - 2026-12-03
 

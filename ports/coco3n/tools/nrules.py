@@ -74,7 +74,7 @@ GENERATED = ("gdata", "gnames", "gfloor", "gmons", "glevels", "gcombat", "gspell
              "gslots", "gfly", "gburst", "gflash", "gposx", "gkeys", "gwall", "gpanel", "gending", "gtitle", "gchargen", "gchargen2",
              "gsnd")
 # the kernel's addresses the rules' assembly uses (src/rules/rcom.asm)
-KERNEL = ("_card_read", "_card_write", "kserv", "umsg", "kptr", "draw", "irq", "firq", "kspan", "kspoff", "kcamp", "kblk",
+KERNEL = ("_card_read", "_card_write", "kserv", "umsg", "kptr", "draw", "irq", "firq", "kspan", "kspoff", "kcamp", "kblk", "panel",
           "rcall", "slots", "monst", "span", "kfxj", "slotsb", "bmap", "ovl", "mitems", "mlrd", "fxserv")
 SECTIONS = ("code", "rodata", "rwdata", "initgl")
 CALLS = ("LBSR", "JSR")
@@ -1044,11 +1044,16 @@ POOL, POOL_N = 0x7298, 9                        # gCharPool: nine records of 243
 TEXT_SECTORS = 32                               # PANELS.DAT: TEXT.DAT in its first 32 sectors, then the pool
 
 
-def panels_dat() -> bytes:
+def panels_dat(coco: bool = True) -> bytes:
     """(step N7c1) PANELS.DAT, the card's fourteenth file: TEXT.DAT (its offsets' table, then its 51 strings) in its
-    first TEXT_SECTORS sectors, then gCharPool's nine records, which panels.c reads a byte at a time"""
+    first TEXT_SECTORS sectors, then gCharPool's nine records, which panels.c reads a byte at a time (add_member
+    copies one into the state as it is). On the card (coco) each record's fields of two and four bytes are the 6809's
+    order, as tools/nsave.py makes the saved game's (step N9d: they were the PC's, so a member who joined had his
+    items' numbers reversed, copied from wherever those pointed); the host build's copy (gpanel.c g_pdat) keeps the
+    PC's"""
     sys.path.insert(0, str(ROOT / "tools"))
     import nslots
+    import nsave
 
     class L1:
         n = 1
@@ -1056,7 +1061,14 @@ def panels_dat() -> bytes:
     text = nslots.find("TEXT.DAT", L1)
     if len(text) > TEXT_SECTORS * 512:
         raise SystemExit("nrules: TEXT.DAT is %d bytes, more than %d sectors" % (len(text), TEXT_SECTORS))
-    return text.ljust(TEXT_SECTORS * 512, b"\0") + nslots.dg()[POOL:POOL + 243 * POOL_N]
+    pool = bytearray(nslots.dg()[POOL:POOL + nsave.CHAR * POOL_N])
+    if coco:
+        for k in range(POOL_N):
+            for off, w, n in nsave.CHAR_FIELDS:
+                for j in range(n):
+                    a = nsave.CHAR * k + off + w * j
+                    pool[a:a + w] = pool[a:a + w][::-1]
+    return text.ljust(TEXT_SECTORS * 512, b"\0") + bytes(pool)
 
 
 def gpanel() -> str:
@@ -1098,7 +1110,7 @@ def gpanel() -> str:
         if it[2 + 16 * t + 9] & 0x7F == 8:
             bones[t >> 3] |= 1 << (t & 7)
     lst = lambda w: ", ".join(str(x) for x in w)      # noqa: E731
-    dat = panels_dat()
+    dat = panels_dat(coco=False)
     return ("/* gpanel.c: written by tools/nrules.py gdata from the game's files (do not edit, never commit) */\n"
             '#include "rules.h"\n\n'
             + "const u8 g_pstr[%d] = {%s};\n" % (len(blob), lst(blob))

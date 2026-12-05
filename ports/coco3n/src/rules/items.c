@@ -396,8 +396,12 @@ static const char s_notway[] = "This item is not used in this way.\r";
 
 /* UseItemSlot (0BD2:1001): the item in a place used (a right click on a hand). Done here: the refusals and their
    messages, the potions (ApplyItemEffect). Not yet: attacking with a weapon (UseItem, N5e), the spell books and
-   holy symbols, scrolls and wands (N5f), eating with the mouse off (N5b7), UseItemPanel's overlay (N7): for those it
-   returns 1 having done nothing (level D leaves them), else 0 */
+   holy symbols, scrolls and wands (N5f), eating with the mouse off (N5b7); (step N9d) UseItemPanel (ending.c, bank 13,
+   read into $3E by k_camp op 26): for those it returns 1 having done nothing (level D leaves them), else 0 */
+#ifndef RULES_HOST
+static const u8 rovl[1] = {26};
+#endif
+
 u8 r_use_slot(u8 who, u8 slot)
 {
     struct CharRec *rec;
@@ -450,6 +454,19 @@ u8 r_use_slot(u8 who, u8 slot)
         if (*K_IMODE == 0) {
             r_use_wand(who, slot);              /* UseWandItem (0BD2:0EE8) */
         }
+    } else if (cls == 11) {                     /* (step N9d) UseItemPanel: the item's text */
+#ifndef RULES_HOST
+        k_camp(rovl);
+        r_tovl = 2;
+#endif
+        r_read_item((u8)G->items[item].value);
+#ifndef RULES_HOST
+        r_tovl = 0;
+        if (r_tpost) {
+            r_tpost = 0;
+            r_post();
+        }
+#endif
     } else if (cls == 7) {                      /* (step N9b) food, with the mouse off: eaten (EatFood, the cursor's) */
         if (r_mouse_off) {
             r_eat();

@@ -10,7 +10,7 @@
 
         SECTION com_code
         EXPORT  farcall,_k_msg,_k_pointer,_k_items,_k_end,_k_view_now,_r_boot,_r_calib,_k_spell_panel,_k_spell_unpanel,MUL168
-        EXPORT  _k_camp,_k_blocks,_k_mread,_k_fx,_k_clrview,_k_mask,_k_pointer_off,_k_pointer_on,_k_rsec,_k_wsec,_k_pcopy,_r_copy
+        EXPORT  _k_camp,_k_blocks,_k_panel,_k_mread,_k_fx,_k_clrview,_k_mask,_k_pointer_off,_k_pointer_on,_k_rsec,_k_wsec,_k_pcopy,_r_copy
 
 * farcall: X = an entry of a switched bank's head, B = that bank (its physical block). On the stack, the caller's
 * return, then its arguments. The caller's bank and return go to farcall's own stack (R_BSTK), so the callee
@@ -463,6 +463,11 @@ _k_camp ldx     2,s
         ldy     #kcamp
         jmp     kserv
 _k_blocks ldy   #kblk
+        jmp     kserv
+
+* k_panel (step N9d): the screen's right part drawn again now, the party blocks when the inventory is put away
+* (n1.asm panel, which the kernel's loop runs for i_req), through kserv
+_k_panel ldy    #panel
         jmp     kserv
 
 * k_mread(buf) (step N5g): level buf[0]'s monster records and speed pairs (436 bytes) from the card into buf

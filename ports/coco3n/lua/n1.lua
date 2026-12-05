@@ -14,7 +14,8 @@ local keys = os.getenv("N1_KEYS") or
 local fields = {UP = {3, 0x08}, DOWN = {3, 0x10}, LEFT = {3, 0x20}, RIGHT = {3, 0x40}, F1 = {6, 0x20}, F2 = {6, 0x40},
   N = {1, 0x40}, P = {2, 0x01}, SPACE = {3, 0x80}, ENTER = {6, 0x01}, BREAK = {6, 0x04}, R = {2, 0x04},
   M = {1, 0x20}, F = {0, 0x40}, K = {1, 0x08}, A = {0, 0x02}, B = {0, 0x04}, C = {0, 0x08}, D = {0, 0x10},
-  E = {0, 0x20}, G = {0, 0x80}, H = {1, 0x01}, I = {1, 0x02}, O = {1, 0x80}, F1 = {6, 0x20}, F2 = {6, 0x40}}
+  E = {0, 0x20}, G = {0, 0x80}, H = {1, 0x01}, I = {1, 0x02}, O = {1, 0x80}, F1 = {6, 0x20}, F2 = {6, 0x40},
+  S = {2, 0x08}, T = {2, 0x10}, U = {2, 0x20}, W = {2, 0x80}, Z = {3, 0x04}}
 local function field(row, mask)
   for name, f in pairs(m.ioport.ports[":row" .. row].fields) do
     if f.mask == mask and name ~= "Keyboard" then return f end

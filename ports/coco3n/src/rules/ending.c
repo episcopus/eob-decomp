@@ -89,6 +89,50 @@ void r_winner(void)
 #endif
 }
 
+/* (step N9d) UseItemPanel (ovl5:1CDD), UseItemSlot's class 11 (items.c: the Commission and Letter of Marque, the four
+   scrolls of text): the inventory put away at once, the blocks drawn (RestorePortraitPanel: k_panel), and the spell panel (RedrawPartyPanel); the panel as
+   WinnerPanel's, window 12, TEXT.DAT's string `msg` and the MORE box (PrintTableString(msg, 1)); then the screen as
+   it was: what the panel covered below the view from the hidden screen (the PC loads PLAYFLD again), the message window
+   emptied (the same), every member's block drawn again (RedrawCharacters), the view (DrawViewFrame). The host build
+   puts the panels away alone */
+void r_read_item(u8 msg)
+{
+    u8 i;
+
+    if (*K_IMODE != 0) {
+        *K_IMODE = 0;
+        *K_ICUR = 0;
+#ifndef RULES_HOST
+        k_panel();
+#endif
+    }
+    if (r_sp_open) {
+        r_spell_close();
+    }
+#ifndef RULES_HOST
+    *K_CON = 1;
+    p_lba = file_lba(13);
+    p_cur = 0xFFFFFFFFUL;
+    c_panel(0, 0, 0xAF, 0xAE, HILITE, SHADE, FILL);
+    t_col = 0;
+    t_row = 0;
+    t_a1 = 0x0F;
+    print_text(msg, 1);
+    *K_CON = 0;
+    c_copy(0, 0, 0x78, 22, 0xAF - 0x78);        /* (lines 78h to AEh, the view's last and the panel's below it) */
+    c_fill(SHOWN, 0x0C, 8, 179, 279, 196);      /* (as r_panel: the message window as PLAYFLD has it) */
+    c_fill(HIDDEN, 0x0C, 8, 179, 279, 196);
+#else
+    (void)msg;
+#endif
+    for (i = 0; i < 6; i++) {
+        r_redraw(i);
+    }
+#ifndef RULES_HOST
+    *K_VIEWDIRTY = 1;
+#endif
+}
+
 /* EndingAnimation (ovl5:17C8, CallOverlayOp 9): the pointer off; XDEATH1's six frames then XDEATH2's four over them, 4
    ticks each; the view as they left it saved (gSaveRectFromPage: here to the hidden screen); XDEATH3's frame sliding
    down over it, from line 8, nineteen steps of 2 ticks (the PC draws each on page 2 and copies the view to the screen;

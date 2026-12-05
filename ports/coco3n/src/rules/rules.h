@@ -419,6 +419,7 @@ void r_wait1(void);
    screen on view, 2 the hidden one (the PC's pages 0 and 2); colours are VGA's */
 u8 k_camp(const u8 *blk);
 void k_blocks(void);
+void k_panel(void);
 
 /* (step N5h) fly.c (bank 3) and gfly.c (tools/nrules.py gdata): the things in flight posted for the view (r_fpost),
    DrawSlotProjectiles' tables (gProjectileDrawOrder, gViewRelativePos, gProjectileX, gProjectileY, gViewSlotRow,
@@ -593,6 +594,7 @@ extern const u8 g_pdat[];
    ShutdownGame (r_quit); gending.c's strings (tools/nrules.py gending) */
 void r_ending(void);
 void r_winner(void);
+void r_read_item(u8 msg);
 extern const u8 g_estr[];
 extern const u8 g_estr_at[];
 void r_remove_member(u8 who);
