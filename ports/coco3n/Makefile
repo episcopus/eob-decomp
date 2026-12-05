@@ -2,7 +2,7 @@
 PY := ../../.venv/bin/python -W ignore
 
 # make with no target: help
-.PHONY: help n1 n1-check n1-play n1-card n1-card-check sdc sdc-check dist dist-build changelog-check release-dry bake-check viewref palette
+.PHONY: help n1 n1-check n1-play n1-card n1-card-check sdc sdc-check dist dist-build changelog-check release-dry bake-check viewref palette handout
 
 help:
 	@echo "make n1          bake level 1, assemble, the boot disk and the card (build/n1)"
@@ -20,6 +20,7 @@ help:
 	@echo "make dist-build  build/dist again, the version as it is;  make changelog-check;  make release-dry"
 	@echo "make bake-check [N=1]  the baked tables against the decomp's view model, walls and decorations, every cell and facing"
 	@echo "make viewref     the view model against the host port's walk playtest screenshots"
+	@echo "make handout     the keyboard controls on one page: build/handout/EOB-CoCo3-Controls.pdf"
 	@echo "make palette [N=1]  level N's two palettes (docs/PLAN.md 4.1): the play screen beside the VGA's, and the errors"
 
 n1:
@@ -65,6 +66,9 @@ bake-check:
 
 viewref:
 	$(PY) tools/viewref.py 1 ../../build/port/playtest/walk/*.png ../../build/port/playtest/door-lever/0[1-9]*.png --all --slots --out build/n1/viewref
+
+handout:
+	scripts/handout.sh
 
 N ?= 1
 palette:
