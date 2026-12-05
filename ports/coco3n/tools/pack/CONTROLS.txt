@@ -19,3 +19,4 @@ Controls
     M                 what is straight ahead, as SPACE
   Any key             skips the intro
   Save and load are in the camp's Game Options. There is one saved game; a new save replaces it.
+  Controls.pdf, beside this file, has every key on one page to print, the camp menus' letters and the spell list's too.

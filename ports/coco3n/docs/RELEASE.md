@@ -17,8 +17,8 @@ Run both checks again with `MACHINE=coco3h` (MAME's 6309). `make dist` ends with
 this repository, the party's names and ROMs must be in no file. Commit `VERSION` and `CHANGELOG.md` on their own:
 `coco3n: release X.Y.Z`.
 
-`build/dist` holds `01-coco-sdc` and `02-xroar`, each with its README, changelog, licences and the GPL's text; `SHA256SUMS`
-covers them all. The SuperIDE card has the owner's offsets built in, so it is made from the source (`docs/CARD.md`).
+`build/dist` holds `01-coco-sdc` and `02-xroar`, each with its README, changelog, licences, the GPL's text and
+`Controls.pdf` (`make handout`: node Playwright's Chromium, as the whitepaper's PDF); `SHA256SUMS` covers them all. The SuperIDE card has the owner's offsets built in, so it is made from the source (`docs/CARD.md`).
 
 ## 2. Before the day
 

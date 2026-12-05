@@ -6,6 +6,9 @@ is added or changed, the third for fixes (`docs/VERSIONING.md`).
 
 ## Unreleased
 
+### Added
+- Controls.pdf in each folder: every key on one page to print, with the camp menus' letters and the spell list's keys.
+
 ## 1.1.0 - 2026-12-03
 
 ### Added
