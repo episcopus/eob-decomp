@@ -692,18 +692,20 @@ mfit    ldd     mi_ent
         rts
 
 * pbtn: B = the presses, the buttons newly down since the last look (ptick's, src/kern/ptr.asm, or irq's), which
-* p_btn keeps (bit 0 button 1, PA0; bit 1 button 2, PA2: low when down, every column high); the keyboard's column
-* given back (the main code may be between its write and its read)
+* p_btn keeps (bit 0 the left: the right port's button 1, PA0; bit 1 the right: its button 2, PA2, or (after the host's
+* play of 1.1.0, a one-button stick in each port) either button of the left port, PA1 and PA3; low when down, every
+* column high); the keyboard's column given back (the main code may be between its write and its read)
 pbtn    lda     $FF02
         ldb     #$FF
         stb     $FF02
         ldb     $FF00
         sta     $FF02
         comb
-        andb    #$05
-        bitb    #$04
+        andb    #$0F
+        bitb    #$0E
         beq     @b1
-        eorb    #$06                    PA2 to bit 1
+        andb    #$01                    PA1, PA2, PA3 to bit 1
+        orb     #$02
 @b1     lda     p_btn
         stb     p_btn
         coma

@@ -1,5 +1,6 @@
 Controls
   Mouse or joystick   in the right port: it moves the pointer. Button 1 is the PC's left button, button 2 its right.
+                      With a one-button joystick, the button of a second joystick in the left port is the right.
   UP, DOWN            forward, back
   LEFT, RIGHT         step sideways
   F1, F2              turn left, turn right

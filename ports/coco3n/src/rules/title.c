@@ -160,7 +160,7 @@ u16 t_key(void)
 void t_flush(void)
 {
     t_scan();
-    TV->pbtn = (u8)(~PIA0A & 0x05);             /* (t_scan leaves every column high) */
+    TV->pbtn = (u8)(~PIA0A & 0x0F);             /* (t_scan leaves every column high) */
 }
 
 /* a key or a press (WaitGameKey), "T2" for the harness while it waits (once the pointer is shown) */

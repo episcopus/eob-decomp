@@ -14,6 +14,9 @@ is added or changed, the third for fixes (`docs/VERSIONING.md`).
   mouse (on a hand, or on any place of the inventory). The text shows over the view, with MORE between pages.
 
 ### Fixed
+- The right button with one-button joysticks: the button of a joystick in the left port now works as the right button
+  (use an item in a hand, pick up a member to move), with the joystick in the right port moving the pointer. It did
+  nothing before, as only the right port's two buttons were read.
 - A character who joins on the way (Taghor, Dohrum and the others) now brings their own items, experience and status.
   These were read in the PC's byte order, so the new member held whatever those numbers pointed at, and a wrong item could
   smear its picture across the screen below the view.

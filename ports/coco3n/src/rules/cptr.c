@@ -203,8 +203,9 @@ u16 c_pointer(void)
     }
     MMU5 = m5;
     MMU6 = m6;
-    *(u8 *)0xFF02 = 0xFF;                       /* the buttons: every column high, button 1 PA0, button 2 PA2 */
-    b = (u8)(~*(u8 *)0xFF00 & 0x05);
+    *(u8 *)0xFF02 = 0xFF;                       /* the buttons: every column high, the right port's button 1 PA0 (the
+                                                   left), its button 2 PA2 or the left port's PA1 and PA3 (the right) */
+    b = (u8)(~*(u8 *)0xFF00 & 0x0F);
     nw = (u8)(b & ~TV->pbtn);
     TV->pbtn = b;
     if (nw == 0) {

@@ -856,7 +856,7 @@ end
 -- N1_PLAY (investigations of the host's play notes): after the first view, with the game clock running, actions in turn:
 -- "m:cell:dir:hex" level 1's 30 monsters (hex, N1_MONSAT) and the party put on cell facing dir (as N1_MONS);
 -- "c:jx,jy,b" the stick there, then button b (1 the left, 2 the right) pressed for 0.05 s, b 0 only moved;
--- "q:b" button b pressed for 0.05 s at once (the stick left as it is); "p:cell:dir" the party put there; "k:NAME" a key (fields) pressed for 0.05 s ("k:NAME:s" for s); "f:i" the rules' monster i on the cell in front; "o:addr:hex" bytes poked; "w:s" s seconds, a snapshot every
+-- "q:b" button b pressed for 0.05 s at once (the stick left as it is; "q:Lb" the left port's, "q:b:s" held s seconds); "p:cell:dir" the party put there; "k:NAME" a key (fields) pressed for 0.05 s ("k:NAME:s" for s); "f:i" the rules' monster i on the cell in front; "o:addr:hex" bytes poked; "w:s" s seconds, a snapshot every
 -- N1_PLAYSTEP (0.1) s: PNNNN.png in N1_OUT, each logged in play.txt with the time, K_SMODE and the members' hit points
 -- ($C600 on: no; the kernel's party table at $1700, 33 bytes a member, the HP word at +4: logged raw). Then MAME exits
 if os.getenv("N1_PLAY") then
@@ -901,8 +901,9 @@ if os.getenv("N1_PLAY") then
         f:set_value(1); emu.wait(0.05); f:clear_value()
       end
     elseif kind == "q" then                   -- "q:b": button b pressed for 0.05 s where the pointer is, at once
-      local f = m.ioport.ports[":joystick_buttons"].fields["Right Button " .. rest]
-      f:set_value(1); emu.wait(0.05); f:clear_value()
+      local side, nb, hs = rest:match("^(L?)(%d):?([%d.]*)$")   -- ("q:Lb" the left port's button b; ":s" held s seconds)
+      local f = m.ioport.ports[":joystick_buttons"].fields[(side == "L" and "Left" or "Right") .. " Button " .. nb]
+      f:set_value(1); emu.wait(tonumber(hs) or 0.05); f:clear_value()
     elseif kind == "k" then                   -- "k:NAME" or "k:NAME:s": held s seconds (0.05)
       local nm, hs = rest:match("^(%w+):?([%d.]*)$")
       local f = field(fields[nm][1], fields[nm][2])
