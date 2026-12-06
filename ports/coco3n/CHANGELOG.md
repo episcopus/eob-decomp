@@ -6,6 +6,8 @@ is added or changed, the third for fixes (`docs/VERSIONING.md`).
 
 ## Unreleased
 
+## 1.3.0 - 2026-12-05
+
 ### Added
 - The title screen shows the version and the port's author, above the picture in the menu's letters.
 
