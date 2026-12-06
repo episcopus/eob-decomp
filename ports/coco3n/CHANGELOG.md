@@ -6,23 +6,22 @@ is added or changed, the third for fixes (`docs/VERSIONING.md`).
 
 ## Unreleased
 
+## 1.2.0 - 2026-12-05
+
 ### Added
 - Controls.pdf in each folder: every key on one page to print, with the camp menus' letters and the spell list's keys.
-- Character creation without a mouse: a white frame on REROLL, MODIFY, FACES and KEEP, on PLAY, and on DELETE and OK on a
-  member's page. The arrows move it and ENTER presses it. The buttons' letters work too (R, M, F, K, P, D, O).
-- Reading the Commission and Letter of Marque and the scrolls of text: button 2 on the hand that holds one, or U without a
-  mouse (on a hand, or on any place of the inventory). The text shows over the view, with MORE between pages.
+- Character creation without a mouse: a white frame on REROLL, MODIFY, FACES and KEEP, on PLAY, and on DELETE and OK on a member's page. The arrows
+  move it and ENTER presses it. The buttons' letters work too (R, M, F, K, P, D, O).
+- Reading the Commission and Letter of Marque and the scrolls of text: button 2 on the hand that holds one, or U without a mouse (on a hand, or on any
+  place of the inventory). The text shows over the view, with MORE between pages.
 
 ### Fixed
-- The right button with one-button joysticks: the button of a joystick in the left port now works as the right button
-  (use an item in a hand, pick up a member to move), with the joystick in the right port moving the pointer. It did
-  nothing before, as only the right port's two buttons were read.
-- A character who joins on the way (Taghor, Dohrum and the others) now brings their own items, experience and status.
-  These were read in the PC's byte order, so the new member held whatever those numbers pointed at, and a wrong item could
-  smear its picture across the screen below the view.
-- Keys pressed while the game is busy (a step being drawn, a door opening, a spell's flight, a monster's turn) are no
-  longer lost: the game notes every key as it goes down and takes them in order, as the PC's keyboard buffer does. Three
-  quick taps of an arrow take three steps.
+- The right button with one-button joysticks: the button of a joystick in the left port now works as the right button (use an item in a hand, pick up
+  a member to move), with the joystick in the right port moving the pointer. It did nothing before, as only the right port's two buttons were read.
+- A character who joins on the way (Taghor, Dohrum and the others) now brings their own items, experience and status. These were read in the PC's byte
+  order, so the new member held whatever those numbers pointed at, and a wrong item could smear its picture across the screen below the view.
+- Keys pressed while the game is busy (a step being drawn, a door opening, a spell's flight, a monster's turn) are no longer lost: the game notes
+  every key as it goes down and takes them in order, as the PC's keyboard buffer does. Three quick taps of an arrow take three steps.
 
 ## 1.1.0 - 2026-12-03
 
