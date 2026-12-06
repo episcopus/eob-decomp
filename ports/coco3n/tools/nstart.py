@@ -41,6 +41,15 @@ PANEL6 = (0, 0, 21, 3, 0, 15, 6)        # gPanels[6]: x, y, width, height, sel, 
 OPTIONS = (b"LOAD GAME IN PROGRESS\r", b"START A NEW PARTY\r", b"EXIT TO DOS\r")   # gOptionNames (ds:65DE)
 UNABLE = b"Unable to load your saved game!"
 SHADOW = 0x0C                           # DrawShadowText's (082C:0898)
+CREDIT_C = 0x0F                         # (after the host's play of 1.2.0) the port's line: the menu's colour A, its shadow
+
+
+def credit() -> bytes:
+    """the port's line on the title (a DEVIATION, as the poolrad port's credits): the version (VERSION) and who ported
+    it, centred on lines 0 to 7, the only band of eight free across the screen (the picture from line 8, the menu's
+    frame to line 194): src/rules/title.c draws it with tools/nrules.py's g_credit"""
+    v = (HERE.parent / "VERSION").read_text().strip()
+    return b"Version %s - CoCo port by episcopus" % v.encode()
 SCREEN_SECTOR = 1
 
 
@@ -117,6 +126,7 @@ def menu_page(sel: int, unable: bool = False) -> nui.Page:
     pg = nui.Page(bytes(pg0.pix), nui.KIND_PICTURE)
     left, top = REGION6[0], REGION6[1]
     f = nui.font8()
+    shadow_text(pg, credit(), 160 - 4 * len(credit()), 0, CREDIT_C)
     if unable:
         nui.text(pg, f, b"Unable to load your ", left * 8, top, REGION6[4], 0)
         nui.text(pg, f, b"saved game!", left * 8, top + 8, REGION6[4], 0)

@@ -2310,6 +2310,21 @@ The full check on the 6809 and the 6309 (562 and 558 snapshots, 267 clicks by th
 snapshot the model's, the scripts on the twelve levels the host build's. The controls (`CONTROLS.txt`, the handout,
 still one page) say it.
 
+### 4.17 The title's credit (N9g, 2026-12-05)
+
+the host asked, after playing 1.2.0 on his CoCo, for the version and the port's author on the title screen in the menu's
+letters, as the poolrad port's credits name them. It is a DEVIATION from the PC's screen: `Version X.Y.Z - CoCo port
+by episcopus`, centred in the menu's style (DrawShadowText, colour A 0Fh, the shadow 0Ch) on lines 0 to 7. Below the
+menu there is no room: its outer frame runs to line 194, leaving five lines, and the 8 by 8 font needs seven; lines 0
+to 7, above the picture's frame (from line 8), are the only band of eight free across the screen (the glyphs use their
+rows 0 to 6, the shadow row 7). `tools/nstart.py credit` makes the text from `VERSION`; `tools/nrules.py` writes it
+into `gtitle.c` as `g_credit` (bank 14, 188 bytes left); `title.c t_title` draws it each time the title's picture is
+read, and the model (`nstart.py menu_page`) has it, so every title shot the check takes proves it.
+
+Proof. The full check on the 6809 and the 6309: the 14 title shots (the menu each way, the M key, the pointer, the
+message of a load with no saved game) the model's to the pixel, every other snapshot the model's, the scripts on the
+twelve levels the host build's.
+
 ## 5. How each piece is proven
 
 The project's rule holds here: evidence or it did not happen, and tools write the verdicts.
@@ -2335,7 +2350,7 @@ The project's rule holds here: evidence or it did not happen, and tools write th
 | N6 | the level scripts (Westwood's bytecode, 26 opcodes), timers, level state | the scripts' effects equal the decomp's on every level. Done (2026-11-28): N6a to N6d (section 4.6) |
 | N7 | camp, rest, saves (native; a host tool imports a PC `EOBDATA.SAV`), character generation | a save from the PC loads and plays the same. Section 4.7's steps: N7a done, the camp's Game Options (Save Game, Load Game, Drop Character, Quit Game); N7b done, Scribe Scrolls; N7c0 done, the harness's checks to a card overlay; N7c1 done, the event panels' rules; N7c2 done, the NPC pictures; N7c3 done, the faces from the card; N7c4a done, the portals' animation; N7c4b done, the ending; N7d1 done, the title; N7d2a done, character creation's pickers; N7d2b done, a member made; N7d3 done, the new game; N7d4 done, the pointer on the start's screens; N7e done, the exit test (a PC save loads and plays the same on the CoCo, the CoCo's save loads in the PC's game: `tools/nexit.py`). N7 is done (2026-11-30) |
 | N8 | sound (the speaker effects on the DAC, `../coco3/docs/SOUND-STUDY.md`), the intro and the ending (cold, packed) | listened to by the host. Section 4.8's steps: N8a done, the dungeon's sound (the speaker's songs, the timer shared with the split, the game's calls); N8b done, character creation's music and clicks (the Tandy design mixed on the DAC); N8c done, the intro (INTRO.EXE's calls replayed, its Tandy sound with the noise). N8d done, the AdLib's own music in the intro and character creation, listened to by the host on the CoCo 3 (2026-12-02). After his first play: the start's screen and the 6309's native mode and patches (section 4.9) |
-| N9 | real hardware: HDB-DOS on the SuperIDE, XRoar's and the CoCo's GIME revisions | played on the host's CoCo 3. N9a done: the card beside HDB-DOS (section 4.10, `docs/CARD.md`). N9b done: play without a mouse, the members changing places (section 4.12). N9c done: character creation's buttons from the keyboard (section 4.13). N9d done: reading an item's text; the NPC pool in the 6809's order (section 4.14). N9e done: the keyboard's queue (section 4.15). N9f done: a joystick in the left port as the right button (section 4.16) |
+| N9 | real hardware: HDB-DOS on the SuperIDE, XRoar's and the CoCo's GIME revisions | played on the host's CoCo 3. N9a done: the card beside HDB-DOS (section 4.10, `docs/CARD.md`). N9b done: play without a mouse, the members changing places (section 4.12). N9c done: character creation's buttons from the keyboard (section 4.13). N9d done: reading an item's text; the NPC pool in the 6809's order (section 4.14). N9e done: the keyboard's queue (section 4.15). N9f done: a joystick in the left port as the right button (section 4.16). N9g done: the version and the port's author on the title (section 4.17) |
 | 1.0 | the first release: the CoCo SDC and XRoar builds, the version, the repository ready to publish (section 4.11, `docs/RELEASE.md`) | published with the port video |
 
 ## 7. What carries over from ports/coco3, and what does not

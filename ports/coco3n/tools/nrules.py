@@ -1193,6 +1193,8 @@ def gtitle() -> str:
         x, y, w, h, sel, a, b = struct.unpack_from("<7h", dg, 0x017F + 16 * k)
         panels += [x, y, w, h, sel, a, b]
     lst = lambda w: ", ".join(str(x) for x in w)      # noqa: E731
+    import nstart
+    credit = nstart.credit()                            # (after 1.2.0) the port's line, title.c t_title
     return ("/* gtitle.c: written by tools/nrules.py gdata from the game's files (do not edit, never commit) */\n"
             '#include "rules.h"\n\n'
             + "const u8 g_tstr[%d] = {%s};\n" % (len(blob), lst(blob))
@@ -1200,7 +1202,8 @@ def gtitle() -> str:
             + "const u8 g_font8[%d] = {%s};\n" % (len(font), lst(font))
             + "const u8 g_font6[%d] = {%s};\n" % (len(font6), lst(font6))
             + "const u8 g_tkeys[64] = {%s};\n" % lst(keys)
-            + "const u8 g_tpanels[56] = {%s};\n" % lst(panels))
+            + "const u8 g_tpanels[56] = {%s};\n" % lst(panels)
+            + "const char g_credit[%d] = {%s};\n" % (len(credit) + 1, lst(credit + b"\0")))
 
 
 def gchargen() -> str:

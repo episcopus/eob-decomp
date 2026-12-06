@@ -14,6 +14,7 @@
 extern const u8 g_tstr[];
 extern const u16 g_tstr_at[];
 extern const u8 g_font8[];
+extern const char g_credit[];                   /* (after 1.2.0) the port's line (tools/nstart.py credit) */
 void t_gtab(void);
 void t_glyphs(u8 *q, const char *s, u8 n, const u8 *frow, u8 gw, u8 odd, u8 pat, u8 bpat, u8 setm, u8 backm);
 extern const u8 g_font6[];
@@ -699,6 +700,12 @@ u8 t_title(void)
         if (!t_screen()) {
             return 0;
         }
+        for (i = 0; g_credit[i] != 0; i++) {    /* (after the host's play of 1.2.0) the version and the port's author, a
+                                                   DEVIATION as the poolrad port's credits: centred in the menu's
+                                                   style on lines 0 to 7, the only band of eight free across the
+                                                   screen (tools/nstart.py credit) */
+        }
+        t_shadow(g_credit, (s16)(160 - 4 * (s16)i), 0, 15);
         for (;;) {
             t_clear6();
             t_options(6, R6_LEFT, R6_TOP, TS_LOAD, 0xFFFF);
