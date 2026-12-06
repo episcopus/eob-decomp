@@ -6,6 +6,9 @@ is added or changed, the third for fixes (`docs/VERSIONING.md`).
 
 ## Unreleased
 
+### Fixed
+- XRoar: Play.command and Play.bat say the CoCo 3 ROM is missing, and where to put it, instead of starting XRoar on a black screen.
+
 ## 1.3.0 - 2026-12-05
 
 ### Added
