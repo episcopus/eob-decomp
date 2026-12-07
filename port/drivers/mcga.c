@@ -102,6 +102,16 @@ static u32 mcga_LinkDriver(const u8 *arg, tc_regs *r)
             dx = tc_ld_u16(TC_MKFP(es, di));
             di = (u16)(di + 4u);
             if (dx == 0) {
+#ifdef TC_BANKED                                /* the harness reads where the walk stopped (scripts/c7run.sh) */
+                *(volatile u8 *)0x0160 = (u8)(di >> 8);
+                *(volatile u8 *)0x0161 = (u8)di;
+                *(volatile u8 *)0x0162 = (u8)(cx >> 8);
+                *(volatile u8 *)0x0163 = (u8)cx;
+                *(volatile u8 *)0x0164 = (u8)(si >> 8);
+                *(volatile u8 *)0x0165 = (u8)si;
+                *(volatile u8 *)0x0166 = (u8)(es >> 8);
+                *(volatile u8 *)0x0167 = (u8)es;
+#endif
                 r->flags = TC_FLAG_CF;          /* an export the driver does not have */
                 return 0;
             }
@@ -128,10 +138,15 @@ static u32 mcga_CopyPage(const u8 *arg, tc_regs *r)
 /* MCGA.OVL 0693 (export 4, gClearPage): fills the draw page with colour 0 */
 static u32 mcga_ClearPage(const u8 *arg, tc_regs *r)
 {
-    u16 es = mcga_DrawPageSeg(), di = 0, cx;
+    u16 es = mcga_DrawPageSeg(), di = 0, cx = PAGE_WORDS;
     (void)arg;
     (void)r;
-    for (cx = PAGE_WORDS; cx != 0; cx--) {
+#ifdef X86_RUNS
+    if (x86_run_stos(es, 0, (u16)(PAGE_WORDS * 2u), 0, 0)) {      /* the page at once: blocks, or the screen's run */
+        return 0;
+    }
+#endif
+    for (; cx != 0; cx--) {
         x86_stosw(es, &di, 0);
     }
     return 0;
@@ -146,7 +161,7 @@ static u32 mcga_GetPixel(const u8 *arg, tc_regs *r)
     if (y < 0 || y >= (s16)SCREEN_HEIGHT || x < 0 || x >= (s16)SCREEN_WIDTH) {
         return 0;
     }
-    return tc_ld_u8(TC_MKFP(mcga_DrawPageSeg(), (u16)(row_offset((u16)y) + (u16)x)));
+    return x86_ld8(mcga_DrawPageSeg(), (u16)(row_offset((u16)y) + (u16)x));
 }
 
 /* MCGA.OVL 15DA (export 22, gPutPixel): PutPixel(x, y, colour) sets a pixel of the draw page; off the
@@ -158,7 +173,7 @@ static u32 mcga_PutPixel(const u8 *arg, tc_regs *r)
     if (y < 0 || y >= (s16)SCREEN_HEIGHT || x < 0 || x >= (s16)SCREEN_WIDTH) {
         return 0;
     }
-    tc_st_u8(TC_MKFP(mcga_DrawPageSeg(), (u16)(row_offset((u16)y) + (u16)x)), (u8)arg_word(arg, 10));
+    x86_st8(mcga_DrawPageSeg(), (u16)(row_offset((u16)y) + (u16)x), (u8)arg_word(arg, 10));
     return 0;
 }
 
@@ -250,6 +265,21 @@ static u32 mcga_SetPalette(const u8 *arg, tc_regs *r)
     v.es = TC_SEG(arg_far(arg, 6));
     v.ds = tc_ds;
     x86_int(0x10, &v);
+#ifdef TC_SCREEN4
+#ifdef TC_COCO
+    scr4_palette(0);                            /* the set of the DAC the video BIOS holds (engine/palib.c): no 768 bytes on S */
+#else
+    {
+        u8 dac[768];
+        u16 i;
+        farptr t = arg_far(arg, 6);
+        for (i = 0; i < 768u; i++) {
+            dac[i] = (u8)(tc_ld_u8(tc_fp_add(t, i)) & 0x3Fu);
+        }
+        scr4_palette(dac);                      /* the set of this palette (drivers/scr4.h) */
+    }
+#endif
+#endif
     return 0;
 }
 
@@ -271,7 +301,11 @@ static u32 mcga_SaveRectSize(const u8 *arg, tc_regs *r)
     if (rows > (s16)SCREEN_HEIGHT) {
         rows = SCREEN_HEIGHT;
     }
+#if defined(TC_SCREEN4) && !defined(TC_SCREEN4_VERIFY)
+    return (u16)((u16)((u16)cols * (u16)rows) << 2);        /* nibbles: half the bytes (scr4.h) */
+#else
     return (u16)((u16)((u16)cols * (u16)rows) << 3);
+#endif
 }
 
 /* MCGA.OVL 277B (export 35, gSetRemapTable): SetRemapTable(void far *colours) copies 16 colours into
@@ -307,6 +341,7 @@ const tc_driver_routine mcga_core_routines[] = {
 };
 const unsigned mcga_core_count = sizeof mcga_core_routines / sizeof mcga_core_routines[0];
 
+#ifndef TC_BANKED
 static const struct {
     const tc_driver_routine *t;
     const unsigned *n;
@@ -340,3 +375,23 @@ void mcga_register(u16 seg)
         tc_code_register_args(TC_MKFP(seg, d->off), d->fn, d->name);
     }
 }
+#else
+/* the banked game (step C7a): each file of the driver registers its own table */
+void mcga_rect_register(u16 seg);
+void mcga_cell_register(u16 seg);
+void mcga_shape_register(u16 seg);
+void mcga_mask_register(u16 seg);
+
+void mcga_register(u16 seg)
+{
+    unsigned i;
+    mcga_cs = seg;
+    for (i = 0; i < mcga_core_count; i++) {
+        tc_code_register_args(TC_MKFP(seg, mcga_core_routines[i].off), mcga_core_routines[i].fn, mcga_core_routines[i].name);
+    }
+    mcga_rect_register(seg);
+    mcga_cell_register(seg);
+    mcga_shape_register(seg);
+    mcga_mask_register(seg);
+}
+#endif

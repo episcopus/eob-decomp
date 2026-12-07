@@ -26,8 +26,8 @@
 #define G_RIGHT_MASK 0x2042u
 #define G_BIT_MASK_TABLE 0x2046u    /* 24 words: the mask set of each width, 1 to 24 */
 
-#define LD8(seg, off) tc_ld_u8(TC_MKFP((seg), (u16)(off)))
-#define ST8(seg, off, v) tc_st_u8(TC_MKFP((seg), (u16)(off)), (u8)(v))
+#define LD8(seg, off) x86_ld8((seg), (u16)(off))
+#define ST8(seg, off, v) x86_st8((seg), (u16)(off), (u8)(v))
 #define MOVSW(ds, si, es, di) x86_stosw((es), (di), x86_lodsw((ds), (si)))
 
 /* the page number gDrawPage holds, as `lodsw` and `and ax,1Fh` read it through cs:gDrawPagePtr */
@@ -38,13 +38,32 @@ static u16 draw_page_number(void)
 
 /* ---- the saved rectangles -------------------------------------------------------------------------- */
 
+/* the 8-bit copy of a saved rectangle back to a page: di is the column in pixels, dx the line, bx the
+   columns, cx the lines, all clamped (RestoreRectBody) */
+static void restore_8bit(const u8 *arg, u16 page, u16 di, u16 dx, u16 bx, u16 cx)
+{
+    u16 ax, es, ds, si;
+    di = (u16)(di + row_offset(dx));
+    dx = cx;
+    bx = (u16)(bx << 2);
+    es = mcga_PageSeg(page);
+    si = arg_word(arg, 14);
+    ds = arg_word(arg, 16);
+    ax = (u16)((u16)(SCREEN_WIDTH / 2u - bx) << 1);
+    do {
+        cx = bx;
+        x86_rep_movsw(ds, &si, es, &di, &cx);
+        di = (u16)(di + ax);
+    } while (--dx != 0);
+}
+
 /* MCGA.OVL 0543 (RestoreRectBody, inside RestoreRect): the body RestoreRect and RestoreRectToPage share,
    with the page number their [bp-2] holds. The column is clamped to 0 to 39 and the line to 0 to 199
    (signed); cols to 40 and rows to 200 (unsigned, so a negative count is the most); a count of 0 draws
    nothing. QUIRK 0588: the `js` after `or bx,bx` is never taken, bx being at most 40 there. */
 static void RestoreRectBody(const u8 *arg, u16 page)
 {
-    u16 di = arg_word(arg, 6), dx, bx, cx, ax, es, ds, si;
+    u16 di = arg_word(arg, 6), dx, bx, cx;
     if ((s16)di < 0) {
         di = 0;
     }
@@ -73,18 +92,25 @@ static void RestoreRectBody(const u8 *arg, u16 page)
     if (cx == 0) {
         return;
     }
-    di = (u16)(di + row_offset(dx));
-    dx = cx;
-    bx = (u16)(bx << 2);
-    es = mcga_PageSeg(page);
-    si = arg_word(arg, 14);
-    ds = arg_word(arg, 16);
-    ax = (u16)((u16)(SCREEN_WIDTH / 2u - bx) << 1);
-    do {
-        cx = bx;
-        x86_rep_movsw(ds, &si, es, &di, &cx);
-        di = (u16)(di + ax);
-    } while (--dx != 0);
+#ifdef TC_SCREEN4
+    {
+        u16 col = (u16)(di >> 3), y = dx, cols = bx, rows = cx, bseg = arg_word(arg, 16), boff = arg_word(arg, 14);
+        if (mcga_PageSeg(page) == SCR4_SEG) {       /* the saved nibbles back to the screen */
+#ifdef TC_SCREEN4_VERIFY
+            scr4_suspend = 1;
+            restore_8bit(arg, page, di, dx, bx, cx);
+            scr4_suspend = 0;
+#endif
+            scr4_restore(col, y, cols, rows, bseg, boff);
+            return;
+        }
+#ifndef TC_SCREEN4_VERIFY
+        scr4_restore_to_page(col, y, cols, rows, bseg, boff, mcga_PageSeg(page));   /* a page of indices */
+        return;
+#endif
+    }
+#endif
+    restore_8bit(arg, page, di, dx, bx, cx);
 }
 
 /* MCGA.OVL 0516 (export 1, gRestoreRectToPage): RestoreRect onto the page gDrawPage names (AND 1Fh)
@@ -143,6 +169,29 @@ static u16 SaveRectBody(const u8 *arg, u16 page)
     }
     di = di0 = arg_word(arg, 14);
     es = arg_word(arg, 16);
+#ifdef TC_SCREEN4
+    if (mcga_PageSeg(page) == SCR4_SEG) {           /* the screen's nibbles, saved as nibbles */
+        u16 col = (u16)(si >> 3), y = dx, cols = bx, rows = cx;
+#ifdef TC_SCREEN4_VERIFY
+        u16 n8;
+        si = (u16)(si + row_offset(dx));
+        dx = cx;
+        bx = (u16)(bx << 2);
+        ds = SCR4_SEG;
+        ax = (u16)((u16)(SCREEN_WIDTH / 2u - bx) << 1);
+        do {
+            cx = bx;
+            x86_rep_movsw(ds, &si, es, &di, &cx);
+            si = (u16)(si + ax);
+        } while (--dx != 0);
+        n8 = (u16)(di - di0);
+        scr4_save(col, y, cols, rows, es, di0);     /* the nibbles beside the buffer's indices */
+        return n8;
+#else
+        return scr4_save(col, y, cols, rows, es, di0);
+#endif
+    }
+#endif
     si = (u16)(si + row_offset(dx));
     dx = cx;
     bx = (u16)(bx << 2);
@@ -237,6 +286,37 @@ static u32 CopyRegion(const u8 *arg, tc_regs *r)
         return 0;
     }
     bx = (u16)((u16)(SCREEN_WIDTH / 2u - dx) << 1);
+#ifdef TC_SCREEN4
+    /* the rectangle whole inside the screen: nibbles move as nibbles (a screen to the screen) or turn into
+       indices (the screen to another page); a cut or wrapping copy goes the way of the 8-bit routine */
+    if ((ds == SCR4_SEG || es == SCR4_SEG) && ax != 0 && si < SCR4_PIXELS && di < SCR4_PIXELS
+        && si / SCREEN_WIDTH + ax <= SCREEN_HEIGHT && di / SCREEN_WIDTH + ax <= SCREEN_HEIGHT
+        && (si % SCREEN_WIDTH) / 8u + dx / 4u <= SCREEN_COLS && (di % SCREEN_WIDTH) / 8u + dx / 4u <= SCREEN_COLS) {
+        u16 sx = (u16)((si % SCREEN_WIDTH) / 8u), sy = (u16)(si / SCREEN_WIDTH), cols = (u16)(dx / 4u);
+        u16 tx = (u16)((di % SCREEN_WIDTH) / 8u), ty = (u16)(di / SCREEN_WIDTH);
+        if (ds == SCR4_SEG && es == SCR4_SEG) {
+#ifdef TC_SCREEN4_VERIFY
+            u16 si8 = si, di8 = di, ax8 = ax;
+            scr4_suspend = 1;
+            do {
+                cx = dx;
+                x86_rep_movsw(ds, &si8, es, &di8, &cx);
+                si8 = (u16)(si8 + bx);
+                di8 = (u16)(di8 + bx);
+            } while (--ax8 != 0);
+            scr4_suspend = 0;
+#endif
+            scr4_copy(sx, sy, tx, ty, cols, ax);
+            return 0;
+        }
+        if (ds == SCR4_SEG) {
+#ifndef TC_SCREEN4_VERIFY
+            scr4_copy_to_page(sx, sy, tx, ty, cols, ax, es);
+            return 0;
+#endif
+        }
+    }
+#endif
     do {
         cx = dx;
         x86_rep_movsw(ds, &si, es, &di, &cx);
@@ -566,7 +646,8 @@ static int ClipToRight(line_regs *g)
 
 /* MCGA.OVL 0883: gClipByOutcode, the edge each outcode moves an end to (above and left: the left edge;
    below and left: the bottom; above and right: the top; below and right: the right edge) */
-static int (*const gClipByOutcode[16])(line_regs *) = {
+typedef int (*clip_fn)(line_regs *);
+static const clip_fn gClipByOutcode[16] = {
     ClipKeep, ClipToTop, ClipToBottom, ClipKeep,
     ClipToLeft, ClipToLeft, ClipToBottom, ClipKeep,
     ClipToRight, ClipToTop, ClipToRight, ClipKeep,
@@ -951,3 +1032,14 @@ const tc_driver_routine mcga_rect_routines[] = {
     {0x2617, "XorRect", XorRect, 10, 0, 0},
 };
 const unsigned mcga_rect_count = sizeof mcga_rect_routines / sizeof mcga_rect_routines[0];
+#ifdef TC_BANKED
+/* the routines of this file, registered from mcga_register (mcga.c): the table is in bss, filled by this bank's
+   initgl with the routines' resident stubs, and the bank's constants are not mapped from another bank */
+void mcga_rect_register(u16 seg)
+{
+    unsigned i;
+    for (i = 0; i < mcga_rect_count; i++) {
+        tc_code_register_args(TC_MKFP(seg, mcga_rect_routines[i].off), mcga_rect_routines[i].fn, mcga_rect_routines[i].name);
+    }
+}
+#endif

@@ -29,6 +29,10 @@
 #include "tcport.h"
 #include "ported.h"
 #include "x86.h"
+#ifdef TC_FASTTILE_CHECK
+#include <stdio.h>
+#include <stdlib.h>
+#endif
 
 #define SEG 0x17A6u
 #define CSEG ((u16)(tc_load_seg + SEG))                 /* the value `push cs` gives */
@@ -365,6 +369,321 @@ static void mcga_tile_over(u16 ds, u16 *si, u16 es, u16 *di, int mirrored)
     *di = (u16)(*di - 0x9F8u);
 }
 
+/* DrawTile's MCGA branch (L0ADA), its loop as the source has it */
+static void DrawTile_slow(u16 bp, u16 bx, u16 es, u16 di)
+{
+    u16 ax, ds, si;
+
+    do {                                        /* L0ADA: MCGA, VGA and any other value */
+        SCW(gTileRows2, 0x16);
+        do {                                    /* L0AE1 */
+            SCW(gFlipPlanes, 0);
+            ds = bp;
+            ax = LD16(ds, bx);
+            SCW(gPlaneSelect, 0);
+            SCW(gSecondPlane, 0);
+            if (ax >= 0x8000u) {
+                ax = (u16)(ax - 0x8000u);
+                SCW(gSecondPlane, ax);
+                ax = 0;
+            }
+            if (ax & 0x4000u) {                 /* L0B09 */
+                SCW(gPlaneSelect, 1);
+                ax &= 0x3FFFu;
+            }
+            if (ax == 0) {                      /* L0B18 */
+                SCW(gFlipPlanes, 1);
+                ax = LD16(ds, bx + 0x294u);
+                if (ax & 0x4000u) {
+                    SCW(gPlaneSelect, 1);
+                    ax &= 0x3FFFu;
+                }
+            }
+            bx = (u16)(bx + 2u);                /* L0B37 */
+            ax = (u16)((ax << 1) + CW(gSrcSeg2));
+            ds = ax;
+            si = CW(gSrcOff);
+            mcga_tile(ds, &si, es, &di);
+            while (CW(gSecondPlane) != 0) {     /* L0C0A */
+                di = (u16)(di - 8u);            /* L0C32 */
+                SCW(gPlaneSelect, 0);
+                ax = CW(gSecondPlane);
+                if (ax & 0x4000u) {
+                    ax &= 0x3FFFu;
+                    SCW(gPlaneSelect, 1);
+                }
+                ax = (u16)((ax << 1) + CW(gSrcSeg2));   /* L0C4F */
+                ds = ax;
+                si = CW(gSrcOff);
+                mcga_tile_over(ds, &si, es, &di, CW(gPlaneSelect) == 1);
+                SCW(gSecondPlane, 0);
+            }
+            SCW(gTileRows2, CW(gTileRows2) - 1u);
+        } while (CW(gTileRows2) != 0);
+        di = (u16)(di + 0x950u);                /* L0C1C */
+        SCW(gTileRows, CW(gTileRows) - 1u);
+    } while (CW(gTileRows) != 0);
+}
+
+#ifdef TC_FASTTILE
+/* DrawTile's MCGA branch by blocks (TC_FASTTILE, the CoCo port): the same bytes in the art page as L0ADA and its two
+   tile routines make, but each tile's 32 source bytes and each row of the art page move as blocks (tc_get, tc_put)
+   and the plane tables are read once, not a byte at a time through the accessors. Two lines of the 22 tiles at a
+   time, 352 bytes on the stack. The unit's scratch words are left as the loop leaves them. */
+#define FT_LINES 2u
+void tc_put(farptr dst, const u8 *src, u16 n);
+void tc_get(u8 *dst, farptr src, u16 n);
+/* ft_lines(t, o, tb, how): a tile's FT_LINES lines, 4 bytes of t a line (two pixels' plane bits a byte), to 8 bytes
+   of the row buffer a line from o (the next line 176 bytes on), each byte's two nibbles through tb; how: 1 mirrored
+   (the bytes from the last, the low nibble first), 2 over (a 0 leaves the row's byte as it was). The loop below in C
+   for any compiler; in 6809 for CMOC (step C13): X the table, U the tile, Y the row, about 45 cycles a byte of t. */
+#if defined(_CMOC_VERSION_)
+asm void ft_lines(const u8 *t, u8 *o, const u8 *tb, u16 how)
+{
+    asm {
+        pshs    u,y
+        leas    -2,s
+* the frame: 0 the lines left, 1 the bytes left; 2 y, 4 u, 6 the return, 8 t, 10 o, 12 tb, 14 how (15 its low byte)
+        ldx     12,s
+        ldu     8,s
+        ldy     10,s
+        lda     #2
+        sta     ,s
+ft_ln   lda     #4
+        sta     1,s
+        ldb     15,s
+        bitb    #1
+        bne     ft_mir
+        bitb    #2
+        bne     ft_fo
+ft_fp   ldb     ,u                      straight, plain: the high nibble left
+        lsrb
+        lsrb
+        lsrb
+        lsrb
+        lda     b,x
+        ldb     ,u+
+        andb    #$0F
+        ldb     b,x
+        std     ,y++
+        dec     1,s
+        bne     ft_fp
+        bra     ft_nx
+ft_fo   ldb     ,u                      straight, over
+        lsrb
+        lsrb
+        lsrb
+        lsrb
+        lda     b,x
+        ldb     ,u+
+        andb    #$0F
+        ldb     b,x
+        tsta
+        beq     ft_fo1
+        sta     ,y
+ft_fo1  tstb
+        beq     ft_fo2
+        stb     1,y
+ft_fo2  leay    2,y
+        dec     1,s
+        bne     ft_fo
+        bra     ft_nx
+ft_mir  leau    4,u                     mirrored: the bytes of the line from its last, the low nibble left
+        bitb    #2
+        bne     ft_mo
+ft_mp   ldb     ,-u
+        andb    #$0F
+        lda     b,x
+        ldb     ,u
+        lsrb
+        lsrb
+        lsrb
+        lsrb
+        ldb     b,x
+        std     ,y++
+        dec     1,s
+        bne     ft_mp
+        leau    4,u
+        bra     ft_nx
+ft_mo   ldb     ,-u
+        andb    #$0F
+        lda     b,x
+        ldb     ,u
+        lsrb
+        lsrb
+        lsrb
+        lsrb
+        ldb     b,x
+        tsta
+        beq     ft_mo1
+        sta     ,y
+ft_mo1  tstb
+        beq     ft_mo2
+        stb     1,y
+ft_mo2  leay    2,y
+        dec     1,s
+        bne     ft_mo
+        leau    4,u
+ft_nx   leay    168,y                   the next line of the row buffer
+        dec     ,s
+        bne     ft_ln
+        leas    2,s
+        puls    u,y,pc
+    }
+}
+#endif
+#if !defined(_CMOC_VERSION_) || defined(TC_FASTTILE_ASM_CHECK)
+static void ft_lines_c(const u8 *t, u8 *o, const u8 *tb, u16 how)
+{
+    u16 line, k;
+    u8 b, l, r, *p;
+    int mir = how & 1u, over = (how & 2u) != 0;
+
+#ifdef TC_FASTTILE_PLANT                        /* a planted error (the host's check must stop): a mirrored tile not mirrored */
+    mir = 0;
+#endif
+    for (line = 0; line < FT_LINES; line++) {
+        p = o + line * 176u;
+        for (k = 0; k < 4u; k++) {
+            b = t[line * 4u + (mir ? 3u - k : k)];
+            if (mir) {
+                l = tb[b & 0x0Fu];
+                r = tb[b >> 4];
+            } else {
+                l = tb[b >> 4];
+                r = tb[b & 0x0Fu];
+            }
+            if (!over) {
+                p[0] = l;
+                p[1] = r;
+            } else {
+                if (l != 0) {
+                    p[0] = l;
+                }
+                if (r != 0) {
+                    p[1] = r;
+                }
+            }
+            p += 2;
+        }
+    }
+}
+#endif
+/* tiles_fast shifts where it could multiply: CMOC 0.1.100 calls MUL16 or MUL168 for a multiply by any constant, a
+   power of two too (-O2), and they were 9 % of the view's redraw. The row's put assumes FT_LINES 2. */
+#if !defined(_CMOC_VERSION_)
+#define ft_lines ft_lines_c
+#elif defined(TC_FASTTILE_ASM_CHECK)
+/* the CoCo's proof (scripts/c7link.sh FT_CHECK=1): both, the C on a copy of the row's 16 bytes; a difference stops
+   the run (75). FT_PLANT=1: the 6809 is told a mirrored tile is straight, which the check must catch. */
+void rt_stop(unsigned char code);
+u16 ft_checked;
+static void ft_lines_chk(const u8 *t, u8 *o, const u8 *tb, u16 how)
+{
+    u8 was[16], want[16], w, *p;
+    u16 k;
+
+    for (k = 0; k < 16u; k++) {                 /* the two lines' 8 bytes: o[0..7], o[176..183] */
+        p = o + (k & 8u ? 176u : 0u) + (k & 7u);
+        was[k] = *p;
+    }
+    ft_lines_c(t, o, tb, how);
+    for (k = 0; k < 16u; k++) {
+        p = o + (k & 8u ? 176u : 0u) + (k & 7u);
+        want[k] = *p;
+        *p = was[k];
+    }
+#ifdef TC_FASTTILE_ASM_PLANT
+    how &= 2u;
+#endif
+    ft_lines(t, o, tb, how);
+    for (k = 0; k < 16u; k++) {
+        p = o + (k & 8u ? 176u : 0u) + (k & 7u);
+        w = want[k];                            /* not *p != want[k]: CMOC's CMPB D,X bug (docs/PHASE-C11.md) */
+        if (*p != w) {
+            rt_stop(75);
+        }
+    }
+    ft_checked++;
+}
+#endif
+static void tiles_fast(u16 ds, u16 bx, u16 es, u16 di)
+{
+    u8 tab[2][16], m1[44], m2[44], t[4 * FT_LINES], row[FT_LINES * 176u];
+    u16 srcoff = CW(gSrcOff), srcseg = CW(gSrcSeg2), ax, second = 0, flip = 0, psel = 0, sec, c, k, line, half, n;
+    const u8 *tb;
+    int over, mir;
+
+    for (k = 0; k < 16u; k++) {
+        tab[0][k] = CB(gPlaneTableB + k);
+        tab[1][k] = CB(gPlaneTableA + k);
+    }
+    for (n = 0; n < 15u; n++) {                 /* gTileRows */
+        tc_get(m1, TC_MKFP(ds, bx), 44u);
+        tc_get(m2, TC_MKFP(ds, (u16)(bx + 0x294u)), 44u);
+        for (half = 0; half < 8u; half = (u16)(half + FT_LINES)) {
+            for (c = 0; c < 22u; c++) {         /* gTileRows2 */
+                ax = (u16)(m1[c << 1] | ((u16)m1[(c << 1) + 1u] << 8));
+                flip = 0;
+                psel = 0;
+                second = 0;
+                if (ax >= 0x8000u) {
+                    second = (u16)(ax - 0x8000u);
+                    ax = 0;
+                }
+                if (ax & 0x4000u) {
+                    psel = 1;
+                    ax &= 0x3FFFu;
+                }
+                if (ax == 0) {
+                    flip = 1;
+                    ax = (u16)(m2[c << 1] | ((u16)m2[(c << 1) + 1u] << 8));
+                    if (ax & 0x4000u) {
+                        psel = 1;
+                        ax &= 0x3FFFu;
+                    }
+                }
+                tb = tab[flip];
+                mir = psel == 1;
+                over = 0;
+                for (;;) {
+                    tc_get(t, TC_MKFP((u16)((u16)(ax << 1) + srcseg), (u16)(srcoff + (half << 2))), (u16)(4u * FT_LINES));
+#ifdef TC_FASTTILE_ASM_CHECK
+                    ft_lines_chk(t, row + (c << 3), tb, (u16)((mir ? 1u : 0u) | (over ? 2u : 0u)));
+#else
+                    ft_lines(t, row + (c << 3), tb, (u16)((mir ? 1u : 0u) | (over ? 2u : 0u)));
+#endif
+                    if (second == 0) {
+                        break;
+                    }
+                    sec = second;                /* L0C32: the second tile, plane table B, pixel 0 transparent */
+                    second = 0;
+                    psel = 0;
+                    if (sec & 0x4000u) {
+                        sec &= 0x3FFFu;
+                        psel = 1;
+                    }
+                    ax = sec;
+                    tb = tab[0];
+                    mir = psel == 1;
+                    over = 1;
+                }
+            }
+            for (line = 0; line < FT_LINES; line++) {
+                tc_put(TC_MKFP(es, (u16)(di + ((half + line) << 8) + ((half + line) << 6))), line ? row + 176u : row, 176u);
+            }
+        }
+        bx = (u16)(bx + 44u);
+        di = (u16)(di + 0xA00u);
+    }
+    SCW(gFlipPlanes, flip);
+    SCW(gPlaneSelect, psel);
+    SCW(gSecondPlane, 0);
+    SCW(gTileRows2, 0);
+    SCW(gTileRows, 0);
+}
+#endif
+
 /* 17A6:03E7: the 22 by 15 tiles of the map at ds:ADB0 from the far pointer `src` into the screen
    buffer (gArtPage), by gGraphicsChoice: 2 EGA, 0 CGA, 1 Tandy, any other MCGA/VGA */
 /*@ 17A6:03E7 */ void DrawTile(farptr src)
@@ -546,55 +865,49 @@ static void mcga_tile_over(u16 ds, u16 *si, u16 es, u16 *di, int mirrored)
         } while (CW(gTileRows) != 0);
         return;
     }
-    do {                                        /* L0ADA: MCGA, VGA and any other value */
-        SCW(gTileRows2, 0x16);
-        do {                                    /* L0AE1 */
-            SCW(gFlipPlanes, 0);
-            ds = bp;
-            ax = LD16(ds, bx);
-            SCW(gPlaneSelect, 0);
-            SCW(gSecondPlane, 0);
-            if (ax >= 0x8000u) {
-                ax = (u16)(ax - 0x8000u);
-                SCW(gSecondPlane, ax);
-                ax = 0;
+#ifdef TC_FASTTILE
+#ifdef TC_FASTTILE_CHECK
+    {   /* the host's proof: the page and the scratch words after the block version, then after the loop below, the same */
+        static u8 before[64000], fast[64000];
+        u16 fw[5], k;
+        static const u16 fwat[5] = {gFlipPlanes, gPlaneSelect, gSecondPlane, gTileRows2, gTileRows};
+        static unsigned long frames;
+        tc_get(before, TC_MKFP(es, di), 64000u);
+        tiles_fast(bp, bx, es, di);
+        tc_get(fast, TC_MKFP(es, di), 64000u);
+        for (k = 0; k < 5u; k++) {
+            fw[k] = CW(fwat[k]);
+        }
+        tc_put(TC_MKFP(es, di), before, 64000u);
+        SCW(gTileRows, 0x0F);
+        DrawTile_slow(bp, bx, es, di);
+        tc_get(before, TC_MKFP(es, di), 64000u);
+        for (k = 0; k < 64000u; k++) {
+            if (before[k] != fast[k]) {
+                tc_fail(74, "TC_FASTTILE_CHECK: the art page differs");
             }
-            if (ax & 0x4000u) {                 /* L0B09 */
-                SCW(gPlaneSelect, 1);
-                ax &= 0x3FFFu;
+        }
+        for (k = 0; k < 5u; k++) {
+            if (fw[k] != CW(fwat[k])) {
+                tc_fail(74, "TC_FASTTILE_CHECK: a scratch word differs");
             }
-            if (ax == 0) {                      /* L0B18 */
-                SCW(gFlipPlanes, 1);
-                ax = LD16(ds, bx + 0x294u);
-                if (ax & 0x4000u) {
-                    SCW(gPlaneSelect, 1);
-                    ax &= 0x3FFFu;
-                }
+        }
+        frames++;
+        if (getenv("TC_FASTTILE_LOG")) {     /* one line a frame compared, appended (the playtests run in parallel) */
+            FILE *f = fopen(getenv("TC_FASTTILE_LOG"), "a");
+            if (f) {
+                fprintf(f, "fasttile: frame %lu the same\n", frames);
+                fclose(f);
             }
-            bx = (u16)(bx + 2u);                /* L0B37 */
-            ax = (u16)((ax << 1) + CW(gSrcSeg2));
-            ds = ax;
-            si = CW(gSrcOff);
-            mcga_tile(ds, &si, es, &di);
-            while (CW(gSecondPlane) != 0) {     /* L0C0A */
-                di = (u16)(di - 8u);            /* L0C32 */
-                SCW(gPlaneSelect, 0);
-                ax = CW(gSecondPlane);
-                if (ax & 0x4000u) {
-                    ax &= 0x3FFFu;
-                    SCW(gPlaneSelect, 1);
-                }
-                ax = (u16)((ax << 1) + CW(gSrcSeg2));   /* L0C4F */
-                ds = ax;
-                si = CW(gSrcOff);
-                mcga_tile_over(ds, &si, es, &di, CW(gPlaneSelect) == 1);
-                SCW(gSecondPlane, 0);
-            }
-            SCW(gTileRows2, CW(gTileRows2) - 1u);
-        } while (CW(gTileRows2) != 0);
-        di = (u16)(di + 0x950u);                /* L0C1C */
-        SCW(gTileRows, CW(gTileRows) - 1u);
-    } while (CW(gTileRows) != 0);
+        }
+        return;
+    }
+#else
+    tiles_fast(bp, bx, es, di);
+    return;
+#endif
+#endif
+    DrawTile_slow(bp, bx, es, di);
 }
 
 /* 17A6:0F1F: 1F40h groups of four bytes from `src` to `dst`, each group backwards, each byte's
@@ -755,6 +1068,7 @@ static void row_default(u16 ds, u16 *si, u16 es, u16 *di)
     }
 }
 
+#ifndef TC_BANKED              /* the CoCo has the MCGA path only (step C7a): the CGA sprite is a stub */
 /* 17A6:128B _BlitSpriteRowCga and 17A6:12EC _BlitSpriteRowCga2 (mask 1: the pad bits set): a row
    of the CGA sprite, skipped once DI reaches BP; groups of three source bytes to two through the
    table at CS:10CD */
@@ -833,7 +1147,7 @@ static void row_cga(u16 ds, u16 *si, u16 es, u16 *di, u16 bp, int mask)
         ax = (u16)(ax / 3u);
     }
     x86_stosb(es, &di, (u8)ax);                 /* L1214 */
-    ax = (u16)((u8)ax * cl);                    /* mul cl */
+    ax = (u16)((u16)(u8)ax * cl);               /* mul cl */
     ax = (u16)(ax << 1);
     ax = (u16)(ax + di);
     ax++;
@@ -881,7 +1195,11 @@ static void row_cga(u16 ds, u16 *si, u16 es, u16 *di, u16 bp, int mask)
         }
     }
 }
+#else
+/*@ 17A6:11CD */ void BlitSpriteCga(farptr src, farptr dst) { (void)src; (void)dst; }
+#endif
 
+#ifndef TC_BANKED              /* the CoCo has the MCGA path only (step C7a): the EGA sprite is a stub */
 /* 17A6:179E _BlitSpriteRowEga: one row of the EGA sprite. The source words (a pixel byte, then
    the plane in the low nibble of the flags, bit 7 the next column, bits 7 and 6 the row's end) are
    sorted into one 40-byte record per plane in the code segment (CS:1375, pointers at CS:15F5),
@@ -1077,6 +1395,9 @@ static void row_ega(u16 ds, u16 *si, u16 es, u16 *di)
     }
     ST8(es, di - 1u, LD8(es, di - 1u) | 0x20u);     /* L1790 */
 }
+#else
+/*@ 17A6:1715 */ void BlitSpriteEga(farptr src, farptr dst) { (void)src; (void)dst; }
+#endif
 
 /* 17A6:18EA: the CGA mask of the 0CB20h-byte image at `p`, in place: each pair of bytes
    translated through one of two tables of the driver (ds:80D0:80CE + 190h, + 290h, alternating

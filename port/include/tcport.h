@@ -86,8 +86,37 @@ extern u8 tc_hot_watch;
 void tc_hot_read(u32 a);
 /* marks n bytes from p as written by a handler before one has written them (port/start.c) */
 void tc_hot_range(farptr p, u16 n);
+/* TC_PROFILE (never in the shipped builds): every byte the game loads or stores is counted by address,
+   for the CoCo 3 port's data study (ports/coco3, step C5; port/runtime/arena.c writes the counts) */
+#ifdef TC_PROFILE
+void tc_prof(u32 a, int write);
+#ifdef TC_PROF_ENGINE   /* a file of the machine, the driver or the assembly units: counted apart */
+#define TC_PROF(a, w) tc_prof((a), (w) | 2)
+#else
+#define TC_PROF(a, w) tc_prof((a), (w))
+#endif
+#else
+#define TC_PROF(a, w) ((void)0)
+#endif
+#ifdef TC_SCREEN4
+void tc_fail(int code, const char *fmt, ...) __attribute__((noreturn, format(printf, 2, 3)));
+#ifndef TC_SCREEN4_VERIFY
+/* the nibble screen (drivers/scr4.c) is the only code that touches A000:0000 to A000:7CFF as bytes: any
+   other access stops the run (code 78) */
+extern u8 tc_scr4_raw;
+#define TC_SCR4_GUARD(a) do { if ((u32)((a) - 0xA0000u) < 64000u && !tc_scr4_raw) \
+    tc_fail(78, "an 8-bit access to the nibble screen at %05X", (unsigned)(a)); } while (0)
+#else
+#define TC_SCR4_GUARD(a) ((void)0)
+extern u8 tc_scr4_raw;
+#endif
+#else
+#define TC_SCR4_GUARD(a) ((void)0)
+#endif
 static inline u8 tc_ld_byte(u32 a)
 {
+    TC_SCR4_GUARD(a);
+    TC_PROF(a, 0);
     if (tc_hot[a >> 3] & (1u << (a & 7u))) {
         tc_hot_reads++;
         if (tc_hot_watch) {
@@ -96,8 +125,19 @@ static inline u8 tc_ld_byte(u32 a)
     }
     return tc_mem[a];
 }
+#ifdef TC_PALSTAT
+/* the CoCo port's palette study (ports/coco3, step C7a1a; never in the shipped builds): a store to
+   the screen page clears the pixel's "carried" mark (arena.c) */
+extern u8 tc_palcarry[64000];
+#define TC_PALSTAT_ST(a) do { if ((u32)((a) - 0xA0000u) < 64000u) tc_palcarry[(a) - 0xA0000u] = 0; } while (0)
+#else
+#define TC_PALSTAT_ST(a) ((void)0)
+#endif
 static inline void tc_st_byte(u32 a, u8 v)
 {
+    TC_SCR4_GUARD(a);
+    TC_PROF(a, 1);
+    TC_PALSTAT_ST(a);
     if (tc_mem[a] != v) {
         tc_state += tc_mix(a, v) - tc_mix(a, tc_mem[a]);
         tc_mem[a] = v;
@@ -148,6 +188,8 @@ farptr tc_copy(farptr dst, farptr src, u16 n);
 void tc_zero(farptr dst, u16 n);
 /* host bytes into the arena, with its wrap: a definition's initial value (step D3, tc2c_data) */
 void tc_put(farptr dst, const u8 *src, u16 n);
+/* and the arena's bytes to host memory (the CoCo's tc_get, ports/coco3/src/rt/rt.asm) */
+void tc_get(u8 *dst, farptr src, u16 n);
 
 /* The arena stack. A function of src/ whose locals need memory (an array, a struct, a local whose
    address is taken) gets a frame of that many bytes below tc_ss:tc_sp, as Turbo C gives it one on

@@ -1,0 +1,6 @@
+roms/*
+!roms/README.txt
+build/
+# the card backup docs/CARD.md makes, and the emulators snapshots
+superide-backup.img
+snap/*/*.png

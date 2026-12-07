@@ -167,7 +167,7 @@ static void AdlibWrite(cpu *c)
 /* AdlibWrite with AX = reg:value */
 static void adlib(cpu *c, u8 reg, u8 value)
 {
-    c->ax = (u16)((reg << 8) | value);
+    c->ax = (u16)(((u16)reg << 8) | value);
     AdlibWrite(c);
 }
 
@@ -346,7 +346,7 @@ static void Oscillator(cpu *c)
         return;
     }
     {
-        u16 sum = (u16)(F8(0x1E) + F8(0x1D));
+        u16 sum = (u16)((u16)F8(0x1E) + F8(0x1D));
         MOV_CL(sum);
         SF8(0x1E, CL);
         if (sum < 0x100u) {
@@ -373,7 +373,7 @@ static void Oscillator(cpu *c)
    next byte of its table (xlatb) to its register */
 static void PitchEnvelope(cpu *c)
 {
-    u16 sum = (u16)(F8(0x3A) + F8(0x39));
+    u16 sum = (u16)((u16)F8(0x3A) + F8(0x39));
     MOV_AL(sum);
     SF8(0x3A, AL);
     if (sum < 0x100u) {
@@ -397,7 +397,7 @@ static void PitchEnvelope(cpu *c)
    the voice records): C cannot follow, so the port stops there. */
 static void PitchSlide(cpu *c)
 {
-    u16 sum = (u16)(F8(0x14) + F8(0x13));
+    u16 sum = (u16)((u16)F8(0x14) + F8(0x13));
     MOV_CL(sum);
     SF8(0x14, CL);
     if (sum < 0x100u) {
@@ -601,7 +601,7 @@ static void StartVoiceNote(cpu *c)
    and steps gTempoBeat */
 static void TickTempo(cpu *c)
 {
-    u16 sum = (u16)(RB(gTempoAccum) + RB(gTempoRate));
+    u16 sum = (u16)((u16)RB(gTempoAccum) + RB(gTempoRate));
     MOV_AL(sum);
     WB(gTempoAccum, AL);
     if (sum < 0x100u) {
@@ -771,7 +771,7 @@ voice:                                          /* L_419C */
         SF8(0x25, AL);
     }
     {
-        u16 sum = (u16)(F8(0x26) + F8(0x25));   /* L_41CA */
+        u16 sum = (u16)((u16)F8(0x26) + F8(0x25));   /* L_41CA */
         MOV_AL(sum);
         SF8(0x26, AL);
         if (sum < 0x100u) {
@@ -1226,7 +1226,7 @@ script:                                         /* L_41FC */
         goto script;
     case 0x46B7:                                /* BDh: adds to the speed, saturating */
         if ((s8)AH >= 0) {
-            u16 sum = (u16)(AH + F8(0x25));
+            u16 sum = (u16)((u16)AH + F8(0x25));
             MOV_AH(sum);
             if (sum >= 0x100u) {
                 MOV_AH(0xFFu);
@@ -1721,11 +1721,11 @@ static void SoundDriverTick(cpu *c)
     adlib(c, 0xB0u, 0x2Eu);
     x86_outb(0x43u, 0);
     bx = x86_inb(0x40u);
-    bx = (u16)(bx | (x86_inb(0x40u) << 8));
+    bx = (u16)(bx | ((u16)x86_inb(0x40u) << 8));
     do {                                        /* L_4BD8 */
         x86_outb(0x43u, 0);
         cx = x86_inb(0x40u);
-        cx = (u16)(cx | (x86_inb(0x40u) << 8));
+        cx = (u16)(cx | ((u16)x86_inb(0x40u) << 8));
         cx = (u16)(bx - cx);
     } while (cx < 0x952u);
     adlib(c, 0xB0u, 0x20u);

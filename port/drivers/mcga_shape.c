@@ -63,6 +63,372 @@ static int sum_at_most_zero(u16 a, u16 b)
     return (s32)(s16)a + (s32)(s16)b <= 0;
 }
 
+#ifdef TC_FASTSHAPE
+/* ---- by rows (TC_FASTSHAPE, the CoCo port) ---------------------------------------------------------
+
+   The same bytes as the row loops below, but a row's pixels of the page move as one block (tc_get,
+   then tc_put) and the shape is read through a buffer of FS_SRC bytes, not a byte at a time through
+   the accessors. The clipping and the set up stay the source's. Every offset still wraps within its
+   segment: the reader refills at the wrap, and fs_get and fs_put split a block there, so the quirks
+   above (a run that walks on, 0 rows) draw as they do. A row wider than FS_ROW pixels takes the loop
+   below, and so does a draw to page 0: on the CoCo it is the GIME's screen, which the byte stores
+   reach through the display (TC_SCREEN4) and tc_put does not. The host's check (TC_FASTSHAPE_CHECK) draws each shape both ways and compares the page and
+   the driver's variables. */
+#define FS_ROW 324u                     /* the screen's 320 pixels and an odd one at each end */
+#define FS_SRC 64u
+void tc_put(farptr dst, const u8 *src, u16 n);
+void tc_get(u8 *dst, farptr src, u16 n);
+#ifdef TC_FASTSHAPE_CHECK
+static int fs_on, fs_inner;
+static u32 fs_both(int flipped, const u8 *arg, tc_regs *r);
+#define FS_FAST fs_on
+#else
+#define FS_FAST 1
+#endif
+#define FS_PAGE(es) ((es) != mcga_PageSeg(0))
+
+typedef struct {
+    u16 seg, off;                       /* the offset of b[0] */
+    u8 i, n;
+    u8 b[FS_SRC];
+} fs_rd;
+
+static void fs_open(fs_rd *s, u16 seg, u16 off)
+{
+    s->seg = seg;
+    s->off = off;
+    s->i = 0;
+    s->n = 0;
+}
+
+/* the next FS_SRC bytes, or those up to the offset's wrap, and the first of them */
+static u8 fs_fill(fs_rd *s)
+{
+    u16 n;
+    s->off = (u16)(s->off + s->n);
+    n = (u16)(0u - s->off);
+    if (n == 0u || n > FS_SRC) {
+        n = FS_SRC;
+    }
+    tc_get(s->b, TC_MKFP(s->seg, s->off), n);
+    s->n = (u8)n;
+    s->i = 1;
+    return s->b[0];
+}
+#define FS_GET(s) ((s)->i < (s)->n ? (s)->b[(s)->i++] : fs_fill(s))
+
+/* n bytes at seg:off, the offset wrapping */
+static void fs_get(u8 *d, u16 seg, u16 off, u16 n)
+{
+    u16 k = (u16)(0u - off);
+    if (k != 0u && k < n) {
+        tc_get(d, TC_MKFP(seg, off), k);
+        d += k;
+        n = (u16)(n - k);
+        off = 0;
+    }
+    if (n != 0u) {
+        tc_get(d, TC_MKFP(seg, off), n);
+    }
+}
+
+static void fs_put(u16 seg, u16 off, const u8 *d, u16 n)
+{
+    u16 k = (u16)(0u - off);
+#ifdef TC_FASTSHAPE_PLANT                       /* a planted error (the check must stop): a row's last pixel not drawn */
+    n = (u16)(n - 1u);
+#endif
+    if (k != 0u && k < n) {
+        tc_put(TC_MKFP(seg, off), d, k);
+        d += k;
+        n = (u16)(n - k);
+        off = 0;
+    }
+    if (n != 0u) {
+        tc_put(TC_MKFP(seg, off), d, n);
+    }
+}
+
+/* skip_pixels through the reader */
+static u16 fs_skip(fs_rd *s, u16 cx, int while_above_zero)
+{
+    for (;;) {
+        u16 count;
+        if (cx != 0u) {                     /* repne scasb; a cx of 0 compares nothing and finds a 0 */
+            u8 b;
+            do {
+                b = FS_GET(s);
+                cx--;
+            } while (b != 0u && cx != 0u);
+            if (b != 0u) {
+                return 0;                   /* jcxz */
+            }
+        }
+        count = FS_GET(s);
+        cx = (u16)(cx + 1u);
+        if (while_above_zero) {
+            int above = (s16)cx > (s16)count;
+            cx = (u16)(cx - count);
+            if (!above) {
+                return cx;
+            }
+        } else {
+            cx = (u16)(cx - count);
+            if (cx == 0u) {
+                return cx;
+            }
+        }
+    }
+}
+
+/* format 0's rows (DrawShape L_1DE9, flip: DrawShapeFlipped L_17BF): `rows` rows (0 is 65536) of `visible`
+   pixels, the first at es:lo; the pixels skipped first are skip_first, those after skip_last. The page's row
+   is read when the row's first pixel is drawn and written back after it. */
+static void fs_rows0(u16 seg, u16 si, u16 es, u16 lo, u16 rows, u16 skip_first, u16 visible, u16 skip_last,
+                     int flip)
+{
+    fs_rd s;
+    u8 d[FS_ROW];
+    fs_open(&s, seg, si);
+    do {
+        u16 cx = skip_first, at;
+        int got = 0;
+        if (cx != 0u) {
+            cx = fs_skip(&s, cx, 1);
+        }
+        at = (u16)(0u - cx);                /* a run past the skip: its pixels on */
+        {
+            int none = sum_at_most_zero(cx, visible);
+            cx = (u16)(cx + visible);
+            if (!none) {
+                for (;;) {
+                    u8 al = FS_GET(&s);
+                    if (al != 0u) {
+                        if (!got) {
+                            fs_get(d, es, lo, visible);
+                            got = 1;
+                        }
+                        d[flip ? (u16)(visible - 1u - at) : at] = al;
+                        at++;
+                        if (--cx == 0u) {
+                            break;
+                        }
+                    } else {
+                        u16 count = FS_GET(&s);
+                        int above = (s16)cx > (s16)count;
+                        at = (u16)(at + count);
+                        cx = (u16)(cx - count);
+                        if (!above) {
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        if (got) {
+            fs_put(es, lo, d, visible);
+        }
+        cx = (u16)(cx + skip_last);
+        if (cx != 0u) {
+            fs_skip(&s, cx, 0);
+        }
+        lo = (u16)(lo + SCREEN_WIDTH);
+    } while (--rows != 0u);
+}
+
+/* one row of format 4 from its bytes p: the low nibble of the first alone when lead, then two pixels a byte,
+   then the high nibble of one more when tail; rev reads p backward with each byte's nibbles swapped (the
+   mirror's cs:00F6) */
+#if defined(_CMOC_VERSION_)
+/* fs_pairs(o, p, tab, cx, rev): fs_row4's middle in 6809 (step C13): cx bytes from p (rev: backward, each byte's
+   nibbles swapped), two pixels each through tab to o, a 0 leaving o's byte. X the table, U the bytes, Y the row; the
+   count's place on the stack holds the end of the bytes. About 50 cycles a byte. */
+asm void fs_pairs(u8 *o, const u8 *p, const u8 *tab, u16 cx, u16 rev)
+{
+    asm {
+        pshs    u,y
+* the frame: 0 y, 2 u, 4 the return, 6 o, 8 p, 10 tab, 12 cx (then the end), 14 rev (15 its low byte)
+        ldy     6,s
+        ldu     8,s
+        ldx     10,s
+        ldd     12,s
+        beq     fp_out
+        tst     15,s
+        bne     fp_rv
+        addd    8,s
+        std     12,s
+fp_f    ldb     ,u                      forward: the high nibble left
+        lsrb
+        lsrb
+        lsrb
+        lsrb
+        lda     b,x
+        beq     fp_f1
+        sta     ,y
+fp_f1   ldb     ,u+
+        andb    #$0F
+        lda     b,x
+        beq     fp_f2
+        sta     1,y
+fp_f2   leay    2,y
+        cmpu    12,s
+        bne     fp_f
+        bra     fp_out
+fp_rv   ldd     8,s                     backward: the low nibble left
+        subd    12,s
+        std     12,s
+fp_r    ldb     ,u
+        andb    #$0F
+        lda     b,x
+        beq     fp_r1
+        sta     ,y
+fp_r1   ldb     ,u
+        lsrb
+        lsrb
+        lsrb
+        lsrb
+        lda     b,x
+        beq     fp_r2
+        sta     1,y
+fp_r2   leay    2,y
+        leau    -1,u
+        cmpu    12,s
+        bne     fp_r
+fp_out  puls    u,y,pc
+    }
+}
+#ifdef TC_FASTSHAPE_ASM_CHECK
+/* the CoCo's proof (scripts/c7link.sh FS_CHECK=1): every pixel the 6809 made, made again in C from the row as it was;
+   a difference stops the run (76). FS_PLANT=1: the 6809 is told the other way (a forward row backward). */
+void rt_stop(unsigned char code);
+u16 fs_checked;
+static void fs_pairs_chk(u8 *o, const u8 *p, const u8 *tab, u16 cx, u16 rev)
+{
+    u8 was[FS_ROW], b, l, r, w;
+    u16 k;
+
+    for (k = 0; k < 2u * cx; k++) {
+        was[k] = o[k];
+    }
+#ifdef TC_FASTSHAPE_ASM_PLANT                   /* a row drawn the other way: forward rows come in every session */
+    fs_pairs(o, p, tab, cx, rev ^ 1u);
+#else
+    fs_pairs(o, p, tab, cx, rev);
+#endif
+    for (k = 0; k < cx; k++) {
+        b = rev ? *(p - k) : p[k];
+        l = tab[rev ? (u8)(b & 0x0Fu) : (u8)(b >> 4)];
+        r = tab[rev ? (u8)(b >> 4) : (u8)(b & 0x0Fu)];
+        w = was[2u * k];
+        if (l == 0u) {
+            l = w;
+        }
+        w = was[2u * k + 1u];
+        if (r == 0u) {
+            r = w;
+        }
+        w = o[2u * k];                          /* each compared from a variable: CMOC's CMPB D,X bug */
+        if (w != l) {
+            rt_stop(76);
+        }
+        w = o[2u * k + 1u];
+        if (w != r) {
+            rt_stop(76);
+        }
+    }
+    fs_checked++;
+}
+#endif
+#endif
+
+static void fs_row4(u8 *o, const u8 *p, const u8 *tab, u16 cx, int lead, int tail, int rev)
+{
+    u8 b, c;
+#define FS_BYTE(v) do { if (rev) { v = *p--; v = (u8)((u8)(v << 4) | (u8)(v >> 4)); } else { v = *p++; } } while (0)
+    if (lead) {
+        FS_BYTE(b);
+        c = tab[b & 0x0Fu];
+        if (c != 0u) {
+            *o = c;
+        }
+        o++;
+        cx--;
+    }
+#if defined(_CMOC_VERSION_)
+    if (cx != 0u) {
+#ifdef TC_FASTSHAPE_ASM_CHECK                   /* called by name: tools/banks.py renames functions in a #define too */
+        fs_pairs_chk(o, p, tab, cx, rev ? 1u : 0u);
+#else
+        fs_pairs(o, p, tab, cx, rev ? 1u : 0u);
+#endif
+        o += cx << 1;
+        p = rev ? p - cx : p + cx;
+        cx = 0;
+    }
+#endif
+    while (cx != 0u) {
+        FS_BYTE(b);
+        c = tab[b >> 4];
+        if (c != 0u) {
+            o[0] = c;
+        }
+        c = tab[b & 0x0Fu];
+        if (c != 0u) {
+            o[1] = c;
+        }
+        o += 2;
+        cx--;
+    }
+    if (tail) {
+        FS_BYTE(b);
+        c = tab[b >> 4];
+        if (c != 0u) {
+            *o = c;
+        }
+    }
+#undef FS_BYTE
+}
+
+/* format 4's rows (DrawShape L_1F78, and the mirror's L_19CD with rev): each row reads row_bytes + tail bytes
+   (rev: after si += src_start, backward from si) and draws 2 * row_bytes - lead + tail pixels from di; then
+   si += src_skip, di += dst_skip. *rows counts down as the source's. */
+static void fs_rows4(u16 seg, u16 si, u16 table, u16 es, u16 di, u16 *rows, u16 row_bytes, int lead, int tail,
+                     u16 src_start, u16 src_skip, u16 dst_skip, int rev)
+{
+    u8 d[FS_ROW], src[FS_ROW / 2u + 2u], tab[16];
+    u16 nsrc = (u16)(row_bytes + (tail ? 1u : 0u));
+    u16 npix = (u16)(2u * row_bytes - (lead ? 1u : 0u) + (tail ? 1u : 0u));
+    fs_get(tab, seg, table, 16u);
+    for (;;) {
+        si = (u16)(si + src_start);
+        fs_get(src, seg, rev ? (u16)(si - nsrc + 1u) : si, nsrc);
+        fs_get(d, es, di, npix);
+        fs_row4(d, rev ? src + nsrc - 1u : src, tab, row_bytes, lead, tail, rev);
+        fs_put(es, di, d, npix);
+        si = rev ? (u16)(si - nsrc) : (u16)(si + nsrc);
+        si = (u16)(si + src_skip);
+        di = (u16)(di + npix + dst_skip);
+        if (--*rows == 0u) {
+            return;
+        }
+    }
+}
+
+/* the mirror's nibble swap table is each byte with its nibbles swapped (fs_row4 computes it) */
+static int fs_swap_plain(void)
+{
+    u8 t[256];
+    u16 k;
+    fs_get(t, mcga_cs, G_NIBBLE_SWAP, 256u);
+    for (k = 0; k < 256u; k++) {
+        if (t[k] != (u8)((u8)(k << 4) | (u8)(k >> 4))) {
+            return 0;
+        }
+    }
+    return 1;
+}
+#endif
+
 /* ---- DrawShape ------------------------------------------------------------------------------------- */
 
 /* MCGA.OVL 1CAB (export 31, gDrawShape): DrawShape(page, void far *shape, x, y), clipped to the
@@ -78,6 +444,11 @@ static u32 DrawShape(const u8 *arg, tc_regs *r)
     u16 rows, width, full_width, skip_left, skip_right;
     u16 top = cs16(G_REGION_TOP), bottom = cs16(G_REGION_BOTTOM);
     (void)r;
+#ifdef TC_FASTSHAPE_CHECK
+    if (!fs_inner) {
+        return fs_both(0, arg, r);
+    }
+#endif
 
     es = mcga_PageSeg(arg_word(arg, 6));
     ax = (u16)(cs16(G_REGION_LEFT) << 3);
@@ -141,6 +512,12 @@ static u32 DrawShape(const u8 *arg, tc_regs *r)
         row_start = di;                                     /* [bp-16h] */
         visible = width;                                    /* [bp-2] */
         dx = rows;
+#ifdef TC_FASTSHAPE
+        if (FS_FAST && visible <= FS_ROW && FS_PAGE(es)) {
+            fs_rows0(seg, si, es, row_start, dx, skip_left, visible, skip_right, 0);
+            return 0;
+        }
+#endif
 
         /* the rows (L_1DE9) */
         do {
@@ -257,6 +634,19 @@ static u32 DrawShape(const u8 *arg, tc_regs *r)
         } else if (skip_right != 0 && (odd_x & 1u)) {
             used++;
         }
+#ifdef TC_FASTSHAPE
+        {
+            int lead = skip_left != 0 && odd_x != 0, tail = skip_right != 0 && odd_x != 0;
+            if (lead && row_bytes == 0) {
+                return 0;                                   /* jcxz L_1FD8 on the first row */
+            }
+            if (FS_FAST && (u16)(2u * row_bytes + 1u) <= FS_ROW && FS_PAGE(es)) {
+                fs_rows4(seg, si, table, es, di, &rows, row_bytes, lead, tail, 0, (u16)(full_width - used), dst_skip,
+                         0);
+                return 0;
+            }
+        }
+#endif
 
         /* the rows (L_1F78) */
         for (;;) {
@@ -280,7 +670,7 @@ static u32 DrawShape(const u8 *arg, tc_regs *r)
                 u8 b = x86_lodsb(seg, &si);
                 u8 c = tc_ld_u8(TC_MKFP(seg, (u16)(table + (u8)(b >> 4))));
                 if (c != 0) {
-                    tc_st_u8(TC_MKFP(es, di), c);
+                    x86_st8(es, di, c);
                 }
                 di = (u16)(di + 1u);
             }
@@ -307,6 +697,11 @@ static u32 DrawShapeFlipped(const u8 *arg, tc_regs *r)
     farptr shape = arg_far(arg, 8);
     u16 es, di = 0, si = TC_OFF(shape), seg, ax, dx;
     (void)r;
+#ifdef TC_FASTSHAPE_CHECK
+    if (!fs_inner) {
+        return fs_both(1, arg, r);
+    }
+#endif
 
     set_cs16(G_SKIP_LEFT, 0);
     es = mcga_PageSeg(arg_word(arg, 6));
@@ -382,6 +777,13 @@ static u32 DrawShapeFlipped(const u8 *arg, tc_regs *r)
         di = (u16)(di + cs16(G_SHAPE_WIDTH) - 1u);
         bp = di;
         dx = cs16(G_SHAPE_ROWS);
+#ifdef TC_FASTSHAPE
+        if (FS_FAST && cs16(G_VISIBLE_WIDTH) <= FS_ROW && FS_PAGE(es)) {
+            fs_rows0(seg, si, es, (u16)(bp - cs16(G_VISIBLE_WIDTH) + 1u), dx, cs16(G_SKIP_RIGHT),
+                     cs16(G_VISIBLE_WIDTH), cs16(G_SKIP_LEFT), 1);
+            return 0;
+        }
+#endif
 
         /* the rows (L_17BF) */
         do {
@@ -399,7 +801,7 @@ static u32 DrawShapeFlipped(const u8 *arg, tc_regs *r)
                     for (;;) {
                         u8 al = x86_lodsb(seg, &si);
                         if (al != 0) {
-                            tc_st_u8(TC_MKFP(es, di), al);
+                            x86_st8(es, di, al);
                             di = (u16)(di - 1u);
                             if (--cx == 0) {
                                 break;
@@ -514,6 +916,19 @@ static u32 DrawShapeFlipped(const u8 *arg, tc_regs *r)
         set_cs16(G_ROWS_LEFT, cs16(G_SHAPE_ROWS));
         es = cs16(G_DST_SEG);
         seg = cs16(G_SHAPE_SEG);
+#ifdef TC_FASTSHAPE
+        {
+            u16 row_bytes = cs16(G_ROW_BYTES), rows = cs16(G_ROWS_LEFT);
+            int lead = cs16(G_SKIP_LEFT) != 0 && cs16(G_ODD_X) != 0, tail = cs16(G_SKIP_RIGHT) != 0 && cs16(G_ODD_X) != 0;
+            if (FS_FAST && !(lead && row_bytes == 0) && (u16)(2u * row_bytes + 1u) <= FS_ROW && FS_PAGE(es)
+                && fs_swap_plain()) {
+                fs_rows4(seg, si, table, es, di, &rows, row_bytes, lead, tail, cs16(G_SRC_ROW_START),
+                         cs16(G_SRC_ROW_SKIP), cs16(G_DST_ROW_SKIP), 1);
+                set_cs16(G_ROWS_LEFT, rows);
+                return 0;
+            }
+        }
+#endif
 
         /* the rows (L_19CD): each byte's nibbles swapped (cs:00F6), so the low one is drawn first */
         for (;;) {
@@ -524,13 +939,13 @@ static u32 DrawShapeFlipped(const u8 *arg, tc_regs *r)
                 if (cx == 0) {
                     return 0;                               /* jcxz L_19F7: the draw ends */
                 }
-                b = cs8((u16)(G_NIBBLE_SWAP + tc_ld_u8(TC_MKFP(seg, si))));
+                b = cs8((u16)(G_NIBBLE_SWAP + (u16)tc_ld_u8(TC_MKFP(seg, si))));
                 si = (u16)(si - 1u);
                 put_nibble(seg, table, es, &di, (u8)(b & 0x0Fu));
                 cx--;
             }
             while (cx != 0) {                               /* L_19FC */
-                b = cs8((u16)(G_NIBBLE_SWAP + tc_ld_u8(TC_MKFP(seg, si))));
+                b = cs8((u16)(G_NIBBLE_SWAP + (u16)tc_ld_u8(TC_MKFP(seg, si))));
                 si = (u16)(si - 1u);
                 put_nibble(seg, table, es, &di, (u8)(b >> 4));
                 put_nibble(seg, table, es, &di, (u8)(b & 0x0Fu));
@@ -538,11 +953,11 @@ static u32 DrawShapeFlipped(const u8 *arg, tc_regs *r)
             }
             if (cs16(G_SKIP_RIGHT) != 0 && cs16(G_ODD_X) != 0) {    /* L_1A3A: a last pixel */
                 u8 c;
-                b = cs8((u16)(G_NIBBLE_SWAP + tc_ld_u8(TC_MKFP(seg, si))));
+                b = cs8((u16)(G_NIBBLE_SWAP + (u16)tc_ld_u8(TC_MKFP(seg, si))));
                 si = (u16)(si - 1u);
                 c = tc_ld_u8(TC_MKFP(seg, (u16)(table + (u8)(b >> 4))));
                 if (c != 0) {
-                    tc_st_u8(TC_MKFP(es, di), c);
+                    x86_st8(es, di, c);
                 }
                 di = (u16)(di + 1u);
             }
@@ -556,6 +971,69 @@ static u32 DrawShapeFlipped(const u8 *arg, tc_regs *r)
     }
 }
 
+#ifdef TC_FASTSHAPE_CHECK
+/* ---- the host's proof (TC_FASTSHAPE_CHECK) -------------------------------------------------------------
+
+   Each draw by rows, then the page's 64 KB and the driver's variables (cs:00D2 to cs:00F5) put back and the
+   draw as the source does it: the page, the variables and the return the same, or 74. TC_FASTSHAPE_LOG
+   names a file that gets one line a draw compared. */
+#include <stdio.h>
+#include <stdlib.h>
+static u32 fs_both(int flipped, const u8 *arg, tc_regs *r)
+{
+    const char *name = flipped ? "DrawShapeFlipped" : "DrawShape";
+    static u8 before[65536], fast[65536];
+    static unsigned long draws;
+    u8 cv[0x24], fcv[0x24];
+    u16 es = mcga_PageSeg(arg_word(arg, 6)), k;
+    u32 a, b;
+    unsigned long i;
+    tc_get(before, TC_MKFP(es, 0), 0x8000u);
+    tc_get(before + 0x8000, TC_MKFP(es, 0x8000u), 0x8000u);
+    tc_get(cv, CS(G_SHAPE_SEG), 0x24u);
+    fs_inner = 1;
+    fs_on = 1;
+    a = flipped ? DrawShapeFlipped(arg, r) : DrawShape(arg, r);
+    tc_get(fast, TC_MKFP(es, 0), 0x8000u);
+    tc_get(fast + 0x8000, TC_MKFP(es, 0x8000u), 0x8000u);
+    tc_get(fcv, CS(G_SHAPE_SEG), 0x24u);
+    tc_put(TC_MKFP(es, 0), before, 0x8000u);
+    tc_put(TC_MKFP(es, 0x8000u), before + 0x8000, 0x8000u);
+    tc_put(CS(G_SHAPE_SEG), cv, 0x24u);
+    fs_on = 0;
+    b = flipped ? DrawShapeFlipped(arg, r) : DrawShape(arg, r);
+    fs_inner = 0;
+    tc_get(before, TC_MKFP(es, 0), 0x8000u);
+    tc_get(before + 0x8000, TC_MKFP(es, 0x8000u), 0x8000u);
+    tc_get(cv, CS(G_SHAPE_SEG), 0x24u);
+    for (i = 0; i < 65536ul; i++) {
+        if (before[i] != fast[i]) {
+            fprintf(stderr, "TC_FASTSHAPE_CHECK: %s, draw %lu: the page differs at %04X:%04lX\n", name, draws + 1, es, i);
+            tc_fail(74, "TC_FASTSHAPE_CHECK: the page differs");
+        }
+    }
+    for (k = 0; k < 0x24u; k++) {
+        if (cv[k] != fcv[k]) {
+            fprintf(stderr, "TC_FASTSHAPE_CHECK: %s, draw %lu: cs:%04X differs\n", name, draws + 1, G_SHAPE_SEG + k);
+            tc_fail(74, "TC_FASTSHAPE_CHECK: a variable differs");
+        }
+    }
+    if (a != b) {
+        tc_fail(74, "TC_FASTSHAPE_CHECK: the return differs");
+    }
+    draws++;
+    if (getenv("TC_FASTSHAPE_LOG")) {         /* appended: the playtests run in parallel */
+        FILE *f = fopen(getenv("TC_FASTSHAPE_LOG"), "a");
+        if (f) {
+            fprintf(f, "fastshape: %s format %u draw %lu the same, page %u\n", name,
+                    (unsigned)tc_ld_u8(arg_far(arg, 8)), draws, (unsigned)arg_word(arg, 6));
+            fclose(f);
+        }
+    }
+    return b;
+}
+#endif
+
 /* ---- the table ------------------------------------------------------------------------------------ */
 
 /* offset, name, C, argument bytes read, bytes of DX:AX returned, other registers answered */
@@ -564,3 +1042,14 @@ const tc_driver_routine mcga_shape_routines[] = {
     {0x1CAB, "DrawShape", DrawShape, 10, 0, 0},
 };
 const unsigned mcga_shape_count = sizeof mcga_shape_routines / sizeof mcga_shape_routines[0];
+#ifdef TC_BANKED
+/* the routines of this file, registered from mcga_register (mcga.c): the table is in bss, filled by this bank's
+   initgl with the routines' resident stubs, and the bank's constants are not mapped from another bank */
+void mcga_shape_register(u16 seg)
+{
+    unsigned i;
+    for (i = 0; i < mcga_shape_count; i++) {
+        tc_code_register_args(TC_MKFP(seg, mcga_shape_routines[i].off), mcga_shape_routines[i].fn, mcga_shape_routines[i].name);
+    }
+}
+#endif

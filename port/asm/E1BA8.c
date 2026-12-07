@@ -37,7 +37,9 @@
     }
 }
 
+#ifndef TC_BANKED       /* on the CoCo it is resident (src/game/main.c): the file read calls it from a bank of its own */
 /*@ 1BA8:0072 */ farptr NormalizePtr(farptr p)
 {
     return x86_norm_far(p);
 }
+#endif

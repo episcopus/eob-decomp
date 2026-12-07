@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<!-- controls.html: the keyboard controls on one printed page; scripts/handout.sh writes the PDF (make handout).
+     Every key here is the port's: src/rules/keys.c and mapkey.c, src/kern/menu.asm, tools/nui.py's node lists.
+     {{VERSION}} is VERSION. No dash characters (AGENTS.md). -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Eye of the Beholder for the Tandy Color Computer 3: keyboard controls</title>
+<style>
+@page { size: Letter; margin: 0.4in 0.42in; }
+* { box-sizing: border-box; }
+html { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+body { margin: 0; font: 8.3pt/1.22 "Helvetica Neue", Helvetica, Arial, sans-serif; color: #1d1a16; }
+header { display: flex; justify-content: space-between; align-items: flex-end; border-bottom: 2.5pt solid #7a5a2b;
+         padding-bottom: 4pt; margin-bottom: 8pt; }
+h1 { font-size: 19pt; line-height: 1.1; margin: 0; font-weight: 600; letter-spacing: 0.2pt; }
+h1 small { display: block; font-size: 10pt; font-weight: 400; color: #5c5247; margin-top: 3pt; letter-spacing: 0; }
+.ver { font-size: 8.5pt; color: #5c5247; text-align: right; }
+.cols { display: flex; gap: 0.24in; }
+.col { flex: 1 1 0; min-width: 0; }
+section { break-inside: avoid; margin: 0 0 6pt; }
+h2 { font-size: 10.5pt; margin: 0 0 3pt; padding: 2pt 5pt; background: #efe6d6; color: #4a3517; font-weight: 600;
+     border-left: 3pt solid #7a5a2b; }
+p.note { margin: 2pt 0 4pt; color: #3d3730; }
+table { width: 100%; border-collapse: collapse; }
+td { vertical-align: top; padding: 1.3pt 0; border-bottom: 0.5pt solid #e3dccf; }
+tr:last-child td { border-bottom: 0; }
+td.k { width: 35%; padding-right: 6pt; white-space: nowrap; }
+td.k.wrap { white-space: normal; }
+kbd { display: inline-block; min-width: 13pt; padding: 0.4pt 3.5pt; margin: 0.6pt 0; font: 7.8pt/1.25 Menlo, Monaco, monospace;
+      text-align: center; background: #faf7f1; border: 0.7pt solid #9c8f7c; border-bottom-width: 1.6pt; border-radius: 2.5pt; }
+.plus { font-size: 7.5pt; color: #7d7365; margin: 0 1pt; }
+.or { font-size: 7.5pt; color: #7d7365; margin: 0 2pt; }
+.sub { font-size: 8.4pt; color: #5c5247; }
+.box { border: 0.8pt solid #7a5a2b; border-radius: 3pt; padding: 5pt 7pt 3pt; background: #fbf8f2; }
+.box h2 { margin: -5pt -7pt 4pt; border-radius: 2pt 2pt 0 0; }
+table.letters td.k { width: 25%; }
+.nw { white-space: nowrap; margin-right: 1.5pt; }
+p.end { border-top: 0.8pt solid #c9bda9; padding-top: 4pt; margin-top: 2pt; }
+footer { margin-top: 4pt; border-top: 0.8pt solid #c9bda9; padding-top: 4pt; font-size: 8pt; color: #5c5247;
+         display: flex; justify-content: space-between; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Eye of the Beholder<small>for the Tandy Color Computer 3: keyboard controls</small></h1>
+  <div class="ver">Version {{VERSION}}<br>CoCo 3, 512 KB, 6809 or 6309</div>
+</header>
+
+<div class="cols">
+<div class="col">
+<section>
+<h2>Title screen and creating the party</h2>
+<table>
+<tr><td class="k"><kbd>UP</kbd> <kbd>DOWN</kbd>, <kbd>ENTER</kbd></td><td>choose on the title screen</td></tr>
+<tr><td class="k">Any key</td><td>skips the intro</td></tr>
+<tr><td class="k">arrow keys, <kbd>ENTER</kbd></td><td>pick a character's box, then each choice and the face</td></tr>
+<tr><td class="k"><kbd>BREAK</kbd><span class="or">or</span><kbd>B</kbd></td><td>back to the previous choice</td></tr>
+<tr><td class="k"><kbd>R</kbd> <kbd>M</kbd> <kbd>F</kbd> <kbd>K</kbd></td><td>the rolled scores: Reroll, Modify, Faces, Keep</td></tr>
+<tr><td class="k"><kbd>UP</kbd> <kbd>DOWN</kbd> <kbd>LEFT</kbd> <kbd>RIGHT</kbd></td><td>in Modify: pick a score, lower or raise it; <kbd>BREAK</kbd> when done</td></tr>
+<tr><td class="k"><kbd>P</kbd> <kbd>D</kbd> <kbd>O</kbd></td><td>Play (the four made); on a member's page, Delete and OK</td></tr>
+<tr><td class="k">In a name</td><td><kbd>LEFT</kbd> erases, <kbd>SHIFT</kbd><span class="plus">+</span><kbd>LEFT</kbd> and <kbd>RIGHT</kbd> move, <kbd>ENTER</kbd> ends</td></tr>
+</table>
+<p class="note sub">Without a mouse, a white frame shows a button. The arrows move it, and <kbd>DOWN</kbd> from a lower box takes it to PLAY, or to DELETE and OK; <kbd>ENTER</kbd> presses it.</p>
+</section>
+<section>
+<h2>Moving</h2>
+<table>
+<tr><td class="k"><kbd>UP</kbd> <kbd>DOWN</kbd></td><td>step forward, step back</td></tr>
+<tr><td class="k"><kbd>LEFT</kbd> <kbd>RIGHT</kbd></td><td>step sideways, left or right</td></tr>
+<tr><td class="k"><kbd>F1</kbd> <kbd>F2</kbd></td><td>turn left, turn right</td></tr>
+<tr><td class="k"><kbd>SPACE</kbd></td><td>use what is straight ahead: a door, a lever, a niche</td></tr>
+</table>
+</section>
+<section>
+<h2>The party</h2>
+<table>
+<tr><td class="k"><kbd>ALT</kbd><span class="plus">+</span><kbd>1</kbd> to <kbd>6</kbd></td><td>select a member (1 and 2 are the front row)</td></tr>
+<tr><td class="k"><kbd>I</kbd></td><td>the selected member's inventory</td></tr>
+<tr><td class="k"><kbd>C</kbd></td><td>camp: rest, spells, scrolls, options</td></tr>
+<tr><td class="k wrap"><kbd>SHIFT</kbd><span class="plus">+</span><kbd>ALT</kbd><span class="plus">+</span><kbd>1</kbd> to <kbd>6</kbd></td><td>pick up a member to move (the name reads Swapping), then the same keys with the place to swap with</td></tr>
+<tr><td class="k"><kbd>BREAK</kbd></td><td>while moving a member: put the member back</td></tr>
+</table>
+</section>
+<section>
+<h2>Inventory and character information</h2>
+<table>
+<tr><td class="k"><kbd>P</kbd></td><td>character information, and back to the inventory</td></tr>
+<tr><td class="k"><kbd>ALT</kbd><span class="plus">+</span><kbd>1</kbd> to <kbd>6</kbd></td><td>show that member instead</td></tr>
+<tr><td class="k"><kbd>I</kbd><span class="or">or</span><kbd>BREAK</kbd></td><td>close it, back to the party</td></tr>
+<tr><td class="k"><kbd>C</kbd></td><td>camp</td></tr>
+</table>
+<p class="note sub">The moving keys still work while it is open.</p>
+</section>
+<section>
+<h2>With a mouse or a joystick</h2>
+<p class="note">In the right joystick port, it moves the pointer. Button 1 is the PC's left button: it takes or puts down an item, and
+works the buttons. Button 2 is the right, as is the button of a joystick in the left port: it uses the item in a hand.
+Every key on this page works as well.</p>
+</section>
+<p class="note sub end"><kbd>ENTER</kbd> and <kbd>BREAK</kbd> are the PC's Enter and Esc: yes and no, confirm and cancel. README.txt has the rest.</p>
+</div>
+<div class="col">
+<section class="box">
+<h2>Playing without a mouse</h2>
+<p class="note"><kbd>M</kbd> on the title screen, or Mouse in the camp's Preferences, turns the pointer off (and on again).
+A white frame then shows the hand, or the place in the inventory, that these keys work on:</p>
+<table>
+<tr><td class="k"><kbd>W</kbd> <kbd>Z</kbd> <kbd>A</kbd> <kbd>S</kbd></td><td>move the frame up, down, left, right: hand to hand, member to member</td></tr>
+<tr><td class="k"><kbd>U</kbd></td><td>use the item there: attack, cast, eat, read</td></tr>
+<tr><td class="k"><kbd>D</kbd></td><td>drop the item there on the floor</td></tr>
+<tr><td class="k"><kbd>T</kbd></td><td>throw it straight ahead</td></tr>
+<tr><td class="k"><kbd>G</kbd></td><td>pick up an item from the floor; again for the next one</td></tr>
+<tr><td class="k"><kbd>M</kbd></td><td>use what is straight ahead, as <kbd>SPACE</kbd></td></tr>
+</table>
+<p class="note sub">To move an item between places, drop it with <kbd>D</kbd> and take it back with <kbd>G</kbd> where the frame is.</p>
+</section>
+<section>
+<h2>Casting a spell</h2>
+<p class="note">Use the spellbook or holy symbol in a hand (button 2 on the hand, or <kbd>U</kbd> without a mouse). Then:</p>
+<table>
+<tr><td class="k"><kbd>1</kbd> to <kbd>5</kbd></td><td>spell level</td></tr>
+<tr><td class="k"><kbd>,</kbd> <kbd>.</kbd></td><td>previous spell, next spell on the list</td></tr>
+<tr><td class="k"><kbd>SPACE</kbd></td><td>cast the lit spell (on ABORT: close the list)</td></tr>
+<tr><td class="k"><kbd>ALT</kbd><span class="plus">+</span><kbd>1</kbd> to <kbd>6</kbd></td><td>when the game asks for a target: that member</td></tr>
+<tr><td class="k"><kbd>BREAK</kbd></td><td>when the game asks for a target: cancel</td></tr>
+</table>
+</section>
+<section>
+<h2>Camp menus</h2>
+<table>
+<tr><td class="k"><kbd>UP</kbd> <kbd>DOWN</kbd></td><td>light the button above or below</td></tr>
+<tr><td class="k"><kbd>ENTER</kbd><span class="or">or</span><kbd>SPACE</kbd></td><td>choose the lit button</td></tr>
+<tr><td class="k"><kbd>BREAK</kbd></td><td>leave the menu (its Exit)</td></tr>
+</table>
+<p class="note">Or press a button's letter:</p>
+<table class="letters">
+<tr><td class="k">Camp</td><td><span class="nw"><kbd>R</kbd> Rest</span> <span class="nw"><kbd>M</kbd> Memorize</span> <span class="nw"><kbd>P</kbd> Pray</span> <span class="nw"><kbd>S</kbd> Scribe</span> <span class="nw"><kbd>G</kbd> Game Options</span> <span class="nw"><kbd>E</kbd> Exit</span></td></tr>
+<tr><td class="k">Game Options</td><td><span class="nw"><kbd>L</kbd> Load</span> <span class="nw"><kbd>S</kbd> Save</span> <span class="nw"><kbd>D</kbd> Drop Character</span> <span class="nw"><kbd>Q</kbd> Quit</span> <span class="nw"><kbd>E</kbd> Exit</span></td></tr>
+<tr><td class="k">Preferences</td><td><span class="nw"><kbd>T</kbd> Tunes</span> <span class="nw"><kbd>S</kbd> Sounds</span> <span class="nw"><kbd>B</kbd> Bar Graphs</span> <span class="nw"><kbd>M</kbd> Mouse</span> <span class="nw"><kbd>E</kbd> Exit</span></td></tr>
+<tr><td class="k">Memorize, Pray</td><td><span class="nw"><kbd>1</kbd> to <kbd>5</kbd> spell level</span> <span class="nw"><kbd>C</kbd> Clear</span> <span class="nw"><kbd>E</kbd> Exit</span></td></tr>
+<tr><td class="k">Choosing a member</td><td><kbd>ALT</kbd><span class="plus">+</span><kbd>1</kbd> to <kbd>6</kbd> &nbsp;<span class="nw"><kbd>E</kbd> Exit</span></td></tr>
+<tr><td class="k">Questions</td><td><span class="nw"><kbd>Y</kbd> Yes</span> <span class="nw"><kbd>N</kbd> No</span></td></tr>
+</table>
+<p class="note sub">There is one saved game; a new save replaces it.</p>
+</section>
+</div>
+</div>
+
+</body>
+</html>

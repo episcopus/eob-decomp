@@ -84,7 +84,7 @@ $(GEN)/.stamp: $(TC2C_IN) $(addprefix src/,$(UNITS) $(INTRO_UNITS)) $(GEN)/asm.l
 		tools/port/introsrc.py tools/port/patchsrc.py eob/INTRO.EXE
 	$(PY) tools/port/introsrc.py $(GEN)/intro
 	$(PY) tools/port/patchsrc.py $(GEN)/patched $(PORT_PATCHES)
-	$(PY) tools/port/tc2c.py --out $(GEN) --image eob/EOB.EXE --layout build/re/eob.json --asm $(ASM_C) --lib $(LIB_C) -- \
+	$(PY) tools/port/tc2c.py $(TC2C_FLAGS) --out $(GEN) --image eob/EOB.EXE --layout build/re/eob.json --asm $(ASM_C) --lib $(LIB_C) -- \
 		$(UNIT_C) $(addprefix $(GEN)/intro/,$(INTRO_UNITS))
 	@touch $@
 

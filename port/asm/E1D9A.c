@@ -18,6 +18,28 @@
 
 /* 1D9A:0013: an LCW stream to len bytes; the bytes written are left in AX (the callers' prototype
    returns nothing). */
+#ifdef TC_LCW_ASM
+/* the CoCo's build: the token loop in 6809 between the arena's blocks (ports/coco3/src/engine/lcw.c); it leaves none of
+   the scratch words below in the arena, which nothing else reads */
+void lcw_unpack(farptr src, farptr dst, u16 len);
+
+#ifdef TC_BAKED
+u8 files_baked(farptr src, farptr dst, u16 len);   /* ports/coco3/src/engine/files.c: the card's unpacked copy */
+#endif
+
+/*@ 1D9A:0013 */ void Unpack4(farptr src, farptr dst, s16 len)
+{
+#if defined(TC_BAKED) && !defined(TC_BAKE_CHECK)
+    if (files_baked(src, dst, (u16)len)) {
+        return;
+    }
+#endif
+    lcw_unpack(src, dst, (u16)len);
+#ifdef TC_BAKE_CHECK
+    files_baked(src, dst, (u16)len);
+#endif
+}
+#else
 /*@ 1D9A:0013 */ void Unpack4(farptr src, farptr dst, s16 len)
 {
     farptr p;
@@ -96,6 +118,7 @@
         x86_rep_movsb(ds, &si, es, &di, &cx);
     }
 }
+#endif
 
 /* 1D9A:0162 _NormDest: the count about to be emitted off the 32-bit remainder BX:DX, ES:DI
    renormalized */
@@ -265,9 +288,9 @@ static u16 read_code2(u16 *si)
         ax = (u16)((ax & 0xFF00u) | tc_ld_u8(TC_MKFP(ds, *si)));
         cf = cl & 1u;                           /* shr cl,1 / rcr ax,1, twice */
         cl >>= 1;
-        ax = (u16)((ax >> 1) | (cf << 15));
+        ax = (u16)((ax >> 1) | ((u16)cf << 15));
         cf = cl & 1u;
-        ax = (u16)((ax >> 1) | (cf << 15));
+        ax = (u16)((ax >> 1) | ((u16)cf << 15));
         return (u16)(ax >> 2);
     default:
         tc_fail(70, "Unpack2: reader state %04X is none of the four", RD(0x2C9));

@@ -244,7 +244,7 @@ afterTandy:
     bx = (u16)(bx + 1u);                        /* noteDone */
     al = tc_ld_u8(TC_MKFP(es, bx));
     al = (u8)(al + 1u);                         /* QUIRK 1948:0142: a duration byte of FFh gives 0 here */
-    ax = (u16)(al * LDB(AT(gVoiceLengthMul, si)));
+    ax = (u16)((u16)al * LDB(AT(gVoiceLengthMul, si)));
     ax = (u16)(ax - 1u);
     STW(AT(gVoiceDuration, di), ax);
     bx = (u16)(bx + 1u);

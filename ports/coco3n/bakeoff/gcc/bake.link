@@ -1,0 +1,6 @@
+section .text load 2000
+section .text.startup
+section .rodata
+section .data
+section .bss,bss
+entry __start

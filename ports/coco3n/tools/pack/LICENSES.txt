@@ -1,0 +1,17 @@
+Licences of these builds
+========================
+
+The port's own code (the 6809 assembly, the rules' C, the tools) is the eob-decomp project's, under the MIT licence.
+
+The program in EOB.DSK and EOB.IMG is linked with the runtime library of CMOC 0.1.100, Copyright (C) 2003-2026 Pierre Sarrazin,
+which is under the GNU General Public License, version 3, so the program as a whole is given out under that licence's
+terms: GPL-3.0.txt. There is no warranty. Its corresponding source is the folder ports/coco3n of
+https://github.com/episcopus/eob-decomp, at the tag SOURCE_TAG; CMOC and its library are at
+http://sarrazip.com/dev/cmoc.html.
+
+The AdLib music was reduced in advance with ymfm, Copyright (c) 2021 Aaron Giles, BSD 3-clause; none of ymfm's code is
+in the program.
+
+Eye of the Beholder, its art, text, maps, music and sound are the work of Westwood Associates and Strategic Simulations,
+Inc. and belong to their owners. These licences give no rights in them. This is an independent, non-commercial project,
+not affiliated with or endorsed by them.

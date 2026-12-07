@@ -28,9 +28,9 @@
 #define G_FONT_SEG 0x2044u          /* the font's segment */
 #define G_BIT_MASK_TABLE 0x2046u    /* 24 words: for width w, the set of eight mask pointers */
 
-#define LD8(seg, off) tc_ld_u8(TC_MKFP((seg), (u16)(off)))
+#define LD8(seg, off) x86_ld8((seg), (u16)(off))
 #define LD16(seg, off) tc_ld_u16(TC_MKFP((seg), (u16)(off)))
-#define ST8(seg, off, v) tc_st_u8(TC_MKFP((seg), (u16)(off)), (u8)(v))
+#define ST8(seg, off, v) x86_st8((seg), (u16)(off), (u8)(v))
 
 /* ---- the sprite cutters' helpers ------------------------------------------------------------------ */
 
@@ -65,6 +65,200 @@ static void ClearColourMap(void)
     }
 }
 
+
+#ifdef TC_FASTMEM
+/* ---- the cutters in blocks (TC_FASTMEM: the CoCo, and the host build that proves it) ----------------------
+   The driver's own variables and the colour map are the original's registers and memory, one access at a
+   time through the arena; here they are locals and a near copy of the map, the source rows are read a block at
+   a time (tc_get) and the block's bytes written a block at a time (tc_put), and what the original leaves in the
+   arena at the end (the variables, the map, the cell) is written back the same: the byte count of the first pass
+   of GetSpriteCell, which depends on the number of pixels alone, is worked out without reading them. The
+   cutters read the page after the draw page; a cut of the screen (page 0, in nibbles on the CoCo) keeps the
+   original's loops. */
+#define CELL_CH 64u
+#define ROW_MAX 320u
+#define OUT_MAX 128u
+
+#ifdef TC_SCREEN4
+#define CELL_SLOW(seg) ((seg) == 0xA000u)
+#else
+#define CELL_SLOW(seg) 0
+#endif
+
+static u32 GetSpriteCellFast(const u8 *arg, u16 ds, u16 si)
+{
+    u8 map[256];
+    u8 src[CELL_CH];
+    u8 out[CELL_CH / 2u + 2u];
+    u8 cols16[16];
+    u8 dh, dl, rows_n, used = 0, nib = 0, hi = 0, code, v, nout = 0;
+    u16 es, di, bx, cpr, row_si, srcrow, j, m, done, k;
+    u32 pixels, left;
+    farptr blk;
+    set_cs16(G_CELL_SEG, tc_ds);
+    dh = (u8)arg_word(arg, 12);
+    dl = (u8)arg_word(arg, 10);
+    set_cs8(G_CELL_ROWS, dh);
+    cpr = (u16)((u16)dl << 3);
+    rows_n = dh;
+    pixels = (u32)(rows_n != 0 ? rows_n : 256u) * (cpr != 0 ? (u32)cpr : 65536ul);
+    set_cs16(G_CELL_BYTES, (u16)(0x10u + (u16)(pixels >> 1)));
+    blk = mcga_mem_alloc(cs16(G_CELL_SEG), (u16)(cs16(G_CELL_BYTES) + 4u), 0, 0, "MCGA GetSpriteCell");
+    di = TC_OFF(blk);
+    set_cs16(G_CELL_OFF, di);
+    es = TC_SEG(blk);
+    set_cs16(G_CELL_SEG, es);
+    out[0] = 1;
+    out[1] = dh;
+    out[2] = dl;
+    out[3] = dh;
+    tc_put(TC_MKFP(es, di), out, 4);
+    di = (u16)(di + 4u);
+    bx = di;
+    di = (u16)(di + 0x10u);
+    for (k = 0; k < 256u; k++) {
+        map[k] = 0xFFu;
+    }
+    srcrow = si;
+    row_si = si;
+    left = 0;
+    j = 0;
+    m = 0;
+    done = 0;
+    for (k = 0; k < (u16)(rows_n != 0 ? rows_n : 256u); k++) {
+        row_si = srcrow;
+        left = cpr != 0 ? (u32)cpr : 65536ul;
+        done = 0;
+        while (left != 0) {
+            m = left > CELL_CH ? CELL_CH : (u16)left;
+            tc_get(src, TC_MKFP(ds, (u16)(row_si + done)), m);
+            for (j = 0; j < m; j++) {
+                v = src[j];
+                code = map[v];
+                if (code == 0xFFu) {
+                    if (used < 0x10u) {
+                        cols16[used] = v;
+                        map[v] = used;
+                        code = used;
+                        used++;
+                    } else {
+                        code = 0;
+                    }
+                }
+                nib++;
+                if (nib & 1u) {
+                    hi = (u8)(code << 4);
+                } else {
+                    out[nout++] = (u8)(hi | code);
+                }
+            }
+            if (nout != 0) {
+                tc_put(TC_MKFP(es, di), out, nout);
+                di = (u16)(di + nout);
+                nout = 0;
+            }
+            done = (u16)(done + m);
+            left -= m;
+        }
+        srcrow = (u16)(srcrow + SCREEN_WIDTH);
+    }
+    if (nib & 1u) {                                     /* an odd count leaves the last low nibble 0 */
+        out[nout++] = hi;
+        tc_put(TC_MKFP(es, di), out, nout);
+    } else if (nout != 0) {
+        tc_put(TC_MKFP(es, di), out, nout);
+        di = (u16)(di + nout);
+    }
+    if (used != 0) {
+        tc_put(TC_MKFP(es, bx), cols16, used);
+    }
+    tc_put(CS(G_COLOUR_MAP), map, 256);
+    set_cs8(G_NIBBLE_HIGH, nib);
+    set_cs8(G_COLOURS_USED, used);
+    set_cs8(G_CELL_ROWS, 0);
+    set_cs16(G_CELL_SRC_ROW, srcrow);
+    return ((u32)cs16(G_CELL_SEG) << 16) | cs16(G_CELL_OFF);
+}
+
+/* the RLE cutter on rows of up to ROW_MAX bytes, in a near buffer: the bytes of a row, its runs of zeros */
+static u32 GetSpriteCellRleFast(const u8 *arg, u16 ds, u16 si, u16 cpr)
+{
+    u8 row[ROW_MAX];
+    u8 out[OUT_MAX];
+    u8 dh, dl, rows_n, al, nout = 0;
+    u16 es = tc_ds, di, i, j, ax, srcrow, k, bytes = 0;
+    farptr blk;
+    dh = (u8)arg_word(arg, 12);
+    dl = (u8)arg_word(arg, 10);
+    set_cs8(G_CELL_ROWS, dh);
+    rows_n = dh;
+    srcrow = si;
+    for (k = 0; k < (u16)(rows_n != 0 ? rows_n : 256u); k++) {                 /* count */
+        tc_get(row, TC_MKFP(ds, srcrow), cpr);
+        i = 0;
+        while (i != cpr) {
+            al = row[i++];
+            if (al == 0) {
+                bytes = (u16)(bytes + 1u);
+                j = i;
+                while (i != cpr && row[i] == 0) {
+                    i++;
+                }
+                ax = (u16)(i - j + 1u);
+                if ((ax >> 8) != 0) {
+                    bytes = (u16)(bytes + 2u);
+                }
+            }
+            bytes = (u16)(bytes + 1u);
+        }
+        set_cs16(G_CELL_ROW_START, srcrow);
+        srcrow = (u16)(srcrow + SCREEN_WIDTH);
+    }
+    set_cs16(G_CELL_BYTES, bytes);
+    blk = mcga_mem_alloc(es, (u16)(bytes + 4u), 0, 0, "MCGA GetSpriteCellRle");
+    di = TC_OFF(blk);
+    set_cs16(G_CELL_OFF, di);
+    es = TC_SEG(blk);
+    set_cs16(G_CELL_SEG, es);
+    out[nout++] = 0;
+    out[nout++] = dh;
+    out[nout++] = dl;
+    out[nout++] = dh;
+    srcrow = si;
+    for (k = 0; k < (u16)(rows_n != 0 ? rows_n : 256u); k++) {                 /* write */
+        tc_get(row, TC_MKFP(ds, srcrow), cpr);
+        i = 0;
+        while (i != cpr) {
+            if (nout > OUT_MAX - 4u) {
+                tc_put(TC_MKFP(es, di), out, nout);
+                di = (u16)(di + nout);
+                nout = 0;
+            }
+            al = row[i++];
+            if (al == 0) {
+                out[nout++] = 0;
+                j = i;
+                while (i != cpr && row[i] == 0) {
+                    i++;
+                }
+                ax = (u16)(i - j + 1u);
+                if ((ax >> 8) != 0) {
+                    ax = (u16)(ax - 0xFFu);
+                    out[nout++] = 0xFFu;
+                    out[nout++] = 0;
+                }
+                al = (u8)ax;
+            }
+            out[nout++] = al;
+        }
+        set_cs16(G_CELL_ROW_START, srcrow);
+        srcrow = (u16)(srcrow + SCREEN_WIDTH);
+    }
+    tc_put(TC_MKFP(es, di), out, nout);
+    return ((u32)cs16(G_CELL_SEG) << 16) | cs16(G_CELL_OFF);
+}
+#endif
+
 /* ---- the sprite cutters ------------------------------------------------------------------------- */
 
 /* MCGA.OVL 0C8D (export 15, gGetSpriteCellRle): GetSpriteCellRle(col, y, cols, rows, void far *sheet)
@@ -82,11 +276,19 @@ static u32 GetSpriteCellRle(const u8 *arg, tc_regs *r)
     farptr blk;
     (void)r;
     CellSource(arg, &ds, &si);
+#ifdef TC_FASTMEM
+    {
+        u16 cpr = (u16)((u16)(u8)arg_word(arg, 10) << 3);
+        if (!CELL_SLOW(ds) && cpr != 0 && cpr <= ROW_MAX) {
+            return GetSpriteCellRleFast(arg, ds, si, cpr);
+        }
+    }
+#endif
     CellSize(arg, &dh, &dl);
     set_cs16(G_CELL_BYTES, 0);
     do {                                                /* L_0CA8: count */
         set_cs16(G_CELL_ROW_START, si);
-        bp = (u16)(8u * dl + si);
+        bp = (u16)(8u * (u16)dl + si);
         do {                                            /* L_0CB5 */
             al = x86_lodsb(ds, &si);
             if (al == 0) {
@@ -119,7 +321,7 @@ static u32 GetSpriteCellRle(const u8 *arg, tc_regs *r)
     CellSource(arg, &ds, &si);
     do {                                                /* L_0D42: write */
         set_cs16(G_CELL_ROW_START, si);
-        bp = (u16)(8u * dl + si);
+        bp = (u16)(8u * (u16)dl + si);
         do {                                            /* L_0D4F */
             al = x86_lodsb(ds, &si);
             if (al == 0) {
@@ -159,6 +361,12 @@ static u32 GetSpriteCell(const u8 *arg, tc_regs *r)
     u8 dh, dl, al, ah, n;
     farptr blk;
     (void)r;
+#ifdef TC_FASTMEM
+    CellSource(arg, &ds, &si);
+    if (!CELL_SLOW(ds)) {
+        return GetSpriteCellFast(arg, ds, si);
+    }
+#endif
     set_cs16(G_CELL_SEG, tc_ds);
     ClearColourMap();
     CellSource(arg, &ds, &si);
@@ -453,3 +661,14 @@ const tc_driver_routine mcga_cell_routines[] = {
     {0x2543, "DrawText", DrawText, 11, 0, 0},
 };
 const unsigned mcga_cell_count = sizeof mcga_cell_routines / sizeof mcga_cell_routines[0];
+#ifdef TC_BANKED
+/* the routines of this file, registered from mcga_register (mcga.c): the table is in bss, filled by this bank's
+   initgl with the routines' resident stubs, and the bank's constants are not mapped from another bank */
+void mcga_cell_register(u16 seg)
+{
+    unsigned i;
+    for (i = 0; i < mcga_cell_count; i++) {
+        tc_code_register_args(TC_MKFP(seg, mcga_cell_routines[i].off), mcga_cell_routines[i].fn, mcga_cell_routines[i].name);
+    }
+}
+#endif

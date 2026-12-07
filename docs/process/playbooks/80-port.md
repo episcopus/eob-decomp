@@ -815,7 +815,16 @@ library's `exit`, now in the runtime (`port/runtime/tcdos.c`).
   scripted input takes mouse events too (`MS:Mx.y.b`, the screen's pixel and the buttons): the saved
   game, then a click on Camp, is the golden `camp`'s screenshot pixel for pixel
   (`test_live_play_opens_the_camp_menu`). `camp` does not replay on the port yet: after the saved game
-  is loaded its state differs (the random generator's seed among it), as `load-walk`'s does.
+  is loaded its state differs (the random generator's seed among it), as `load-walk`'s does. Why
+  (2026-11-19, `replay.py --probe` and a write watch on the oracle): the tick handler counts
+  `gGameTicks` (ds:8492) only while bit 1 of ds:849E is set, and the game sets it (4301:0FB7) in the
+  code just after the last file call of the load. The oracle took interrupt 795 right after that call,
+  so the handler saw the bit clear; the port delivers at the next access, after the code between, so
+  it sees it set and counts one tick more from then on (ds:8492 is one ahead at every probe from
+  interrupt 796 to 1000). The seed then moves in batches of 56 to 64 steps on different interrupts.
+  Two ways to deliver right after a file call were tried and both break the other replays (all of
+  them with `machine_deliver_due` live in replay mode; four of five with delivery only after a file
+  call), so the lazy delivery stays; a fix needs the delivery point per event, not per access.
 - Once, the first time the window opened, the game ended through `exit` within 45 s (the library's
   `exit` was not in the runtime then); it did not happen again and why it chose to end is not known.
 

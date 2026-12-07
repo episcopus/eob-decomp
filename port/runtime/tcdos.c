@@ -354,7 +354,7 @@ static void text_mode(const char *fn)
         access |= (u16)(tc_ld_u16(LIB(FMODE)) & (F_TEXT | F_BINARY));
     }
     if (access & F_CREAT) {
-        u16 mode = va_size >= 2 ? (u16)(va[0] | (va[1] << 8)) : 0;
+        u16 mode = va_size >= 2 ? (u16)(va[0] | ((u16)va[1] << 8)) : 0;
         memset(&r, 0, sizeof r);
         r.ax = 0x4300u;                        /* _chmod(path, 0) */
         err = dos_ptr(&r, path);
@@ -417,6 +417,10 @@ static void text_mode(const char *fn)
     return err ? ioerror((s16)err) : 0;
 }
 
+#ifdef TC_FASTFILE
+u16 files_quick_read(u16 bx, farptr p, u16 n);   /* ports/coco3/src/engine/files.c */
+#endif
+
 /*@ 0000:65E1 library */ s16 tcl_read(s16 fd, farptr buf, u16 len)
 {
     tc_regs r = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
@@ -427,6 +431,14 @@ static void text_mode(const char *fn)
     if (!(flags & F_BINARY)) {
         text_mode("read");
     }
+#ifdef TC_FASTFILE
+    if (len <= 16u) {                          /* the directory scans of the loader: a byte a call */
+        u16 got = files_quick_read((u16)fd, buf, len);
+        if (got != 0xFFFFu) {
+            return (s16)got;
+        }
+    }
+#endif
     r.ax = 0x3F00u;
     r.bx = (u16)fd;
     r.cx = len;
@@ -541,7 +553,7 @@ static void text_mode(const char *fn)
             memset(&r, 0, sizeof r);
             r.ax = 0x4000u;
             r.bx = (u16)fd;
-            r.cx = (u16)(n > 128u ? 128u : n);
+            r.cx = (u16)(n > 128u ? (u32)128u : n);
             err = dos_ptr(&r, f.base);
             if (err != 0) {
                 tc_frame_leave(&f);
