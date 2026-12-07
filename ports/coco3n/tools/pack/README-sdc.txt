@@ -9,11 +9,10 @@ You need
   A CoCo 3 with 512 KB (6809 or 6309), an RGB monitor for the right colours, and a CoCo SDC with its SDC-DOS.
 
 Playing it
-  1. Copy EOB.DSK to the SD card.
-  2. Have it mounted as drive 0 at every start: put the line   0=EOB.DSK   in a file named STARTUP.CFG at the top of the
-     card. STARTUP.CFG.example in this folder is that file; copy it as STARTUP.CFG only if the card has none (it would
-     replace yours), otherwise add its line to yours.
-     To mount it by hand instead, type:   DRIVE 0,"EOB.DSK"
+  1. Copy EOB.DSK and STARTUP.CFG from this folder to the top of the SD card. STARTUP.CFG holds one line,   0=EOB.DSK
+     which mounts the game as drive 0 at every start; nothing needs editing.
+  2. If the card already has a STARTUP.CFG of yours, do not replace it: add the line   0=EOB.DSK   to it instead (in place
+     of any other line for drive 0). To mount it by hand instead, type:   DRIVE 0,"EOB.DSK"
   3. Switch on. EOB.DSK holds an AUTOEXEC.BAS, so the SDC's Disk BASIC loads the game by itself. If yours does not run
      one, or you mounted the file by hand, type:
      RUN"AUTOEXEC"     and press ENTER   (LOADM"BOOT":EXEC does the same)

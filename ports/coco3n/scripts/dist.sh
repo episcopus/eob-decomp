@@ -16,7 +16,7 @@ scripts/handout.sh > /dev/null           # the keys on one page (needs node Play
 grep -q "Version $v<" build/handout/controls.html || { echo "dist: the handout is not version $v"; exit 1; }
 rm -rf $d
 mkdir -p $d/01-coco-sdc $d/02-xroar/roms
-cp build/sdc/EOB.DSK tools/pack/STARTUP.CFG.example $d/01-coco-sdc/
+cp build/sdc/EOB.DSK tools/pack/STARTUP.CFG $d/01-coco-sdc/   # STARTUP.CFG ready: the card boots the game with no edit
 cp build/n1/CARD0.IMG $d/02-xroar/EOB.IMG
 cp build/n1/BOOT.BIN tools/pack/Play.command tools/pack/Play.bat $d/02-xroar/
 : > $d/02-xroar/roms/PUT-coco3.rom-HERE

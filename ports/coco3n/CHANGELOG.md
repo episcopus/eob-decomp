@@ -7,6 +7,7 @@ is added or changed, the third for fixes (`docs/VERSIONING.md`).
 ## Unreleased
 
 ### Fixed
+- CoCo SDC: the folder holds STARTUP.CFG, ready to copy to the top of the card beside EOB.DSK, so the game mounts and starts by itself with no file to rename or edit (it was STARTUP.CFG.example).
 - XRoar: Play.command and Play.bat say the CoCo 3 ROM is missing, and where to put it, instead of starting XRoar on a black screen.
 
 ## 1.3.0 - 2026-12-05
